@@ -1,150 +1,1090 @@
 import React from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { numberToIndianRupeesWords } from '../utils/productUtils';
+import { formatIndianDate } from '../utils/dateUtils';
 
-export default function ClientQuotationDocument({ quoteData }) {
-  const roundedTotal = quoteData.rounded_total || Math.round(quoteData.grand_total || 0);
+export default function ClientQuotationDocument({ quoteData = {}, updateQuoteData, editMode = false }) {
+  const products = Array.isArray(quoteData.products) && quoteData.products.length > 0
+    ? quoteData.products
+    : [
+        {
+          id: 'prod_1',
+          title: quoteData.project_name || 'PROJECT ESTIMATE',
+          specification: quoteData.specification || quoteData.work_description || '',
+          units: 'LS',
+          quantity: 1,
+          rate: quoteData.rounded_total || Math.round(parseFloat(quoteData.grand_total) || 0) || 0,
+          amount: quoteData.rounded_total || Math.round(parseFloat(quoteData.grand_total) || 0) || 0,
+          rounded_total: quoteData.rounded_total || Math.round(parseFloat(quoteData.grand_total) || 0) || 0,
+          images: quoteData.images || { signage: quoteData.mockup_image || '' }
+        }
+      ];
 
-  // Extract specs from material items and frame items for the quotation description box
-  const materials = quoteData.material_items || [];
-  const mainItem = materials[0] || {};
-  const boardSize = mainItem.description || `${mainItem.width || 80}" x ${mainItem.height || 190}"`;
+  // Helper to reliably compute product line metrics
+  const getProductCalculations = (prod) => {
+    const qty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+    let rate = undefined;
+    let amount = undefined;
+
+    if (prod.custom_amount_override && prod.custom_rounded_total !== undefined && parseFloat(prod.custom_rounded_total) > 0) {
+      amount = parseFloat(prod.custom_rounded_total);
+      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
+    } else if (prod.custom_amount_override && prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
+      amount = parseFloat(prod.amount);
+      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
+    } else if (prod.custom_rate_override && prod.rate !== undefined && !isNaN(parseFloat(prod.rate)) && parseFloat(prod.rate) > 0) {
+      rate = parseFloat(prod.rate);
+      amount = Math.round(qty * rate);
+    } else if (prod.grand_total !== undefined && !isNaN(parseFloat(prod.grand_total)) && parseFloat(prod.grand_total) > 0) {
+      amount = Math.round(parseFloat(prod.grand_total));
+      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
+    } else if (prod.rounded_total !== undefined && !isNaN(parseFloat(prod.rounded_total)) && parseFloat(prod.rounded_total) > 0) {
+      amount = parseFloat(prod.rounded_total);
+      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
+    } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
+      amount = parseFloat(prod.amount);
+      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
+    } else if (prod.rate !== undefined && !isNaN(parseFloat(prod.rate)) && parseFloat(prod.rate) > 0) {
+      rate = parseFloat(prod.rate);
+      amount = Math.round(qty * rate);
+    } else {
+      amount = 0;
+      rate = 0;
+    }
+
+    return { qty, rate, amount };
+  };
+
+  // Overall sums across all line items
+  const overallRoundedTotal = quoteData.custom_rounded_total !== undefined && quoteData.custom_rounded_total !== null && quoteData.custom_rounded_total !== '' && parseFloat(quoteData.custom_rounded_total) > 0
+    ? parseFloat(quoteData.custom_rounded_total) || 0
+    : (() => {
+        const sum = products.reduce((acc, p) => {
+          const { amount } = getProductCalculations(p);
+          return acc + amount;
+        }, 0);
+        return sum > 0 ? sum : (parseFloat(quoteData.rounded_total) || Math.round(parseFloat(quoteData.grand_total) || 0));
+      })();
+
+  const isTaxEnabled = quoteData.include_tax !== undefined
+    ? Boolean(quoteData.include_tax)
+    : (quoteData.tax_enabled !== undefined
+        ? Boolean(quoteData.tax_enabled)
+        : (quoteData.hide_tax ? false : (quoteData.gst_percent !== 0)));
+
+  const showSubtotal = quoteData.show_subtotal !== false;
+  const gstPercent = quoteData.gst_percent !== undefined ? parseFloat(quoteData.gst_percent) : 18;
+  const gstAmount = !isTaxEnabled
+    ? 0
+    : (quoteData.gst_amount !== undefined && quoteData._customGstAmount
+        ? parseFloat(quoteData.gst_amount)
+        : Math.round(overallRoundedTotal * (gstPercent / 100)));
+
+  const taxPrefix = quoteData.tax_prefix !== undefined ? quoteData.tax_prefix : 'ADD';
+  const taxLabel = quoteData.tax_label !== undefined ? quoteData.tax_label : 'GST';
+
+  const customAdjustments = Array.isArray(quoteData.custom_adjustments) ? quoteData.custom_adjustments : [];
+  const adjustmentsTotal = customAdjustments.reduce((sum, adj) => {
+    const amt = parseFloat(adj.amount) || 0;
+    return adj.type === 'subtract' ? sum - amt : sum + amt;
+  }, 0);
+
+  const totalWithGst = overallRoundedTotal + gstAmount + adjustmentsTotal;
+  const autoAmountInWords = numberToIndianRupeesWords(totalWithGst);
+  const displayAmountInWords = quoteData.amount_in_words || autoAmountInWords;
 
   const defaultTerms = [
-    "The above mentioned rate is inclusive of all taxes.",
+    "The above mentioned rate is exclusive of all taxes.",
     "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
     "Purchase Order/ Work Order to be issued before the commencement of the works.",
     "80% of the BOQ value as advance, to be released along with the Purchase Order/ Work Order. Balance 20% to be released immediately after the site erection.",
-    "Payments to be transferred to:- INTER EXT PVT LTD # 125003970057 , IFSC Code- CNRB0000722, Canara Bank Thodupuzha.",
+    "Payments to be transferred to:- Account # 125003970057 , IFSC Code- CNRB0000722, Canara Bank Thodupuzha.",
     "Unloading Charges for trade union persons needs to be settled directly by Client."
   ];
 
-  const signageImg = quoteData.images?.signage || quoteData.mockup_image || '';
+  const terms = Array.isArray(quoteData.terms) && quoteData.terms.length > 0
+    ? quoteData.terms
+    : defaultTerms;
+
+  const handleMetaChange = (field, value) => {
+    if (!updateQuoteData) return;
+    updateQuoteData({ [field]: value });
+  };
+
+  const handleProductChange = (index, field, value) => {
+    if (!updateQuoteData) return;
+    const updated = products.map((p, i) => {
+      if (i !== index) return p;
+      const copy = { ...p, [field]: value };
+      const q = parseFloat(field === 'quantity' ? value : (copy.quantity !== undefined ? copy.quantity : 1)) || 1;
+      
+      let r = copy.rate !== undefined && copy.rate !== null && copy.rate !== '' ? parseFloat(copy.rate) : 0;
+      let amt = copy.amount !== undefined && copy.amount !== null && copy.amount !== '' ? parseFloat(copy.amount) : 0;
+
+      if (field === 'amount') {
+        amt = parseFloat(value) || 0;
+        r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
+        copy.rate = r;
+        copy.amount = amt;
+      } else if (field === 'rate') {
+        r = parseFloat(value) || 0;
+        amt = Math.round(q * r);
+        copy.rate = r;
+        copy.amount = amt;
+      } else if (field === 'quantity') {
+        amt = Math.round(q * r);
+        copy.amount = amt;
+      } else if (copy.amount !== undefined && !isNaN(parseFloat(copy.amount))) {
+        amt = parseFloat(copy.amount);
+      } else {
+        amt = Math.round(q * r);
+      }
+
+      copy.quantity = q;
+      copy.rounded_total = amt;
+      copy.custom_rounded_total = amt;
+      return copy;
+    });
+
+    const newSubtotal = updated.reduce((acc, p) => {
+      const { amount } = getProductCalculations(p);
+      return acc + amount;
+    }, 0);
+
+    const newGst = isTaxEnabled ? Math.round(newSubtotal * (gstPercent / 100)) : 0;
+
+    updateQuoteData({
+      products: updated,
+      rounded_total: newSubtotal,
+      custom_rounded_total: newSubtotal,
+      gst_amount: newGst,
+      grand_total: newSubtotal + newGst + adjustmentsTotal,
+      grand_total_with_tax: newSubtotal + newGst + adjustmentsTotal
+    });
+  };
+
+  const handleAddProduct = () => {
+    if (!updateQuoteData) return;
+    const newProd = {
+      id: `prod_${Date.now()}`,
+      title: `PRODUCT ${products.length + 1}`,
+      specification: '',
+      units: 'LS',
+      quantity: 1,
+      rate: 0,
+      amount: 0,
+      rounded_total: 0,
+      custom_rounded_total: 0,
+      material_items: [],
+      expenses: {}
+    };
+    updateQuoteData({ products: [...products, newProd] });
+  };
+
+  const handleRemoveProduct = (index) => {
+    if (!updateQuoteData || products.length <= 1) return;
+    const updated = products.filter((_, i) => i !== index);
+    const newSubtotal = updated.reduce((acc, p) => {
+      const { amount } = getProductCalculations(p);
+      return acc + amount;
+    }, 0);
+    const newGst = isTaxEnabled ? Math.round(newSubtotal * (gstPercent / 100)) : 0;
+
+    updateQuoteData({
+      products: updated,
+      rounded_total: newSubtotal,
+      custom_rounded_total: newSubtotal,
+      gst_amount: newGst,
+      grand_total: newSubtotal + newGst + adjustmentsTotal,
+      grand_total_with_tax: newSubtotal + newGst + adjustmentsTotal
+    });
+  };
+
+  const handleTermChange = (index, value) => {
+    if (!updateQuoteData) return;
+    const updated = [...terms];
+    updated[index] = value;
+    updateQuoteData({ terms: updated });
+  };
+
+  const handleAddTerm = () => {
+    if (!updateQuoteData) return;
+    updateQuoteData({ terms: [...terms, "New condition / note..."] });
+  };
+
+  const handleRemoveTerm = (index) => {
+    if (!updateQuoteData || terms.length <= 1) return;
+    const updated = terms.filter((_, i) => i !== index);
+    updateQuoteData({ terms: updated });
+  };
+
+  const handleRemoveTax = () => {
+    if (!updateQuoteData) return;
+    updateQuoteData({
+      include_tax: false,
+      tax_enabled: false,
+      hide_tax: true,
+      gst_amount: 0,
+      grand_total: overallRoundedTotal + adjustmentsTotal,
+      grand_total_with_tax: overallRoundedTotal + adjustmentsTotal
+    });
+  };
+
+  const handleAddTax = () => {
+    if (!updateQuoteData) return;
+    const pct = quoteData.gst_percent !== undefined && quoteData.gst_percent > 0 ? parseFloat(quoteData.gst_percent) : 18;
+    const newGstAmt = Math.round(overallRoundedTotal * (pct / 100));
+    updateQuoteData({
+      include_tax: true,
+      tax_enabled: true,
+      hide_tax: false,
+      gst_percent: pct,
+      gst_amount: newGstAmt,
+      grand_total: overallRoundedTotal + newGstAmt + adjustmentsTotal,
+      grand_total_with_tax: overallRoundedTotal + newGstAmt + adjustmentsTotal
+    });
+  };
+
+  const handleGstChange = (newPercent) => {
+    if (!updateQuoteData) return;
+    const pct = parseFloat(newPercent) || 0;
+    const isEnabled = pct > 0;
+    const newGstAmt = isEnabled ? Math.round(overallRoundedTotal * (pct / 100)) : 0;
+    updateQuoteData({
+      gst_percent: pct,
+      gst_amount: newGstAmt,
+      _customGstAmount: false,
+      include_tax: isEnabled,
+      tax_enabled: isEnabled,
+      hide_tax: !isEnabled,
+      grand_total: overallRoundedTotal + newGstAmt + adjustmentsTotal,
+      grand_total_with_tax: overallRoundedTotal + newGstAmt + adjustmentsTotal
+    });
+  };
+
+  const handleAddAdjustment = () => {
+    if (!updateQuoteData) return;
+    const newAdj = {
+      id: `adj_${Date.now()}`,
+      label: 'Special Discount',
+      type: 'subtract',
+      amount: 0
+    };
+    updateQuoteData({
+      custom_adjustments: [...customAdjustments, newAdj]
+    });
+  };
+
+  const handleUpdateAdjustment = (index, field, value) => {
+    if (!updateQuoteData) return;
+    const updated = customAdjustments.map((item, i) => {
+      if (i !== index) return item;
+      return { ...item, [field]: value };
+    });
+    const newAdjTotal = updated.reduce((sum, adj) => {
+      const amt = parseFloat(adj.amount) || 0;
+      return adj.type === 'subtract' ? sum - amt : sum + amt;
+    }, 0);
+    updateQuoteData({
+      custom_adjustments: updated,
+      grand_total: overallRoundedTotal + gstAmount + newAdjTotal,
+      grand_total_with_tax: overallRoundedTotal + gstAmount + newAdjTotal
+    });
+  };
+
+  const handleRemoveAdjustment = (index) => {
+    if (!updateQuoteData) return;
+    const updated = customAdjustments.filter((_, i) => i !== index);
+    const newAdjTotal = updated.reduce((sum, adj) => {
+      const amt = parseFloat(adj.amount) || 0;
+      return adj.type === 'subtract' ? sum - amt : sum + amt;
+    }, 0);
+    updateQuoteData({
+      custom_adjustments: updated,
+      grand_total: overallRoundedTotal + gstAmount + newAdjTotal,
+      grand_total_with_tax: overallRoundedTotal + gstAmount + newAdjTotal
+    });
+  };
 
   return (
     <div className="w-full flex justify-center font-['Plus_Jakarta_Sans',sans-serif]">
-      <div className="printable-area w-full max-w-[850px] bg-white text-black p-6 shadow-2xl border border-slate-300 space-y-3 text-xs font-['Plus_Jakarta_Sans',sans-serif]">
+      <div className="printable-area w-[800px] bg-white text-black p-5 space-y-3 font-['Plus_Jakarta_Sans',sans-serif]">
         
         {/* 1. HEADER BLOCK WITH TWO-COLOR VERTICAL STRIP (TOP BLACK, BOTTOM ORANGE) */}
-        <div className="flex justify-between items-center pb-2 relative pr-5">
-          {/* Top Left Logo Image Asset */}
-          <div className="flex items-center">
-            <img
-              src="/interext-logo.png"
-              alt="INTEREXT Pvt. Ltd. Logo"
-              className="h-14 w-auto object-contain"
-            />
-          </div>
+        <div className="relative pr-4 pb-2 border-b border-transparent overflow-hidden">
+          <div className="flex justify-between items-center">
+            {/* Top Left Logo Image Asset */}
+            <div className="flex items-center">
+              <img
+                src="/interext-logo.png"
+                alt="Quotation & Estimation System Logo"
+                className="h-14 w-auto object-contain"
+              />
+            </div>
 
-          {/* Top Right Address Block */}
-          <div className="text-right text-[10px] text-black leading-tight pr-2">
-            <p className="font-bold text-black">Vengallor - Kolani Bypass Road, Manakkad P.O.</p>
-            <p>Thodupuzha, Idukki District, Kerala Pin: 685608</p>
-            <p className="font-mono text-[9.5px]">📱+91 4862 225 915 📱 +91 9562 112 224</p>
-            <p className="font-mono text-[9.5px]">🌐www.interext.in ✉️ info@interext.in</p>
+            {/* Top Right Address Block */}
+            <div className="text-right text-[10px] text-black leading-tight pr-1">
+              <p className="font-bold text-black">Vengallor - Kolani Bypass Road, Manakkad P.O.</p>
+              <p>Thodupuzha, Idukki District, Kerala Pin: 685608</p>
+              <p className="font-mono text-[9.5px]">📱+91 4862 225 915 📱 +91 9562 112 224</p>
+              <p className="font-mono text-[9.5px]">🌐www.interext.in ✉️ info@interext.in</p>
+            </div>
           </div>
 
           {/* FAR RIGHT TWO-COLOR VERTICAL ACCENT STRIP (TOP BLACK, BOTTOM ORANGE) */}
-          <div className="absolute right-0 top-0 bottom-0 w-2.5 flex flex-col">
+          <div className="absolute right-0 top-0 bottom-0 w-2.5 flex flex-col overflow-hidden">
             <div className="h-1/2 bg-black" />
             <div className="h-1/2 bg-[#EA580C]" />
           </div>
         </div>
 
-        {/* 2. PEACH QUOTATION BANNER WITH SOLID BLACK TOP & BOTTOM DIVISION BORDERS */}
-        <div className="bg-[#F5D0A9] text-black py-1 px-4 text-center font-bold text-xs uppercase tracking-widest border-t-2 border-b-2 border-black">
-          QUOTATION
-        </div>
+        {/* 2. PEACH QUOTATION BANNER WITH SOLID BLACK BORDERS MATCHING TABLE ALIGNMENT */}
+        <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+          <tbody>
+            <tr>
+              <td
+                className="w-full bg-[#F5D0A9] text-black text-center font-bold text-xs uppercase tracking-widest px-2"
+                style={{
+                  height: '28px',
+                  lineHeight: '28px',
+                  verticalAlign: 'middle',
+                  padding: '0px',
+                  margin: '0px',
+                  textAlign: 'center'
+                }}
+              >
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={quoteData.document_title || 'QUOTATION'}
+                    onChange={(e) => handleMetaChange('document_title', e.target.value)}
+                    placeholder="DOCUMENT TITLE"
+                    className="w-full bg-transparent text-black text-center font-black text-xs uppercase tracking-widest outline-none border-b border-dashed border-amber-600 focus:bg-white/80"
+                  />
+                ) : (
+                  quoteData.document_title || 'QUOTATION'
+                )}
+              </td>
+            </tr>
+          </tbody>
+        </table>
 
-        {/* 3. CLIENT & SITE METADATA BLOCK */}
-        <div className="grid grid-cols-2 gap-4 text-[11px] font-bold border-b border-slate-400 pb-2">
-          <div className="space-y-0.5">
-            <p><span className="text-slate-700 font-normal">CLIENT NAME : </span><span className="uppercase text-black font-extrabold">{quoteData.client_name || 'SIGNATURE FOAM'}</span></p>
-            <p><span className="text-slate-700 font-normal">SITE ADDRESS : </span><span className="uppercase text-black">{quoteData.site_address || quoteData.place || 'KALAYANTHANI'}</span></p>
+        {/* 3. CLIENT & SITE METADATA BLOCK WITH MATCHING BLACK BORDER */}
+        <div className="w-full grid grid-cols-2 gap-4 text-[11px] font-bold border-b border-black pb-1.5 box-border">
+          <div className="space-y-1">
+            <p className="flex items-start gap-1.5">
+              <span className="text-slate-700 font-normal min-w-[95px] shrink-0">CLIENT NAME : </span>
+              {editMode ? (
+                <input
+                  type="text"
+                  value={quoteData.client_name || ''}
+                  onChange={(e) => handleMetaChange('client_name', e.target.value)}
+                  placeholder="Enter client name..."
+                  className="flex-1 px-1.5 py-0.5 uppercase text-black font-extrabold bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-[11px]"
+                />
+              ) : (
+                <span className="uppercase text-black font-extrabold break-words flex-1 leading-snug">{quoteData.client_name || '-'}</span>
+              )}
+            </p>
+
+            <p className="flex items-start gap-1.5">
+              <span className="text-slate-700 font-normal min-w-[95px] shrink-0">SITE ADDRESS : </span>
+              {editMode ? (
+                <input
+                  type="text"
+                  value={quoteData.site_address || quoteData.place || ''}
+                  onChange={(e) => {
+                    handleMetaChange('site_address', e.target.value);
+                    handleMetaChange('place', e.target.value);
+                  }}
+                  placeholder="Enter site address..."
+                  className="flex-1 px-1.5 py-0.5 uppercase text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-[11px]"
+                />
+              ) : (
+                <span className="uppercase text-black break-words flex-1 leading-snug">{quoteData.site_address || quoteData.place || '-'}</span>
+              )}
+            </p>
           </div>
 
-          <div className="text-right space-y-0.5">
-            <p><span className="text-slate-700 font-normal">DATE : </span><span className="font-mono text-black">{quoteData.quote_date || '27/07/2026'}</span></p>
-            <p><span className="text-slate-700 font-normal">SITE ID : </span><span className="font-mono text-black">IEPL/26-27/{quoteData.quote_id?.split('-').pop() || '214'}</span></p>
-            <p><span className="text-slate-700 font-normal">Quot No : </span><span className="font-mono text-black font-bold">{quoteData.quote_id?.split('-').pop() || '214'}</span></p>
+          <div className="text-right space-y-1">
+            <p className="flex items-baseline justify-end gap-1.5">
+              <span className="text-slate-700 font-normal shrink-0">DATE : </span>
+              {editMode ? (
+                <input
+                  type="date"
+                  value={quoteData.quote_date || new Date().toISOString().split('T')[0]}
+                  onChange={(e) => handleMetaChange('quote_date', e.target.value)}
+                  className="px-1.5 py-0.5 font-mono text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-[11px]"
+                />
+              ) : (
+                <span className="font-mono text-black">{formatIndianDate(quoteData.quote_date) || quoteData.quote_date || formatIndianDate(new Date())}</span>
+              )}
+            </p>
+
+            <p className="flex items-baseline justify-end gap-1.5">
+              <span className="text-slate-700 font-normal shrink-0">SITE ID : </span>
+              {editMode ? (
+                <input
+                  type="text"
+                  value={quoteData.site_id !== undefined ? quoteData.site_id : (quoteData.quote_id ? `IEPL/26-27/${quoteData.quote_id.split('-').pop()}` : '')}
+                  onChange={(e) => handleMetaChange('site_id', e.target.value)}
+                  placeholder="Site ID..."
+                  className="px-1.5 py-0.5 font-mono text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-[11px] text-right w-36"
+                />
+              ) : (
+                <span className="font-mono text-black">{quoteData.site_id || (quoteData.quote_id ? `IEPL/26-27/${quoteData.quote_id.split('-').pop()}` : '-')}</span>
+              )}
+            </p>
+
+            <p className="flex items-baseline justify-end gap-1.5">
+              <span className="text-slate-700 font-normal shrink-0">Quot No : </span>
+              {editMode ? (
+                <input
+                  type="text"
+                  value={quoteData.quote_no !== undefined ? quoteData.quote_no : (quoteData.quote_id ? quoteData.quote_id.split('-').pop() : '')}
+                  onChange={(e) => {
+                    handleMetaChange('quote_no', e.target.value);
+                  }}
+                  placeholder="Quote No..."
+                  className="px-1.5 py-0.5 font-mono text-black font-bold bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-[11px] text-right w-28"
+                />
+              ) : (
+                <span className="font-mono text-black font-bold">{quoteData.quote_no || (quoteData.quote_id ? quoteData.quote_id.split('-').pop() : '-')}</span>
+              )}
+            </p>
           </div>
         </div>
 
-        {/* 4. MAIN SPECIFICATIONS TABLE */}
-        <div className="border border-black overflow-hidden">
+        {/* 4. MAIN SPECIFICATIONS TABLE LISTING ALL PRODUCTS */}
+        <div
+          className="pdf-avoid-break w-full border border-black overflow-hidden box-border"
+          style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+        >
           <table className="w-full text-left text-[10.5px] border-collapse">
             <thead>
               <tr className="bg-[#0F2C59] text-white font-bold text-[10px] uppercase border-b border-black">
-                <th className="p-1.5 w-10 text-center border-r border-slate-600">Sl No</th>
-                <th className="p-1.5 border-r border-slate-600">Description</th>
-                <th className="p-1.5 w-14 text-center border-r border-slate-600">Units</th>
-                <th className="p-1.5 w-14 text-center border-r border-slate-600">Quantity</th>
-                <th className="p-1.5 w-16 text-right border-r border-slate-600">Rate</th>
-                <th className="p-1.5 w-20 text-right">Amount</th>
+                <th className="p-1.5 w-10 text-center border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Sl No</th>
+                <th className="p-1.5 border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Description</th>
+                <th className="p-1.5 w-14 text-center border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Units</th>
+                <th className="p-1.5 w-16 text-center border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Quantity</th>
+                <th className="p-1.5 w-24 text-right border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Rate (₹)</th>
+                <th className="p-1.5 w-28 text-right align-middle" style={{ verticalAlign: 'middle' }}>Amount (₹)</th>
+                {editMode && (
+                  <th className="p-1.5 w-8 text-center bg-slate-800 text-amber-300 align-middle no-print" style={{ verticalAlign: 'middle' }}>
+                    ✕
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-black text-black font-normal">
-              <tr>
-                <td className="p-2 text-center font-bold font-mono border-r border-black align-middle">1</td>
-                <td className="p-2 border-r border-black space-y-1">
-                  <p className="font-bold text-xs uppercase text-black">D/S POLE BOARD SIZE : {boardSize}</p>
-                  <p className="text-[10px] text-black">LOGO size : 20" x 20"</p>
-                  <p className="text-[10px] text-black">SIGNATURE letter size : 77" x 20"</p>
-                  <p className="text-[10px] text-black font-bold">FOAM PVT LTD box size: 43.5" X 6"</p>
-                  
-                  {/* Key-Value Breakdown Grid */}
-                  <div className="pt-1.5 border-t border-slate-300 text-[9.5px] space-y-0.5">
-                    <div className="grid grid-cols-2 gap-x-2">
-                      <p><span className="font-semibold text-slate-800">Acrylic:</span> 2mm led special 040</p>
-                      <p><span className="font-semibold text-slate-800">Projection:</span> 60 mm trim cap white</p>
-                      <p><span className="font-semibold text-slate-800">Led Tray :</span> 3mm ACP</p>
-                      <p><span className="font-semibold text-slate-800">Led :</span> White Strip XSY</p>
-                      <p><span className="font-semibold text-slate-800">Power Supply :</span> Impex 1 year warranty</p>
-                      <p><span className="font-semibold text-slate-800">Fittings :</span> Key Hole</p>
-                      <p><span className="font-semibold text-slate-800">Workmanship Guarantee :</span> 1 year</p>
-                      <p><span className="font-semibold text-slate-800">Vinyl work :</span> Dark blue vinyl</p>
+              {products.map((prod, idx) => {
+                const { qty, rate, amount } = getProductCalculations(prod);
+
+                return (
+                  <tr key={prod.id || idx}>
+                    <td className="p-2 text-center font-bold font-mono border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
+                      {idx + 1}
+                    </td>
+                    <td className="p-2 border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
+                      {editMode ? (
+                        <input
+                          type="text"
+                          value={prod.title || ''}
+                          onChange={(e) => handleProductChange(idx, 'title', e.target.value)}
+                          placeholder={`PRODUCT ${idx + 1}`}
+                          className="w-full px-1.5 py-0.5 font-bold text-xs uppercase text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                        />
+                      ) : (
+                        <p className="font-bold text-xs uppercase text-black tracking-wide">
+                          {prod.title || `PRODUCT ${idx + 1}`}
+                        </p>
+                      )}
+                    </td>
+                    <td className="p-2 text-center font-bold border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
+                      {editMode ? (
+                        <input
+                          type="text"
+                          value={prod.units || 'LS'}
+                          onChange={(e) => handleProductChange(idx, 'units', e.target.value)}
+                          className="w-12 text-center px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs"
+                        />
+                      ) : (
+                        prod.units || 'LS'
+                      )}
+                    </td>
+                    <td className="p-2 text-center font-bold border-r border-black align-middle font-mono" style={{ verticalAlign: 'middle' }}>
+                      {editMode ? (
+                        <input
+                          type="number"
+                          step="any"
+                          value={qty}
+                          onChange={(e) => handleProductChange(idx, 'quantity', e.target.value)}
+                          className="w-14 text-center px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs font-mono"
+                        />
+                      ) : (
+                        qty
+                      )}
+                    </td>
+                    <td className="p-2 text-right font-bold border-r border-black align-middle font-mono" style={{ verticalAlign: 'middle' }}>
+                      {editMode ? (
+                        <input
+                          type="number"
+                          step="any"
+                          value={rate}
+                          onChange={(e) => handleProductChange(idx, 'rate', e.target.value)}
+                          className="w-20 text-right px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs font-mono"
+                        />
+                      ) : (
+                        rate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                      )}
+                    </td>
+                    <td className="p-2 text-right font-bold align-middle font-mono text-xs text-black" style={{ verticalAlign: 'middle' }}>
+                      {editMode ? (
+                        <input
+                          type="number"
+                          step="any"
+                          value={amount}
+                          onChange={(e) => handleProductChange(idx, 'amount', e.target.value)}
+                          className="w-24 text-right px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs font-mono"
+                        />
+                      ) : (
+                        `${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      )}
+                    </td>
+                    {editMode && (
+                      <td className="p-1.5 text-center align-middle no-print" style={{ verticalAlign: 'middle' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveProduct(idx)}
+                          disabled={products.length <= 1}
+                          className="text-rose-500 hover:text-rose-700 disabled:opacity-30 p-1 rounded"
+                          title="Delete line item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+
+              {editMode && (
+                <tr className="bg-amber-50/50 no-print">
+                  <td colSpan={7} className="p-1.5 text-left">
+                    <button
+                      type="button"
+                      onClick={handleAddProduct}
+                      className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Product Line Item</span>
+                    </button>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+            <tfoot>
+              {/* 5. TOTAL AMOUNT (SUBTOTAL) */}
+              {showSubtotal && (
+                <tr
+                  className="bg-slate-100 text-slate-900 border-t border-black font-semibold"
+                  style={{ height: '26px', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                >
+                  <td
+                    colSpan={5}
+                    className="px-3 py-1 text-left font-bold text-xs uppercase tracking-wider text-slate-900 align-middle"
+                    style={{ verticalAlign: 'middle' }}
+                  >
+                    {editMode ? (
+                      <input
+                        type="text"
+                        value={quoteData.subtotal_label !== undefined ? quoteData.subtotal_label : 'TOTAL AMOUNT'}
+                        onChange={(e) => updateQuoteData({ subtotal_label: e.target.value })}
+                        placeholder="TOTAL AMOUNT"
+                        className="px-1.5 py-0.5 font-bold text-xs uppercase bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-slate-900"
+                      />
+                    ) : (
+                      quoteData.subtotal_label || 'TOTAL AMOUNT'
+                    )}
+                  </td>
+                  <td
+                    className="px-3 py-1 text-right font-mono font-bold text-xs text-slate-900 tracking-tight align-middle whitespace-nowrap"
+                    style={{ verticalAlign: 'middle' }}
+                  >
+                    {editMode ? (
+                      <div className="flex items-center justify-end gap-1 font-mono font-bold text-xs">
+                        <span>₹</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={overallRoundedTotal}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            const newGst = isTaxEnabled ? Math.round(val * (gstPercent / 100)) : 0;
+                            updateQuoteData({
+                              custom_rounded_total: val,
+                              rounded_total: val,
+                              gst_amount: newGst,
+                              grand_total: val + newGst + adjustmentsTotal
+                            });
+                          }}
+                          className="w-24 text-right px-1 py-0.5 font-bold font-mono text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                        />
+                      </div>
+                    ) : (
+                      `₹${overallRoundedTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    )}
+                  </td>
+                  {editMode && (
+                    <td className="p-1 text-center align-middle no-print" style={{ verticalAlign: 'middle' }}>
+                      <button
+                        type="button"
+                        onClick={() => updateQuoteData({ show_subtotal: false })}
+                        className="text-slate-400 hover:text-rose-600 p-1 rounded transition"
+                        title="Remove Subtotal row"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              )}
+
+              {/* 5B. TAX ROW (ADD 18% GST / VAT / CUSTOM) */}
+              {isTaxEnabled && (
+                <tr
+                  className="bg-[#F8FAFC] text-slate-900 border-t border-slate-300"
+                  style={{ height: '26px', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                >
+                  <td
+                    colSpan={5}
+                    className="px-3 py-1 text-left align-middle"
+                    style={{ verticalAlign: 'middle' }}
+                  >
+                    {editMode ? (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <input
+                          type="text"
+                          value={taxPrefix}
+                          onChange={(e) => updateQuoteData({ tax_prefix: e.target.value })}
+                          placeholder="ADD"
+                          className="w-14 text-center px-1 py-0.5 bg-amber-50 border border-dashed border-amber-400 rounded text-xs font-bold text-black"
+                          title="Tax prefix (e.g. ADD, INCL)"
+                        />
+                        <input
+                          type="number"
+                          step="any"
+                          value={gstPercent}
+                          onChange={(e) => handleGstChange(e.target.value)}
+                          className="w-12 text-center px-1 py-0.5 bg-amber-50 border border-dashed border-amber-400 rounded text-xs font-bold text-black font-mono"
+                          title="Tax rate %"
+                        />
+                        <span className="font-bold text-xs">%</span>
+                        <input
+                          type="text"
+                          value={taxLabel}
+                          onChange={(e) => updateQuoteData({ tax_label: e.target.value })}
+                          placeholder="GST"
+                          className="w-16 text-center px-1 py-0.5 bg-amber-50 border border-dashed border-amber-400 rounded text-xs font-bold text-black uppercase"
+                          title="Tax label (e.g. GST, IGST, VAT)"
+                        />
+                      </div>
+                    ) : (
+                      <span
+                        className="font-bold text-slate-700 text-[10.5px] tracking-wide inline-flex items-center gap-1.5 align-middle"
+                        style={{ verticalAlign: 'middle' }}
+                      >
+                        <span>{taxPrefix}</span>
+                        <span>{gstPercent}%</span>
+                        <span>{taxLabel}</span>
+                      </span>
+                    )}
+                  </td>
+                  <td
+                    className="px-3 py-1 text-right font-mono font-bold text-xs text-slate-800 tracking-tight align-middle whitespace-nowrap"
+                    style={{ verticalAlign: 'middle', textAlign: 'right' }}
+                  >
+                    {editMode ? (
+                      <div className="flex items-center justify-end gap-1 font-mono font-bold text-xs">
+                        <span>₹</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={gstAmount}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value) || 0;
+                            updateQuoteData({
+                              gst_amount: val,
+                              _customGstAmount: true,
+                              grand_total: overallRoundedTotal + val + adjustmentsTotal
+                            });
+                          }}
+                          className="w-24 text-right px-1 py-0.5 font-bold font-mono text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                        />
+                      </div>
+                    ) : (
+                      `₹${gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    )}
+                  </td>
+                  {editMode && (
+                    <td className="p-1 text-center align-middle no-print" style={{ verticalAlign: 'middle' }}>
+                      <button
+                        type="button"
+                        onClick={handleRemoveTax}
+                        className="text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50 transition"
+                        title="Remove Tax (Exclude GST)"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              )}
+
+              {/* 5B-2. CUSTOM ADJUSTMENTS (DISCOUNTS / EXTRA CHARGES) */}
+              {customAdjustments.map((adj, adjIdx) => (
+                <tr
+                  key={adj.id || adjIdx}
+                  className="bg-amber-50/30 text-slate-900 border-t border-slate-300"
+                  style={{ height: '26px', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+                >
+                  <td
+                    colSpan={5}
+                    className="px-3 py-1 text-left align-middle"
+                    style={{ verticalAlign: 'middle' }}
+                  >
+                    {editMode ? (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <input
+                          type="text"
+                          value={adj.label || ''}
+                          onChange={(e) => handleUpdateAdjustment(adjIdx, 'label', e.target.value)}
+                          placeholder="e.g. Special Discount, Freight"
+                          className="w-48 px-1.5 py-0.5 font-bold text-xs bg-amber-50 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-slate-900"
+                        />
+                        <select
+                          value={adj.type || 'subtract'}
+                          onChange={(e) => handleUpdateAdjustment(adjIdx, 'type', e.target.value)}
+                          className="px-1.5 py-0.5 text-xs font-bold bg-white border border-slate-300 rounded outline-none"
+                        >
+                          <option value="subtract">(-) Deduct / Discount</option>
+                          <option value="add">(+) Add Charge</option>
+                        </select>
+                      </div>
+                    ) : (
+                      <span className="font-bold text-slate-700 text-[10.5px] tracking-wide">
+                        {adj.label} {adj.type === 'subtract' ? '(Discount)' : '(Extra Charge)'}
+                      </span>
+                    )}
+                  </td>
+                  <td
+                    className="px-3 py-1 text-right font-mono font-bold text-xs text-slate-800 tracking-tight align-middle whitespace-nowrap"
+                    style={{ verticalAlign: 'middle', textAlign: 'right' }}
+                  >
+                    {editMode ? (
+                      <div className="flex items-center justify-end gap-1 font-mono font-bold text-xs">
+                        <span>{adj.type === 'subtract' ? '- ₹' : '+ ₹'}</span>
+                        <input
+                          type="number"
+                          step="any"
+                          value={adj.amount || 0}
+                          onChange={(e) => handleUpdateAdjustment(adjIdx, 'amount', parseFloat(e.target.value) || 0)}
+                          className="w-24 text-right px-1 py-0.5 font-bold font-mono text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                        />
+                      </div>
+                    ) : (
+                      `${adj.type === 'subtract' ? '-' : '+'}₹${(parseFloat(adj.amount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    )}
+                  </td>
+                  {editMode && (
+                    <td className="p-1 text-center align-middle no-print" style={{ verticalAlign: 'middle' }}>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAdjustment(adjIdx)}
+                        className="text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50 transition"
+                        title="Remove adjustment"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+
+              {/* 5C. DARK PURPLE TOTAL AMOUNT ROW */}
+              <tr
+                className="bg-[#6B21A8] text-white border-t border-black"
+                style={{ height: '30px', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+              >
+                <td
+                  colSpan={5}
+                  className="px-3 py-1 text-left font-bold text-xs uppercase tracking-wider text-white align-middle"
+                  style={{ verticalAlign: 'middle' }}
+                >
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={quoteData.grand_total_label !== undefined ? quoteData.grand_total_label : (isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING GST)' : 'TOTAL AMOUNT')}
+                      onChange={(e) => updateQuoteData({ grand_total_label: e.target.value })}
+                      placeholder={isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING GST)' : 'TOTAL AMOUNT'}
+                      className="w-full max-w-[320px] px-1.5 py-0.5 font-bold text-xs uppercase bg-purple-900/70 text-white border border-dashed border-purple-300 rounded outline-none focus:bg-purple-950"
+                    />
+                  ) : (
+                    quoteData.grand_total_label || (isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING GST)' : 'TOTAL AMOUNT')
+                  )}
+                </td>
+                <td
+                  className="px-3 py-1 text-right font-mono font-bold text-sm text-white tracking-tight align-middle whitespace-nowrap"
+                  style={{ verticalAlign: 'middle' }}
+                >
+                  {editMode ? (
+                    <div className="flex items-center justify-end gap-1 font-mono font-black text-sm">
+                      <span>₹</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={totalWithGst}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value) || 0;
+                          updateQuoteData({
+                            grand_total: val,
+                            grand_total_with_tax: val
+                          });
+                        }}
+                        className="w-28 text-right px-1 py-0.5 font-black font-mono text-sm bg-purple-100 text-purple-950 border border-dashed border-purple-400 rounded outline-none focus:border-purple-600 focus:bg-white"
+                      />
                     </div>
-                    <p><span className="font-semibold text-slate-800">MS work :</span> 1.25" x 16g square pipe frame, 3" x 16g square pipe leg, base ACP cnc cutting and concreting.</p>
-                    <p><span className="font-semibold text-slate-800">Base :</span> ACP ER 130 solid gray</p>
+                  ) : (
+                    `₹${totalWithGst.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                  )}
+                </td>
+                {editMode && <td className="no-print"></td>}
+              </tr>
+
+              {/* 5D. TOTAL AMOUNT IN WORDS */}
+              <tr
+                className="bg-[#FAF5FF] border-t border-black text-slate-900"
+                style={{ height: '30px', minHeight: '30px', pageBreakInside: 'avoid', breakInside: 'avoid' }}
+              >
+                <td
+                  colSpan={editMode ? 7 : 6}
+                  className="px-3 py-1 text-left text-xs align-middle"
+                  style={{ height: '30px', verticalAlign: 'middle' }}
+                >
+                  <div className="flex items-center gap-3 flex-wrap leading-tight">
+                    {editMode ? (
+                      <input
+                        type="text"
+                        value={quoteData.amount_in_words_label !== undefined ? quoteData.amount_in_words_label : 'Total Amount in Words:'}
+                        onChange={(e) => updateQuoteData({ amount_in_words_label: e.target.value })}
+                        placeholder="Total Amount in Words:"
+                        className="w-44 px-1.5 py-0.5 font-extrabold uppercase tracking-wider text-purple-950 text-[10.5px] bg-purple-100 border border-dashed border-purple-400 rounded outline-none"
+                      />
+                    ) : (
+                      <span className="font-extrabold uppercase tracking-wider text-purple-950 text-[10.5px] whitespace-nowrap">
+                        {quoteData.amount_in_words_label || 'Total Amount in Words:'}
+                      </span>
+                    )}
+                    {editMode ? (
+                      <input
+                        type="text"
+                        value={quoteData.amount_in_words !== undefined ? quoteData.amount_in_words : autoAmountInWords}
+                        onChange={(e) => updateQuoteData({ amount_in_words: e.target.value })}
+                        placeholder="e.g. Indian Rupees ... Only"
+                        style={{ wordSpacing: '2px' }}
+                        className="flex-1 min-w-[280px] px-2 py-0.5 font-semibold italic text-xs bg-amber-50/90 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-purple-950"
+                      />
+                    ) : (
+                      <span
+                        className="font-semibold italic text-slate-800 text-[11px] tracking-normal leading-tight"
+                        style={{ wordSpacing: '2px' }}
+                      >
+                        {displayAmountInWords}
+                      </span>
+                    )}
                   </div>
                 </td>
-                <td className="p-2 text-center font-bold border-r border-black align-middle">LS</td>
-                <td className="p-2 text-center font-bold border-r border-black align-middle font-mono">1</td>
-                <td className="p-2 text-right font-bold border-r border-black align-middle font-mono">
-                  {roundedTotal.toLocaleString()}
-                </td>
-                <td className="p-2 text-right font-bold align-middle font-mono text-xs text-black">
-                  {roundedTotal.toLocaleString()}.00
+              </tr>
+
+              {/* 5E. EDIT CONTROLS TOOLBAR (ADD TAX / SUB-TOTAL / ADJUSTMENTS) */}
+              {editMode && (
+                <tr className="bg-slate-50 border-t border-slate-300 no-print">
+                  <td colSpan={7} className="px-3 py-1.5 text-left">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {!isTaxEnabled && (
+                        <button
+                          type="button"
+                          onClick={handleAddTax}
+                          className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add Tax / GST Row</span>
+                        </button>
+                      )}
+                      {!showSubtotal && (
+                        <button
+                          type="button"
+                          onClick={() => updateQuoteData({ show_subtotal: true })}
+                          className="px-2.5 py-1 rounded bg-slate-600 hover:bg-slate-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add Subtotal Row</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleAddAdjustment}
+                        className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Discount / Extra Charge</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tfoot>
+          </table>
+        </div>
+
+        {/* 6. LIGHT BLUE TERMS & CONDITIONS BOX */}
+        <div
+          className="pdf-avoid-break pdf-terms-box w-full border border-black space-y-0 overflow-hidden box-border"
+          style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+        >
+          <table className="w-full border-collapse border-b border-black" style={{ tableLayout: 'fixed' }}>
+            <tbody>
+              <tr>
+                <td
+                  className="w-full bg-[#93C5FD] text-black text-center font-bold text-[10px] uppercase tracking-wider px-2"
+                  style={{
+                    height: '22px',
+                    lineHeight: '22px',
+                    verticalAlign: 'middle',
+                    padding: '0px',
+                    margin: '0px',
+                    textAlign: 'center'
+                  }}
+                >
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={quoteData.terms_title || 'TERMS & CONDITIONS'}
+                      onChange={(e) => handleMetaChange('terms_title', e.target.value)}
+                      className="w-full bg-transparent text-black text-center font-bold text-[10px] uppercase tracking-wider outline-none border-b border-dashed border-amber-600 focus:bg-white/80"
+                    />
+                  ) : (
+                    quoteData.terms_title || 'TERMS & CONDITIONS'
+                  )}
                 </td>
               </tr>
             </tbody>
           </table>
-
-          {/* 5. DARK PURPLE GRAND TOTAL BANNER */}
-          <div className="bg-[#6B21A8] text-white p-2 flex items-center justify-between font-bold text-xs uppercase tracking-wider border-t border-black">
-            <span>GRAND TOTAL</span>
-            <span className="text-sm font-mono text-white tracking-tight">{roundedTotal.toLocaleString()}.00</span>
-          </div>
-        </div>
-
-        {/* 6. LIGHT BLUE TERMS & CONDITIONS BOX */}
-        <div className="border border-black space-y-0">
-          <div className="bg-[#93C5FD] text-black p-1 text-center font-bold text-[10px] uppercase tracking-wider border-b border-black">
-            TERMS & CONDITIONS
-          </div>
-          <div className="divide-y divide-slate-300 text-[9.5px] text-black">
-            {defaultTerms.map((term, tIdx) => (
-              <div key={tIdx} className="p-1 flex items-start gap-2">
-                <span className="font-bold w-4 text-center font-mono text-black">{tIdx + 1}</span>
-                <span className="leading-tight">{term}</span>
+          <div className="divide-y divide-slate-300 text-[9px] text-black">
+            {terms.map((term, tIdx) => (
+              <div
+                key={tIdx}
+                className="p-1 flex items-center gap-1.5"
+                style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+              >
+                <span className="font-bold w-3.5 text-center font-mono text-black text-[9px]">{tIdx + 1}</span>
+                {editMode ? (
+                  <div className="flex-1 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={term}
+                      onChange={(e) => handleTermChange(tIdx, e.target.value)}
+                      className="flex-1 px-1.5 py-0.5 text-[9px] bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTerm(tIdx)}
+                      className="text-rose-500 hover:text-rose-700 p-0.5 no-print"
+                      title="Delete term"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <span className="leading-tight flex-1 text-[9px]">{term}</span>
+                )}
               </div>
             ))}
+
+            {editMode && (
+              <div className="p-1 bg-amber-50/60 no-print flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleAddTerm}
+                  className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-2.5 h-2.5" />
+                  <span>Add Term / Condition</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* 7. SIGNAGE VISUAL PROOF IMAGE AT BOTTOM */}
-        {signageImg && (
-          <div className="pt-2 flex flex-col items-center justify-center">
-            <div className="border border-slate-400 p-2 bg-slate-100 max-w-md">
-              <img src={signageImg} alt="Signage Design Render" className="max-h-64 w-auto object-contain" />
+        {/* 7. VISUAL DESIGN PROOFS FOR ALL PRODUCTS (STRICTLY 2-COLUMN GRID) */}
+        {products.some(p => p.images?.signage || p.mockup_image) && (
+          <div
+            className="pt-1 space-y-2 pdf-proofs-section"
+            style={{ pageBreakInside: 'auto', breakInside: 'auto' }}
+          >
+            <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+              <tbody>
+                <tr>
+                  <td
+                    className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider"
+                    style={{
+                      height: '22px',
+                      lineHeight: '22px',
+                      verticalAlign: 'middle',
+                      padding: '0px',
+                      margin: '0px',
+                      textAlign: 'center'
+                    }}
+                  >
+                    VISUAL DESIGN PROOFS
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            
+            {/* STRICT 2-COLUMN GRID AS REQUESTED WITH ENLARGED SQUARE-LIKE FRAMES */}
+            <div className={`grid gap-3 ${products.filter(p => p.images?.signage || p.mockup_image).length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {products.map((prod, pIdx) => {
+                const img = prod.images?.signage || prod.mockup_image;
+                if (!img) return null;
+                return (
+                  <div
+                    key={prod.id || pIdx}
+                    className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
+                    style={{
+                      pageBreakInside: 'avoid',
+                      breakInside: 'avoid',
+                      minHeight: '260px'
+                    }}
+                  >
+                    <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2 truncate">
+                      Item {pIdx + 1}: {prod.title || `Product ${pIdx + 1}`}
+                    </div>
+                    {/* Square-like frame container */}
+                    <div
+                      className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden"
+                      style={{ minHeight: '210px', height: '210px' }}
+                    >
+                      <img
+                        src={img}
+                        alt={prod.title || 'Design Proof'}
+                        className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm"
+                        style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

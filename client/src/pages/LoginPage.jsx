@@ -1,45 +1,51 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogIn, UserPlus, Shield, User, Lock, Building2, ChevronDown, Sparkles, Sun, Moon } from 'lucide-react';
+import { LogIn, UserPlus, ShieldCheck, Lock, Building2, ChevronDown, KeyRound, CheckCircle2, ArrowLeft, Sun, Moon, Phone, Mail, ShieldAlert, Send, Eye, EyeOff } from 'lucide-react';
 import axios from 'axios';
 
 export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('login'); // 'login' | 'register'
+  const [activeTab, setActiveTab] = useState('login'); // 'login' | 'reset' | 'initial_admin'
   const [employees, setEmployees] = useState([]);
   const [selectedEmployeeName, setSelectedEmployeeName] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Registration Form State
+  // Initial Setup Form State (Used ONLY when 0 staff accounts exist)
   const [regName, setRegName] = useState('');
-  const [regDesignation, setRegDesignation] = useState('Signage Designer');
+  const [regDesignation, setRegDesignation] = useState('Developer');
+  const [regPhone, setRegPhone] = useState('');
+  const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
 
-  const designationGroups = [
-    {
-      group: 'Designers',
-      options: ['Signage Designer', 'Interior & Exterior Designer']
-    },
-    {
-      group: 'Cost Managers',
-      options: ['Material Cost Manager', 'Material Sourcing Manager']
-    },
-    {
-      group: 'Front Office',
-      options: ['Front Office Manager']
-    }
-  ];
+  // Password Reset Form State
+  const [resetName, setResetName] = useState('');
+  const [resetContact, setResetContact] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
 
-  // Fetch registered employees list for quick dropdown
+  // Fetch registered employees list
   const fetchEmployees = async () => {
     try {
       const res = await axios.get('/api/auth/employees');
       const list = res.data || [];
       setEmployees(list);
-      if (list.length > 0 && !selectedEmployeeName) {
-        setSelectedEmployeeName(list[0].name);
+      if (list.length > 0) {
+        if (!selectedEmployeeName) {
+          setSelectedEmployeeName(list[0].name);
+          setResetName(list[0].name);
+        }
+        if (activeTab === 'initial_admin') {
+          setActiveTab('login');
+        }
+      } else {
+        // If 0 employees exist in system, auto switch to initial admin setup
+        setActiveTab('initial_admin');
       }
     } catch (err) {
       console.error('Fetch employees error:', err);
@@ -63,6 +69,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
     try {
       setLoading(true);
       setError('');
+      setSuccessMessage('');
       const res = await axios.post('/api/auth/login', {
         name: selectedEmployeeName,
         password
@@ -77,28 +84,118 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
     }
   };
 
-  // Handle Registration submission
-  const handleRegisterSubmit = async (e) => {
+  // Handle First-Time Initial Admin Account Registration (when DB is empty)
+  const handleInitialAdminRegister = async (e) => {
     e.preventDefault();
     if (!regName.trim() || !regPassword) {
-      setError('Name and Password are required.');
+      setError('Staff Name and Password are required.');
+      return;
+    }
+
+    if (!regPhone.trim() && !regEmail.trim()) {
+      setError('Mobile Number or Email Address is required for security verification.');
       return;
     }
 
     try {
       setLoading(true);
       setError('');
+      setSuccessMessage('');
       const res = await axios.post('/api/auth/register', {
         name: regName.trim(),
         designation: regDesignation,
+        phone: regPhone.trim(),
+        email: regEmail.trim(),
         password: regPassword
       });
 
       onLoginSuccess(res.data.user);
       navigate('/dashboard');
     } catch (err) {
-      console.error('Register error:', err);
+      console.error('Initial admin register error:', err);
       setError(err.response?.data?.error || 'Registration failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Step 1: Send Security OTP Code via Email
+  const handleSendOtp = async (e) => {
+    e.preventDefault();
+    const targetName = resetName || selectedEmployeeName || (employees[0]?.name);
+
+    if (!targetName) {
+      setError('Please select an employee account.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError('');
+      setSuccessMessage('');
+      const res = await axios.post('/api/auth/send-otp', {
+        name: targetName
+      });
+
+      setOtpSent(true);
+      setSuccessMessage(res.data.message || 'Security OTP code generated successfully!');
+    } catch (err) {
+      console.error('Send OTP error:', err);
+      setError(err.response?.data?.error || 'Security verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Step 2: Verify OTP & Reset Password
+  const handleVerifyOtpAndReset = async (e) => {
+    e.preventDefault();
+    const targetName = resetName || selectedEmployeeName || (employees[0]?.name);
+
+    if (!otpCode.trim()) {
+      setError('Please enter the 6-digit Security OTP code.');
+      return;
+    }
+
+    if (!resetNewPassword) {
+      setError('Please enter your new password.');
+      return;
+    }
+
+    if (resetNewPassword !== resetConfirmPassword) {
+      setError('New password and confirm password do not match.');
+      return;
+    }
+
+    if (resetNewPassword.length < 4) {
+      setError('Password must be at least 4 characters long.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError('');
+      const res = await axios.post('/api/auth/reset-password', {
+        name: targetName,
+        otp: otpCode.trim(),
+        newPassword: resetNewPassword
+      });
+
+      setSuccessMessage(res.data.message || 'Password reset verified successfully!');
+      setSelectedEmployeeName(targetName);
+      setPassword(resetNewPassword);
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setOtpCode('');
+      setOtpSent(false);
+
+      // Auto switch back to login after short pause
+      setTimeout(() => {
+        setActiveTab('login');
+      }, 1800);
+    } catch (err) {
+      console.error('Reset password verification error:', err);
+      setError(err.response?.data?.error || 'Failed to verify OTP and reset password.');
     } finally {
       setLoading(false);
     }
@@ -127,61 +224,71 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
         <div className="p-8 text-center bg-slate-50 dark:bg-gradient-to-b dark:from-slate-900 dark:to-slate-950 border-b border-slate-200 dark:border-slate-800/80">
           <img
             src="/logo-light.jpg"
-            alt="Interext Logo"
+            alt="Logo"
             className="h-16 w-16 object-cover rounded-2xl dark:hidden mx-auto shadow-xl border border-slate-200 mb-3"
           />
           <img
             src="/logo-dark.jpg"
-            alt="Interext Logo"
+            alt="Logo"
             className="h-16 w-16 object-cover rounded-2xl hidden dark:block mx-auto shadow-xl border border-slate-700 mb-3"
           />
-          <h1 className="text-2xl font-black tracking-wide text-slate-900 dark:text-white">
-            INTEREXT <span className="text-teal-600 dark:text-teal-400 text-xs px-2 py-0.5 rounded bg-teal-500/10 border border-teal-500/20 font-bold">Pvt. Ltd.</span>
+          <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            Quotation & Estimation System
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-center gap-1.5 font-medium">
             <Building2 className="w-3.5 h-3.5 text-teal-500" />
-            Signage, Interior & Exterior Quotation System
+            Signage, Interior & Exterior
           </p>
 
-          {/* Tab Control */}
-          <div className="grid grid-cols-2 gap-1 bg-slate-200 dark:bg-slate-950 p-1.5 rounded-xl mt-6 border border-slate-300 dark:border-slate-800/80">
-            <button
-              type="button"
-              onClick={() => { setActiveTab('login'); setError(''); }}
-              className={`py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                activeTab === 'login'
-                  ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Employee Login</span>
-            </button>
+          {/* Navigation Tab Control (Restricted Account Creation) */}
+          {employees.length > 0 && (
+            <div className="grid grid-cols-2 gap-1 bg-slate-200 dark:bg-slate-950 p-1.5 rounded-xl mt-6 border border-slate-300 dark:border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => { setActiveTab('login'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
+                className={`py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  activeTab === 'login'
+                    ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Employee Login</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => { setActiveTab('register'); setError(''); }}
-              className={`py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                activeTab === 'register'
-                  ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Create Account</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => { setActiveTab('reset'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
+                className={`py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  activeTab === 'reset'
+                    ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Password Reset</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {error && (
-          <div className="px-6 py-3 bg-rose-100 dark:bg-rose-950/90 text-rose-800 dark:text-rose-200 text-xs font-semibold border-b border-rose-300 dark:border-rose-800 text-center">
-            {error}
+          <div className="px-6 py-3 bg-rose-100 dark:bg-rose-950/90 text-rose-800 dark:text-rose-200 text-xs font-semibold border-b border-rose-300 dark:border-rose-800 text-center flex items-center justify-center gap-1.5">
+            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{error}</span>
           </div>
         )}
 
-        {/* TAB 1: QUICK DROPDOWN EMPLOYEE LOGIN */}
+        {successMessage && (
+          <div className="px-6 py-3 bg-emerald-100 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs font-semibold border-b border-emerald-300 dark:border-emerald-800 text-center flex items-center justify-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+        )}
+
+        {/* TAB 1: EMPLOYEE LOGIN */}
         {activeTab === 'login' && (
-          <form onSubmit={handleLoginSubmit} className="p-6 space-y-5">
+          <form onSubmit={handleLoginSubmit} className="p-6 space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                 Select Your Name <span className="text-teal-500">*</span>
@@ -189,45 +296,72 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
               <div className="relative">
                 <select
                   value={selectedEmployeeName}
-                  onChange={(e) => setSelectedEmployeeName(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedEmployeeName(e.target.value);
+                    setResetName(e.target.value);
+                  }}
                   className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm focus:border-teal-500 outline-none appearance-none cursor-pointer pr-10"
                 >
-                  {employees.length === 0 ? (
-                    <option value="" disabled>-- No Registered Staff --</option>
-                  ) : (
-                    employees.map(emp => (
-                      <option key={emp.id} value={emp.name}>
-                        {emp.name} ({emp.designation})
-                      </option>
-                    ))
-                  )}
+                  {employees.map(emp => (
+                    <option key={emp.id} value={emp.name}>
+                      {emp.name} ({emp.designation})
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
               </div>
             </div>
 
             {selectedEmployeeObj && (
-              <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-slate-400">Department Role:</span>
-                <span className="font-bold text-teal-700 dark:text-teal-300 px-2.5 py-0.5 rounded-md bg-teal-500/10 border border-teal-500/20">
-                  {selectedEmployeeObj.designation} ({selectedEmployeeObj.department})
-                </span>
+              <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Department Role:</span>
+                  <span className="font-bold text-teal-700 dark:text-teal-300 px-2.5 py-0.5 rounded-md bg-teal-500/10 border border-teal-500/20">
+                    {selectedEmployeeObj.designation} ({selectedEmployeeObj.department})
+                  </span>
+                </div>
+                {selectedEmployeeObj.email && (
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <span>Registered Email:</span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {selectedEmployeeObj.email}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Password <span className="text-teal-500">*</span>
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Password <span className="text-teal-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('reset'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
+                  className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
+                  <span>Forgot Password?</span>
+                </button>
+              </div>
               <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-teal-500 outline-none"
+                  className="w-full pl-10 pr-10 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-teal-500 outline-none"
                 />
-                <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5" />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                  title={showPassword ? "Hide Password" : "Show Password"}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
@@ -238,53 +372,213 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
             >
               {loading ? 'Authenticating...' : 'Log In to Workspace'}
             </button>
+
+            <p className="text-[11px] text-slate-400 text-center pt-2">
+              🔒 Account creation is restricted to Front Office Manager, System Admin & System Head.
+            </p>
           </form>
         )}
 
-        {/* TAB 2: CREATE NEW ACCOUNT */}
-        {activeTab === 'register' && (
-          <form onSubmit={handleRegisterSubmit} className="p-6 space-y-4">
+        {/* TAB 2: HIGH-SECURITY OTP PASSWORD RESET */}
+        {activeTab === 'reset' && (
+          <div className="p-6 space-y-4">
+            <div className="text-center pb-2 border-b border-slate-200 dark:border-slate-800">
+              <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center justify-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-teal-500" />
+                Email OTP Password Reset
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Security verification code dispatched to registered email address.
+              </p>
+            </div>
+
+            {!otpSent ? (
+              /* STEP 1: REQUEST OTP */
+              <form onSubmit={handleSendOtp} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Select Staff Profile <span className="text-teal-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={resetName || selectedEmployeeName}
+                      onChange={(e) => setResetName(e.target.value)}
+                      className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-xs focus:border-teal-500 outline-none appearance-none cursor-pointer pr-10"
+                    >
+                      {employees.map(emp => (
+                        <option key={emp.id} value={emp.name}>
+                          {emp.name} ({emp.designation})
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-slate-700 dark:text-slate-300 text-xs space-y-1">
+                  <div className="font-extrabold text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Secure Direct Dispatch</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
+                    The 6-digit Security OTP will be sent <strong>exclusively</strong> to the pre-registered email address on file for the selected staff profile.
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 flex items-center justify-center gap-2"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{loading ? 'Sending OTP Email...' : 'Send Security OTP via Email'}</span>
+                </button>
+              </form>
+            ) : (
+              /* STEP 2: VERIFY OTP & SET NEW PASSWORD */
+              <form onSubmit={handleVerifyOtpAndReset} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    6-Digit Security OTP Code <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    placeholder="Enter 6-digit OTP code"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-teal-500 text-slate-900 dark:text-white font-mono font-extrabold text-base tracking-widest text-center focus:border-teal-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    New Password <span className="text-teal-500">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="Enter new password (min 4 characters)"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Confirm New Password <span className="text-teal-500">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 flex items-center justify-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{loading ? 'Verifying OTP...' : 'Verify OTP & Reset Password'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => { setOtpSent(false); setError(''); }}
+                  className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mt-1"
+                >
+                  Re-send Security OTP
+                </button>
+              </form>
+            )}
+
+            <button
+              type="button"
+              onClick={() => { setActiveTab('login'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
+              className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 mt-2 py-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Employee Login</span>
+            </button>
+          </div>
+        )}
+
+        {/* INITIAL FIRST-TIME SETUP: Rendered ONLY when database has 0 employees */}
+        {activeTab === 'initial_admin' && employees.length === 0 && (
+          <form onSubmit={handleInitialAdminRegister} className="p-6 space-y-4">
+            <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-800 dark:text-teal-200 text-xs text-center font-bold">
+              ⚙️ Initial Company Setup: Register Front Office Manager / Admin Account
+            </div>
+
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Full Employee Name <span className="text-rose-500">*</span>
+                Full Name <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
-                placeholder="e.g. Abhishek Kumar"
+                placeholder="e.g. Front Office Manager"
                 className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Designation / Department Role <span className="text-rose-500">*</span>
+                Admin Role <span className="text-rose-500">*</span>
               </label>
               <select
                 value={regDesignation}
                 onChange={(e) => setRegDesignation(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
               >
-                {designationGroups.map(grp => (
-                  <optgroup key={grp.group} label={`-- ${grp.group} --`}>
-                    {grp.options.map(opt => (
-                      <option key={opt} value={opt}>{opt}</option>
-                    ))}
-                  </optgroup>
-                ))}
+                <option value="Developer">Developer (Admin & Full Control)</option>
+                <option value="System Admin">System Admin</option>
+                <option value="Managing Director & System Head">Managing Director & System Head</option>
+                <option value="System Head">System Head</option>
+                <option value="Front Office Manager">Front Office Manager</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Set Password <span className="text-rose-500">*</span>
+                Email Address <span className="text-rose-500">* (For Security OTPs)</span>
+              </label>
+              <input
+                type="email"
+                value={regEmail}
+                onChange={(e) => setRegEmail(e.target.value)}
+                placeholder="e.g. admin@company.com"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Mobile Phone Number <span className="text-slate-400">(Optional)</span>
+              </label>
+              <input
+                type="tel"
+                value={regPhone}
+                onChange={(e) => setRegPhone(e.target.value)}
+                placeholder="e.g. +91 98470 12345"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Password <span className="text-rose-500">*</span>
               </label>
               <input
                 type="password"
                 value={regPassword}
                 onChange={(e) => setRegPassword(e.target.value)}
-                placeholder="Create password"
+                placeholder="Create initial admin password"
                 className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
               />
             </div>
@@ -292,9 +586,9 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2"
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-black text-sm shadow-lg shadow-teal-500/25 disabled:opacity-50 mt-2"
             >
-              {loading ? 'Creating Account...' : 'Create Account & Log In'}
+              {loading ? 'Setting up...' : 'Create Admin Account & Launch'}
             </button>
           </form>
         )}

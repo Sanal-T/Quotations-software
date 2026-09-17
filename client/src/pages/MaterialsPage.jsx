@@ -1,14 +1,52 @@
-import React, { useState, useEffect } from 'react';
-import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles } from 'lucide-react';
 import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-export default function MaterialsPage() {
+export default function MaterialsPage({ onUpdateUndoState }) {
   const navigate = useNavigate();
+  const { tab } = useParams();
+  const [searchParams] = useSearchParams();
+
+  // URL-driven active tab: /materials/:tab or /materials?tab=...
+  const activeTab = useMemo(() => {
+    const raw = (tab || searchParams.get('tab') || 'catalog').toLowerCase();
+    if (raw === 'custom' || raw === 'custom-materials') return 'custom';
+    if (raw === 'history' || raw === 'trends' || raw === 'price-history') return 'history';
+    return 'catalog';
+  }, [tab, searchParams]);
+
+  const handleTabChange = (newTab) => {
+    navigate(`/materials/${newTab}`);
+    if (newTab === 'custom') {
+      fetchCustomMaterials();
+    }
+  };
+
   const [materials, setMaterials] = useState([]);
+  const [rateHistory, setRateHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [selectedCategory, setSelectedCategory] = useState(() => {
+    return localStorage.getItem('interext_materials_category') || 'ALL';
+  });
+
+  useEffect(() => {
+    if (selectedCategory) {
+      localStorage.setItem('interext_materials_category', selectedCategory);
+    }
+  }, [selectedCategory]);
+  const [selectedHistoryItem, setSelectedHistoryItem] = useState('ALL');
+
+  // Tally Sync State
+  const [tallySyncing, setTallySyncing] = useState(false);
+  const [tallyMessage, setTallyMessage] = useState('');
+  const [showTallyModal, setShowTallyModal] = useState(false);
+
+  // History Stack for Materials Master Catalog
+  const [past, setPast] = useState([]);
+  const [future, setFuture] = useState([]);
 
   // New Item State
   const [newName, setNewName] = useState('');
@@ -21,10 +59,21 @@ export default function MaterialsPage() {
   const [editingId, setEditingId] = useState(null);
   const [editRate, setEditRate] = useState('');
 
+  // Custom Materials from Presets State
+  const [customMaterials, setCustomMaterials] = useState([]);
+  const [customLoading, setCustomLoading] = useState(false);
+  const [editingCustomName, setEditingCustomName] = useState(null);
+  const [customEditRate, setCustomEditRate] = useState('');
+  const [customSelectedUnit, setCustomSelectedUnit] = useState('ALL');
+  const [customSearchQuery, setCustomSearchQuery] = useState('');
+  const [customFilterMaster, setCustomFilterMaster] = useState('ALL'); // 'ALL' | 'IN_MASTER' | 'NOT_IN_MASTER'
+  const [expandedPresetsName, setExpandedPresetsName] = useState(null);
+  const [customActionMsg, setCustomActionMsg] = useState('');
+
   const fetchMaterials = async () => {
     try {
       setLoading(true);
-      const res = await axios.get('/api/materials');
+      const res = await axios.get('/api/materials?master_only=true');
       setMaterials(res.data || []);
     } catch (err) {
       console.error('Fetch materials error:', err);
@@ -33,8 +82,365 @@ export default function MaterialsPage() {
     }
   };
 
+  const fetchRateHistory = async () => {
+    try {
+      const res = await axios.get('/api/materials/rate-history');
+      setRateHistory(res.data || []);
+    } catch (err) {
+      console.error('Fetch rate history error:', err);
+    }
+  };
+
+  const fetchCustomMaterials = async () => {
+    try {
+      setCustomLoading(true);
+      const res = await axios.get('/api/materials/custom');
+      setCustomMaterials(res.data || []);
+    } catch (err) {
+      console.error('Fetch custom materials error:', err);
+    } finally {
+      setCustomLoading(false);
+    }
+  };
+
+  const handleSaveCustomRate = async (materialName) => {
+    if (!materialName || customEditRate === '' || isNaN(parseFloat(customEditRate))) {
+      alert('Please enter a valid rate.');
+      return;
+    }
+
+    try {
+      const rateNum = parseFloat(customEditRate);
+      const currentItem = customMaterials.find(m => m.name === materialName);
+      const oldRate = currentItem ? currentItem.rate : 0;
+
+      const res = await axios.put('/api/materials/custom/rate', {
+        materialName,
+        newRate: rateNum
+      });
+      setCustomActionMsg(`✅ ${res.data.message || `Updated rate for "${materialName}" to ₹${rateNum}.`}`);
+      setEditingCustomName(null);
+
+      if (oldRate !== rateNum) {
+        setPast(prev => [...prev, {
+          type: 'EDIT_CUSTOM_RATE',
+          materialName,
+          oldRate,
+          newRate: rateNum
+        }]);
+        setFuture([]);
+      }
+
+      fetchCustomMaterials();
+      fetchRateHistory();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Update custom rate error:', err);
+      alert(err.response?.data?.error || 'Failed to update rate across presets.');
+    }
+  };
+
+  const handleAddToMaster = async (item) => {
+    try {
+      const res = await axios.post('/api/materials/custom/add-to-master', {
+        name: item.name,
+        unit: item.unit,
+        default_rate: item.rate,
+        category: 'Preset Custom'
+      });
+      const createdId = res.data?.id;
+      setCustomActionMsg(`✅ ${res.data.message || `Added "${item.name}" to Master Materials Catalog.`}`);
+
+      setPast(prev => [...prev, {
+        type: 'ADD_CUSTOM_TO_MASTER',
+        item,
+        createdId
+      }]);
+      setFuture([]);
+
+      fetchCustomMaterials();
+      fetchMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Add custom to master error:', err);
+      alert(err.response?.data?.error || 'Failed to add material to master catalog.');
+    }
+  };
+
+  const handleMakePresetOnly = async (item) => {
+    if (!item) return;
+    if (!window.confirm(`Change "${item.name}" into 'Preset only'?\n\nThis will remove it from the Master Materials Catalog, but keep it active in all presets.`)) {
+      return;
+    }
+
+    try {
+      const res = await axios.post('/api/materials/custom/remove-from-master', {
+        name: item.name,
+        master_id: item.master_id
+      });
+
+      setCustomActionMsg(`✅ Changed "${item.name}" into Preset Only (removed from Master Catalog).`);
+
+      setPast(prev => [...prev, {
+        type: 'MAKE_PRESET_ONLY',
+        item,
+        masterItem: {
+          id: item.master_id,
+          name: item.name,
+          unit: item.unit,
+          default_rate: item.master_rate || item.rate,
+          category: item.master_category || 'Preset Custom'
+        }
+      }]);
+      setFuture([]);
+
+      fetchCustomMaterials();
+      fetchMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Make preset only error:', err);
+      alert(err.response?.data?.error || 'Failed to change material to Preset Only.');
+    }
+  };
+
+  const standardUnitOptions = useMemo(() => {
+    const defaults = [
+      'SQFT', 'Sq.Ft', 'nos', 'PCS', 'PC', 'Mtr', 'Meter', 'Roll', 'Sq.Mtr', 'Kg', 'pkt', 'LS', 'Ft', 'Ltr', 'Box', 'Set', 'RFT', 'Tube', 'Bottle', 'Sheet', 'Can', 'Pack', 'Job', 'Pair'
+    ];
+    const catalogUnits = (materials || []).map(m => m.unit).filter(Boolean);
+    return Array.from(new Set([...defaults, ...catalogUnits]));
+  }, [materials]);
+
   useEffect(() => {
     fetchMaterials();
+    fetchRateHistory();
+    fetchCustomMaterials();
+  }, []);
+
+  // Tally Prime Live Sync Request
+  const handleSyncTally = async () => {
+    try {
+      setTallySyncing(true);
+      setTallyMessage('');
+      const res = await axios.post('/api/materials/sync-tally', {
+        tallyHost: '103.25.126.203',
+        tallyPort: 9000
+      });
+      setTallyMessage(`✅ ${res.data.message}`);
+      fetchMaterials();
+      fetchRateHistory();
+    } catch (err) {
+      console.error('Tally Sync Error:', err);
+      const errMsg = err.response?.data?.error || 'Could not connect to Tally Cloud Server on 103.25.126.203:9000.';
+      setTallyMessage(`⚠️ ${errMsg}`);
+    } finally {
+      setTallySyncing(false);
+    }
+  };
+
+  // Tally File Batch Rates Import (Excel, XML, or CSV rates array)
+  const handleTallyFileUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
+      try {
+        const formData = new FormData();
+        formData.append('tallyFile', file);
+        const res = await axios.post('/api/materials/upload-tally-excel', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        alert(`✅ ${res.data.message}`);
+        setShowTallyModal(false);
+        fetchMaterials();
+        fetchRateHistory();
+      } catch (err) {
+        console.error('Tally Excel upload error:', err);
+        alert(err.response?.data?.error || 'Failed to parse Tally Excel file.');
+      }
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      try {
+        const text = event.target?.result || '';
+        const parsedRates = [];
+
+        if (text.includes('<ENVELOPE>') || text.includes('<DSPDISPNAME>')) {
+          const matches = [...text.matchAll(/<DSPDISPNAME>(.*?)<\/DSPDISPNAME>[\s\S]*?<DSPCLRATE>(.*?)<\/DSPCLRATE>/gi)];
+          matches.forEach(m => {
+            const name = m[1].trim();
+            const rawRate = m[2].replace(/[^0-9.]/g, '');
+            const rate = parseFloat(rawRate);
+            if (name && !isNaN(rate) && rate > 0) {
+              parsedRates.push({ name, rate });
+            }
+          });
+        } else {
+          const lines = text.split('\n');
+          lines.forEach(line => {
+            const parts = line.split(/[,;\t]/);
+            if (parts.length >= 2) {
+              const name = parts[0].trim().replace(/^["']|["']$/g, '');
+              const rate = parseFloat(parts[1].trim().replace(/[^0-9.]/g, ''));
+              if (name && !isNaN(rate) && rate > 0) {
+                parsedRates.push({ name, rate });
+              }
+            }
+          });
+        }
+
+        if (parsedRates.length === 0) {
+          alert('Could not parse material rates from file. Please ensure the file contains Stock Name and Rates.');
+          return;
+        }
+
+        const res = await axios.post('/api/materials/sync-tally', { rates: parsedRates });
+        alert(`✅ ${res.data.message}`);
+        setShowTallyModal(false);
+        fetchMaterials();
+        fetchRateHistory();
+      } catch (err) {
+        console.error('Tally import error:', err);
+        alert('Failed to parse Tally rates file.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const undo = async () => {
+    if (past.length === 0) return;
+    const action = past[past.length - 1];
+    const newPast = past.slice(0, past.length - 1);
+
+    try {
+      if (action.type === 'ADD') {
+        await axios.delete(`/api/materials/${action.item.id}`);
+        setCustomActionMsg(`↩️ Reverted: Deleted "${action.item.name}"`);
+      } else if (action.type === 'EDIT_RATE') {
+        await axios.put(`/api/materials/${action.item.id}`, {
+          name: action.item.name,
+          unit: action.item.unit,
+          category: action.item.category,
+          default_rate: action.oldRate
+        });
+        setCustomActionMsg(`↩️ Reverted rate for "${action.item.name}" to ₹${action.oldRate}`);
+      } else if (action.type === 'DELETE') {
+        await axios.post('/api/materials', action.item);
+        setCustomActionMsg(`↩️ Restored "${action.item.name}"`);
+      } else if (action.type === 'EDIT_CUSTOM_RATE') {
+        await axios.put('/api/materials/custom/rate', {
+          materialName: action.materialName,
+          newRate: action.oldRate
+        });
+        setCustomActionMsg(`↩️ Reverted rate for "${action.materialName}" back to ₹${action.oldRate}`);
+      } else if (action.type === 'ADD_CUSTOM_TO_MASTER') {
+        if (action.createdId) {
+          await axios.delete(`/api/materials/${action.createdId}`);
+        } else {
+          const mRes = await axios.get('/api/materials?master_only=true');
+          const found = (mRes.data || []).find(m => m.name.toLowerCase() === action.item.name.toLowerCase());
+          if (found) await axios.delete(`/api/materials/${found.id}`);
+        }
+        setCustomActionMsg(`↩️ Removed "${action.item.name}" from Master Catalog`);
+      } else if (action.type === 'MAKE_PRESET_ONLY') {
+        await axios.post('/api/materials/custom/add-to-master', {
+          name: action.masterItem.name,
+          unit: action.masterItem.unit,
+          default_rate: action.masterItem.default_rate,
+          category: action.masterItem.category
+        });
+        setCustomActionMsg(`↩️ Restored "${action.item.name}" to Master Catalog`);
+      }
+
+      setPast(newPast);
+      setFuture(prev => [action, ...prev]);
+      fetchMaterials();
+      fetchRateHistory();
+      fetchCustomMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Undo error:', err);
+    }
+  };
+
+  const redo = async () => {
+    if (future.length === 0) return;
+    const action = future[0];
+    const newFuture = future.slice(1);
+
+    try {
+      if (action.type === 'ADD') {
+        await axios.post('/api/materials', action.item);
+        setCustomActionMsg(`↪️ Redone: Re-added "${action.item.name}"`);
+      } else if (action.type === 'EDIT_RATE') {
+        await axios.put(`/api/materials/${action.item.id}`, {
+          name: action.item.name,
+          unit: action.item.unit,
+          category: action.item.category,
+          default_rate: action.newRate
+        });
+        setCustomActionMsg(`↪️ Redone: Set rate for "${action.item.name}" to ₹${action.newRate}`);
+      } else if (action.type === 'DELETE') {
+        await axios.delete(`/api/materials/${action.item.id}`);
+        setCustomActionMsg(`↪️ Redone: Deleted "${action.item.name}"`);
+      } else if (action.type === 'EDIT_CUSTOM_RATE') {
+        await axios.put('/api/materials/custom/rate', {
+          materialName: action.materialName,
+          newRate: action.newRate
+        });
+        setCustomActionMsg(`↪️ Redone: Rate for "${action.materialName}" to ₹${action.newRate}`);
+      } else if (action.type === 'ADD_CUSTOM_TO_MASTER') {
+        const res = await axios.post('/api/materials/custom/add-to-master', {
+          name: action.item.name,
+          unit: action.item.unit,
+          default_rate: action.item.rate,
+          category: 'Preset Custom'
+        });
+        action.createdId = res.data?.id;
+        setCustomActionMsg(`↪️ Redone: Added "${action.item.name}" to Master Catalog`);
+      } else if (action.type === 'MAKE_PRESET_ONLY') {
+        await axios.post('/api/materials/custom/remove-from-master', {
+          name: action.item.name,
+          master_id: action.masterItem.id
+        });
+        setCustomActionMsg(`↪️ Redone: Changed "${action.item.name}" into Preset Only`);
+      }
+
+      setFuture(newFuture);
+      setPast(prev => [...prev, action]);
+      fetchMaterials();
+      fetchRateHistory();
+      fetchCustomMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Redo error:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (onUpdateUndoState) {
+      onUpdateUndoState({
+        canUndo: past.length > 0,
+        canRedo: future.length > 0,
+        undo,
+        redo
+      });
+    }
+  }, [past, future]);
+
+  useEffect(() => {
+    return () => {
+      if (onUpdateUndoState) {
+        onUpdateUndoState({
+          canUndo: false,
+          canRedo: false,
+          undo: () => {},
+          redo: () => {}
+        });
+      }
+    };
   }, []);
 
   const handleAddMaterial = async (e) => {
@@ -46,39 +452,57 @@ export default function MaterialsPage() {
 
     try {
       setError('');
-      await axios.post('/api/materials', {
+      const res = await axios.post('/api/materials', {
         name: newName.trim(),
         unit: newUnit,
         default_rate: parseFloat(newRate),
         category: newCategory
       });
+
+      setPast(prev => [...prev, { type: 'ADD', item: res.data }]);
+      setFuture([]);
       setNewName('');
       setNewRate('');
       fetchMaterials();
+      fetchRateHistory();
     } catch (err) {
       console.error('Add material error:', err);
       setError(err.response?.data?.error || 'Failed to add material.');
     }
   };
 
-  const handleSaveRate = async (id) => {
+  const handleSaveRate = async (item) => {
+    const oldRate = item.default_rate;
+    const newRateVal = parseFloat(editRate);
+
     try {
-      await axios.put(`/api/materials/${id}`, {
-        default_rate: parseFloat(editRate)
+      await axios.put(`/api/materials/${item.id}`, {
+        name: item.name,
+        unit: item.unit,
+        category: item.category,
+        default_rate: newRateVal
       });
+
+      setPast(prev => [...prev, { type: 'EDIT_RATE', item, oldRate, newRate: newRateVal }]);
+      setFuture([]);
       setEditingId(null);
       fetchMaterials();
+      fetchRateHistory();
     } catch (err) {
       console.error('Update rate error:', err);
       alert('Failed to update rate.');
     }
   };
 
-  const handleDeleteMaterial = async (id) => {
-    if (!window.confirm('Delete this material from master catalog?')) return;
+  const handleDelete = async (item) => {
+    if (!window.confirm(`Delete material "${item.name}"?`)) return;
+
     try {
-      await axios.delete(`/api/materials/${id}`);
+      await axios.delete(`/api/materials/${item.id}`);
+      setPast(prev => [...prev, { type: 'DELETE', item }]);
+      setFuture([]);
       fetchMaterials();
+      fetchRateHistory();
     } catch (err) {
       console.error('Delete material error:', err);
       alert('Failed to delete material.');
@@ -88,13 +512,130 @@ export default function MaterialsPage() {
   const categories = ['ALL', ...Array.from(new Set(materials.map(m => m.category || 'General')))];
 
   const filteredMaterials = materials.filter(m => {
-    const matchesSearch = (m.name || '').toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCat = selectedCategory === 'ALL' || m.category === selectedCategory;
-    return matchesSearch && matchesCat;
+    if (!matchesCat) return false;
+
+    if (!searchQuery || !searchQuery.trim()) return true;
+
+    const name = (m.name || '').toLowerCase();
+    const cat = (m.category || '').toLowerCase();
+    const unit = (m.unit || '').toLowerCase();
+    const combined = `${name} ${cat} ${unit}`;
+    const cleanCombined = combined.replace(/[^a-z0-9]/g, '');
+
+    const queryTokens = searchQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    return queryTokens.every(token => {
+      const cleanToken = token.replace(/[^a-z0-9]/g, '');
+      return combined.includes(token) || (cleanToken && cleanCombined.includes(cleanToken));
+    });
   });
 
+  const filteredHistory = rateHistory.filter(h => {
+    const matchesItem = selectedHistoryItem === 'ALL' || h.material_name === selectedHistoryItem;
+    if (!matchesItem) return false;
+
+    if (!searchQuery || !searchQuery.trim()) return true;
+
+    const name = (h.material_name || '').toLowerCase();
+    const queryTokens = searchQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    return queryTokens.every(token => name.includes(token));
+  });
+
+  const filteredCustomMaterials = useMemo(() => {
+    return customMaterials.filter(item => {
+      if (customSelectedUnit !== 'ALL' && item.unit !== customSelectedUnit) return false;
+      if (customFilterMaster === 'IN_MASTER' && !item.is_in_master) return false;
+      if (customFilterMaster === 'NOT_IN_MASTER' && item.is_in_master) return false;
+
+      if (!customSearchQuery || !customSearchQuery.trim()) return true;
+
+      const q = customSearchQuery.toLowerCase().trim();
+      const nameMatch = (item.name || '').toLowerCase().includes(q);
+      const unitMatch = (item.unit || '').toLowerCase().includes(q);
+      const presetMatch = (item.presets || []).some(p => (p.title || '').toLowerCase().includes(q) || String(p.id).includes(q));
+
+      return nameMatch || unitMatch || presetMatch;
+    });
+  }, [customMaterials, customSelectedUnit, customFilterMaster, customSearchQuery]);
+
+  // KPI Statistics for History Tab
+  const totalRevisions = rateHistory.length;
+  const priceIncreases = rateHistory.filter(h => h.rate_diff > 0).length;
+  const priceDecreases = rateHistory.filter(h => h.rate_diff < 0).length;
+  const avgChangePct = totalRevisions > 0
+    ? (rateHistory.reduce((acc, h) => acc + h.change_percent, 0) / totalRevisions).toFixed(1)
+    : 0;
+
+  // Render SVG Trend Graph for selected history item
+  const renderTrendGraph = () => {
+    const chartData = (selectedHistoryItem === 'ALL' ? rateHistory.slice(0, 15) : rateHistory.filter(h => h.material_name === selectedHistoryItem)).reverse();
+    if (chartData.length === 0) return null;
+
+    const rates = chartData.map(d => d.new_rate);
+    const minRate = Math.min(...rates, 0);
+    const maxRate = Math.max(...rates, 100) * 1.1;
+
+    const width = 600;
+    const height = 140;
+    const points = chartData.map((d, i) => {
+      const x = (i / Math.max(chartData.length - 1, 1)) * (width - 40) + 20;
+      const y = height - ((d.new_rate - minRate) / (maxRate - minRate || 1)) * (height - 30) - 15;
+      return `${x},${y}`;
+    }).join(' ');
+
+    return (
+      <div className="p-5 rounded-2xl bg-slate-900 text-white border border-slate-800 space-y-3 shadow-xl">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Activity className="w-5 h-5 text-teal-400" />
+            <h3 className="text-sm font-extrabold">
+              Price Revision Trend Graph ({selectedHistoryItem === 'ALL' ? 'Recent Market Revisions' : selectedHistoryItem})
+            </h3>
+          </div>
+          <span className="text-xs font-mono text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-lg border border-teal-500/20">
+            {chartData.length} Revisions Logged
+          </span>
+        </div>
+
+        <div className="relative h-36 w-full pt-2">
+          <svg className="w-full h-full overflow-visible" viewBox={`0 0 ${width} ${height}`}>
+            {/* Grid lines */}
+            <line x1="0" y1="20" x2={width} y2="20" stroke="#334155" strokeDasharray="4" strokeWidth="1" />
+            <line x1="0" y1="70" x2={width} y2="70" stroke="#334155" strokeDasharray="4" strokeWidth="1" />
+            <line x1="0" y1="120" x2={width} y2="120" stroke="#334155" strokeDasharray="4" strokeWidth="1" />
+
+            {/* Polyline */}
+            <polyline
+              fill="none"
+              stroke="#0d9488"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={points}
+            />
+
+            {/* Data Circles */}
+            {chartData.map((d, i) => {
+              const x = (i / Math.max(chartData.length - 1, 1)) * (width - 40) + 20;
+              const y = height - ((d.new_rate - minRate) / (maxRate - minRate || 1)) * (height - 30) - 15;
+              const isUp = d.rate_diff >= 0;
+              return (
+                <g key={i}>
+                  <circle cx={x} cy={y} r="5" fill={isUp ? "#10b981" : "#ef4444"} stroke="#0f172a" strokeWidth="2" />
+                  <text x={x} y={y - 9} textAnchor="middle" fill="#94a3b8" fontSize="10" className="font-mono font-bold">
+                    ₹{d.new_rate}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <div className="space-y-8 animate-fadeIn w-full">
+    <div className="space-y-6 animate-fadeIn w-full pt-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
@@ -107,163 +648,827 @@ export default function MaterialsPage() {
           <div>
             <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
               <Database className="w-6 h-6 text-teal-600 dark:text-teal-400" />
-              Materials Master Catalog Administration
+              Materials Master Catalog & Price Trends
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Manage standardized material items, unit specifications, and default pricing rates.
+              Manage standardized material items, unit specifications, and automated Tally price change analytics.
             </p>
           </div>
         </div>
 
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            onClick={handleSyncTally}
+            disabled={tallySyncing}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition disabled:opacity-50"
+            title="Automatically Sync Purchase Rates from Tally Cloud (103.25.126.203:9000)"
+          >
+            <Zap className="w-4 h-4 text-amber-300 animate-pulse" />
+            <span>{tallySyncing ? 'Syncing Tally...' : 'Sync Rates from Tally'}</span>
+          </button>
+
+          <label className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 cursor-pointer transition hover:scale-[1.02] active:scale-95">
+            <Upload className="w-4 h-4 text-white" />
+            <span>Upload Tally Excel File</span>
+            <input
+              type="file"
+              accept=".xlsx,.xls,.xml,.csv,.txt"
+              onChange={handleTallyFileUpload}
+              className="hidden"
+            />
+          </label>
+
+          <button
+            onClick={() => { fetchMaterials(); fetchRateHistory(); }}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Refresh List</span>
+          </button>
+        </div>
+      </div>
+
+      {tallyMessage && (
+        <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-800 dark:text-teal-200 text-xs font-bold flex items-center justify-between shadow-sm">
+          <span>{tallyMessage}</span>
+          <button onClick={() => setTallyMessage('')} className="text-slate-400 hover:text-slate-600">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Page Navigation Tabs */}
+      <div className="flex items-center gap-2 p-1.5 bg-slate-200 dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-800 w-fit flex-wrap">
         <button
-          onClick={fetchMaterials}
-          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold"
+          onClick={() => handleTabChange('catalog')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
+            activeTab === 'catalog'
+              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
         >
-          <RefreshCw className="w-4 h-4" />
-          <span>Refresh List</span>
+          <Database className="w-4 h-4" />
+          <span>Master Materials Catalog ({materials.length})</span>
+        </button>
+
+        <button
+          onClick={() => handleTabChange('custom')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
+            activeTab === 'custom'
+              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>Custom Materials</span>
+          <span className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+            activeTab === 'custom' ? 'bg-amber-400 text-slate-950' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+          }`}>
+            {customMaterials.length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => handleTabChange('history')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
+            activeTab === 'history'
+              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          <span>Price Revision History & Trends</span>
+          {rateHistory.length > 0 && (
+            <span className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+              activeTab === 'history' ? 'bg-amber-400 text-slate-950' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+            }`}>
+              {rateHistory.length}
+            </span>
+          )}
         </button>
       </div>
 
-      {/* Add New Material Form */}
-      <div className="bg-white dark:bg-slate-800/90 p-6 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
-        <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <Plus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-          Add New Master Material Item
-        </h2>
+      {/* TAB 1: MASTER MATERIALS CATALOG */}
+      {activeTab === 'catalog' && (
+        <div className="space-y-6">
+          {/* Add New Material Form */}
+          <div className="bg-white dark:bg-slate-800/90 p-6 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Plus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              Add New Master Material Item
+            </h2>
 
-        {error && <p className="text-xs text-rose-500 font-semibold">{error}</p>}
+            {error && <p className="text-xs text-rose-500 font-semibold">{error}</p>}
 
-        <form onSubmit={handleAddMaterial} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-          <div className="md:col-span-2">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Material Name (e.g. Acrylic Sheet 8mm)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white outline-none focus:border-teal-500"
-            />
+            <form onSubmit={handleAddMaterial} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="md:col-span-2">
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Material Title / Specification Name"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <select
+                  value={newUnit}
+                  onChange={(e) => setNewUnit(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {standardUnitOptions.map(u => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={newRate}
+                  onChange={(e) => setNewRate(e.target.value)}
+                  placeholder="Default Rate (₹)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Item</span>
+              </button>
+            </form>
           </div>
 
-          <div>
-            <select
-              value={newUnit}
-              onChange={(e) => setNewUnit(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white outline-none"
-            >
-              <option value="SQFT">SQFT</option>
-              <option value="PCS">PCS</option>
-              <option value="Meter">Meter</option>
-              <option value="RFT">RFT</option>
-              <option value="Tube">Tube</option>
-              <option value="Bottle">Bottle</option>
-              <option value="JOB">JOB</option>
-            </select>
-          </div>
+          {/* Filter & Search Bar */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="relative w-full sm:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search material catalog..."
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs outline-none focus:border-teal-500"
+              />
+            </div>
 
-          <div>
-            <input
-              type="number"
-              step="0.5"
-              value={newRate}
-              onChange={(e) => setNewRate(e.target.value)}
-              placeholder="Default Rate (₹)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white outline-none focus:border-teal-500"
-            />
-          </div>
-
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition"
-          >
-            Add Material
-          </button>
-        </form>
-      </div>
-
-      {/* Material Master Table */}
-      <div className="bg-white dark:bg-slate-800/90 p-6 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative min-w-[240px]">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search material items..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white outline-none"
-            />
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500">Category:</span>
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300"
-            >
-              {categories.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-100 dark:bg-slate-950/80 text-slate-700 dark:text-slate-300 uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700">
-                <th className="p-3 w-12 text-center">#</th>
-                <th className="p-3">MATERIAL NAME</th>
-                <th className="p-3">UNIT</th>
-                <th className="p-3">CATEGORY</th>
-                <th className="p-3 text-right">DEFAULT RATE (₹)</th>
-                <th className="p-3 w-28 text-center">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-              {loading ? (
-                <tr>
-                  <td colSpan="6" className="p-8 text-center text-slate-400">Loading catalog...</td>
-                </tr>
-              ) : filteredMaterials.map((m, idx) => (
-                <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="p-3 text-center text-slate-500 font-mono">{idx + 1}</td>
-                  <td className="p-3 font-bold">{m.name}</td>
-                  <td className="p-3 font-mono">{m.unit}</td>
-                  <td className="p-3 text-xs text-slate-500">{m.category || 'General'}</td>
-                  <td className="p-3 text-right font-mono font-bold text-amber-600 dark:text-amber-400">
-                    {editingId === m.id ? (
-                      <input
-                        type="number"
-                        step="0.5"
-                        value={editRate}
-                        onChange={(e) => setEditRate(e.target.value)}
-                        className="w-24 px-2 py-1 bg-amber-50 text-slate-900 border border-amber-400 rounded text-right font-mono text-xs"
-                      />
-                    ) : (
-                      `₹${(m.default_rate || 0).toLocaleString()}`
-                    )}
-                  </td>
-                  <td className="p-3 text-center">
-                    <div className="flex items-center justify-center gap-1">
-                      {editingId === m.id ? (
-                        <button onClick={() => handleSaveRate(m.id)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded">
-                          <Check className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <button onClick={() => { setEditingId(m.id); setEditRate(m.default_rate); }} className="p-1 text-slate-400 hover:text-teal-600 rounded">
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      <button onClick={() => handleDeleteMaterial(m.id)} className="p-1 text-slate-400 hover:text-rose-500 rounded">
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
+            <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-2 sm:pb-0">
+              {categories.map(cat => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                    selectedCategory === cat
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {cat}
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+          </div>
+
+          {/* Material Master Table */}
+          <div className="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="p-3.5">SL</th>
+                    <th className="p-3.5">Material Name / Specification</th>
+                    <th className="p-3.5 text-center">Unit</th>
+                    <th className="p-3.5 text-right">Default Rate (₹)</th>
+                    <th className="p-3.5 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={5} className="p-8 text-center text-slate-400">Loading catalog materials...</td>
+                    </tr>
+                  ) : filteredMaterials.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-8 text-center text-slate-400">No matching materials found.</td>
+                    </tr>
+                  ) : (
+                    filteredMaterials.map((item, idx) => (
+                      <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+                        <td className="p-3.5 font-mono text-slate-400">{idx + 1}</td>
+                        <td className="p-3.5 font-bold text-slate-900 dark:text-white">{item.name}</td>
+                        <td className="p-3.5 text-center">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px]">
+                            {item.unit}
+                          </span>
+                        </td>
+                        <td className="p-3.5 text-right">
+                          {editingId === item.id ? (
+                            <div className="flex items-center justify-end gap-1">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={editRate}
+                                onChange={(e) => setEditRate(e.target.value)}
+                                className="w-24 px-2 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-400 font-mono font-bold text-right text-xs outline-none"
+                              />
+                              <button
+                                onClick={() => handleSaveRate(item)}
+                                className="p-1 rounded text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="font-mono font-extrabold text-amber-600 dark:text-amber-400 text-sm">
+                              ₹{item.default_rate.toLocaleString()}
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3.5 text-center">
+                          <div className="flex items-center justify-center gap-2">
+                            <button
+                              onClick={() => { setEditingId(item.id); setEditRate(item.default_rate); }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition"
+                              title="Edit Rate"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(item)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition"
+                              title="Delete Material"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* TAB 2: CUSTOM MATERIALS FROM PRESETS */}
+      {activeTab === 'custom' && (
+        <div className="space-y-6 animate-fadeIn">
+          {/* Informational Banner */}
+          <div className="bg-gradient-to-r from-amber-500/10 via-teal-500/10 to-blue-500/10 dark:from-amber-500/20 dark:via-teal-500/20 dark:to-blue-500/20 p-5 rounded-3xl border border-amber-500/20 dark:border-amber-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-center gap-3.5">
+              <div className="p-3 bg-amber-500/20 rounded-2xl text-amber-600 dark:text-amber-400">
+                <Layers className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>Custom Materials from Presets Master</span>
+                  <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                    Live Auto-Aggregated
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  All custom material specifications and unit rates configured across preset templates. Creating or modifying presets automatically updates this section in real-time.
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={fetchCustomMaterials}
+              disabled={customLoading}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${customLoading ? 'animate-spin' : ''}`} />
+              <span>{customLoading ? 'Syncing...' : 'Sync Presets'}</span>
+            </button>
+          </div>
+
+          {/* Feedback Message */}
+          {customActionMsg && (
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between shadow-sm">
+              <span>{customActionMsg}</span>
+              <button onClick={() => setCustomActionMsg('')} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* KPI Summary Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-slate-900 dark:text-white">
+                  {customMaterials.length}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Total Custom Items
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-teal-600 dark:text-teal-400">
+                  {customMaterials.filter(m => m.is_in_master).length}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  In Master Catalog
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-blue-600 dark:text-blue-400">
+                  {customMaterials.filter(m => !m.is_in_master).length}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Preset-Exclusive Items
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
+                <BarChart3 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-purple-600 dark:text-purple-400">
+                  {customMaterials.filter(m => m.preset_count >= 10).length}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  High-Usage (10+ Presets)
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Search and Filters Bar */}
+          <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="relative w-full sm:w-96">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <input
+                type="text"
+                value={customSearchQuery}
+                onChange={(e) => setCustomSearchQuery(e.target.value)}
+                placeholder="Search custom material, spec, or preset title..."
+                className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+              <select
+                value={customSelectedUnit}
+                onChange={(e) => setCustomSelectedUnit(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
+              >
+                <option value="ALL">All Units</option>
+                {Array.from(new Set(customMaterials.map(m => m.unit).filter(Boolean))).map(u => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+
+              <select
+                value={customFilterMaster}
+                onChange={(e) => setCustomFilterMaster(e.target.value)}
+                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="NOT_IN_MASTER">Preset Exclusive (Not in Master)</option>
+                <option value="IN_MASTER">In Master Catalog</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Custom Materials Data Table */}
+          <div className="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="p-3.5 w-12 text-center">#</th>
+                    <th className="p-3.5">Material Name & Specifications</th>
+                    <th className="p-3.5 w-24">Unit</th>
+                    <th className="p-3.5 w-36 text-right">Preset Rate (₹)</th>
+                    <th className="p-3.5">Used In Presets</th>
+                    <th className="p-3.5 w-40 text-center">Master Catalog Status</th>
+                    <th className="p-3.5 w-48 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
+                  {filteredCustomMaterials.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-slate-400">
+                        {customLoading ? 'Loading custom materials...' : 'No custom materials found matching your search.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredCustomMaterials.map((item, idx) => {
+                      const isEditing = editingCustomName === item.name;
+                      const isExpanded = expandedPresetsName === item.name;
+                      const displayedPresets = isExpanded ? item.presets : item.presets.slice(0, 3);
+
+                      return (
+                        <tr key={item.name} className="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+                          <td className="p-3.5 text-center font-mono text-[11px] text-slate-400">
+                            {idx + 1}
+                          </td>
+
+                          <td className="p-3.5">
+                            <div className="font-bold text-slate-900 dark:text-white text-sm">
+                              {item.name}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              Configured across {item.preset_count} preset template{item.preset_count > 1 ? 's' : ''}
+                            </div>
+                          </td>
+
+                          <td className="p-3.5">
+                            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-mono font-bold text-slate-700 dark:text-slate-300 text-[11px]">
+                              {item.unit}
+                            </span>
+                          </td>
+
+                          <td className="p-3.5 text-right font-mono font-bold">
+                            {isEditing ? (
+                              <div className="flex items-center justify-end gap-1">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  value={customEditRate}
+                                  onChange={(e) => setCustomEditRate(e.target.value)}
+                                  className="w-24 px-2 py-1 bg-white dark:bg-slate-900 border border-teal-500 rounded-lg text-xs font-mono font-bold text-teal-600 dark:text-teal-400 outline-none"
+                                  autoFocus
+                                />
+                                <button
+                                  onClick={() => handleSaveCustomRate(item.name)}
+                                  className="p-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white"
+                                  title="Save Rate"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => setEditingCustomName(null)}
+                                  className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-300"
+                                  title="Cancel"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1.5 group">
+                                <span className="text-amber-600 dark:text-amber-400 text-sm">
+                                  ₹{parseFloat(item.rate).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                </span>
+                                <button
+                                  onClick={() => {
+                                    setEditingCustomName(item.name);
+                                    setCustomEditRate(item.rate);
+                                  }}
+                                  className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                                  title="Edit rate across all presets"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="p-3.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {displayedPresets.map(p => (
+                                <span
+                                  key={p.id}
+                                  className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600"
+                                  title={`Preset #${p.id}: ${p.title}`}
+                                >
+                                  #{p.id} {p.title}
+                                </span>
+                              ))}
+
+                              {item.presets.length > 3 && (
+                                <button
+                                  onClick={() => setExpandedPresetsName(isExpanded ? null : item.name)}
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                                >
+                                  {isExpanded ? 'Show less' : `+${item.presets.length - 3} more`}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="p-3.5 text-center">
+                            {item.is_in_master ? (
+                              <button
+                                type="button"
+                                onClick={() => handleMakePresetOnly(item)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-teal-500/10 hover:bg-rose-500/15 text-teal-700 hover:text-rose-600 dark:text-teal-300 dark:hover:text-rose-400 border border-teal-500/20 hover:border-rose-500/40 transition group cursor-pointer shadow-xs"
+                                title="Click to change to 'Preset only' (removes from Master Catalog)"
+                              >
+                                <CheckCircle2 className="w-3 h-3 group-hover:hidden text-teal-600 dark:text-teal-400" />
+                                <X className="w-3 h-3 hidden group-hover:inline text-rose-500" />
+                                <span className="group-hover:hidden">Master (₹{item.master_rate})</span>
+                                <span className="hidden group-hover:inline font-bold">To Preset Only ↩</span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                                <Sparkles className="w-3 h-3 text-amber-500" />
+                                <span>Preset Only</span>
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="p-3.5 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => {
+                                  setEditingCustomName(item.name);
+                                  setCustomEditRate(item.rate);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-[10px] transition flex items-center gap-1"
+                                title="Edit rate across all presets"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Edit Rate</span>
+                              </button>
+
+                              {!item.is_in_master ? (
+                                <button
+                                  onClick={() => handleAddToMaster(item)}
+                                  className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[10px] shadow-sm transition flex items-center gap-1"
+                                  title="Add to Master Materials Catalog"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>To Master</span>
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleMakePresetOnly(item)}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold text-[10px] transition flex items-center gap-1"
+                                  title="Change to Preset Only (remove from Master Catalog)"
+                                >
+                                  <Sparkles className="w-3 h-3 text-amber-500" />
+                                  <span>Preset Only</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PRICE REVISION HISTORY & TREND ANALYTICS */}
+      {activeTab === 'history' && (
+        <div className="space-y-6">
+          {/* KPI Analytics Summary Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Total Rate Revisions</span>
+                <History className="w-4 h-4 text-teal-500" />
+              </div>
+              <p className="text-2xl font-black text-slate-900 dark:text-white font-mono">{totalRevisions}</p>
+              <p className="text-[11px] text-slate-400">Recorded price updates</p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
+              <div className="flex items-center justify-between text-xs font-bold text-rose-500">
+                <span>Price Increases</span>
+                <ArrowUpRight className="w-4 h-4 text-rose-500" />
+              </div>
+              <p className="text-2xl font-black text-rose-600 dark:text-rose-400 font-mono">{priceIncreases}</p>
+              <p className="text-[11px] text-slate-400">Higher purchase rates</p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-500">
+                <span>Price Reductions</span>
+                <ArrowDownRight className="w-4 h-4 text-emerald-500" />
+              </div>
+              <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{priceDecreases}</p>
+              <p className="text-[11px] text-slate-400">Lower purchase rates</p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+                <span>Avg Rate Variance</span>
+                <Activity className="w-4 h-4 text-teal-500" />
+              </div>
+              <p className={`text-2xl font-black font-mono ${parseFloat(avgChangePct) >= 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                {avgChangePct > 0 ? `+${avgChangePct}%` : `${avgChangePct}%`}
+              </p>
+              <p className="text-[11px] text-slate-400">Average price shift</p>
+            </div>
+          </div>
+
+          {/* Interactive Material Filter & Trend Graph */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3 bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                Filter Trend Graph by Material:
+              </label>
+              <select
+                value={selectedHistoryItem}
+                onChange={(e) => setSelectedHistoryItem(e.target.value)}
+                className="px-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold outline-none focus:border-teal-500"
+              >
+                <option value="ALL">-- All Recent Material Revisions --</option>
+                {Array.from(new Set(rateHistory.map(h => h.material_name))).map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
+            </div>
+
+            {renderTrendGraph()}
+          </div>
+
+          {/* Audit History Log Table */}
+          <div className="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <History className="w-4 h-4 text-teal-500" />
+                Material Rate Revision Audit Trail
+              </h2>
+              <span className="text-xs text-slate-400 font-semibold">
+                Showing {filteredHistory.length} audit entries
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="p-3.5">Timestamp</th>
+                    <th className="p-3.5">Material Name</th>
+                    <th className="p-3.5 text-right">Old Rate (₹)</th>
+                    <th className="p-3.5 text-right">New Rate (₹)</th>
+                    <th className="p-3.5 text-center">Price Shift</th>
+                    <th className="p-3.5 text-center">Sync Source</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
+                  {filteredHistory.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        No rate changes logged yet. Rate changes from Tally Cloud Auto-Sync or manual edits will automatically appear here.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredHistory.map((item) => {
+                      const isUp = item.rate_diff >= 0;
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+                          <td className="p-3.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {new Date(item.created_at).toLocaleString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </td>
+                          <td className="p-3.5 font-bold text-slate-900 dark:text-white">
+                            {item.material_name}
+                          </td>
+                          <td className="p-3.5 text-right font-mono text-slate-500">
+                            ₹{item.old_rate.toLocaleString()}
+                          </td>
+                          <td className="p-3.5 text-right font-mono font-extrabold text-slate-900 dark:text-white">
+                            ₹{item.new_rate.toLocaleString()}
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono ${
+                              isUp
+                                ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                                : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                            }`}>
+                              {isUp ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                              <span>{isUp ? `+₹${item.rate_diff.toFixed(2)} (${item.change_percent}%)` : `₹${item.rate_diff.toFixed(2)} (${item.change_percent}%)`}</span>
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span className="px-2.5 py-1 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300 font-semibold border border-teal-500/20 text-[11px]">
+                              {item.source}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tally File Import / Connection Modal (Portaled directly to document.body to avoid parent CSS transforms) */}
+      {showTallyModal && createPortal(
+        <div
+          className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowTallyModal(false);
+          }}
+        >
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 relative space-y-5">
+            {/* Close button */}
+            <button
+              type="button"
+              onClick={() => setShowTallyModal(false)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 transition"
+              title="Close modal"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {/* Header */}
+            <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                <Upload className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                  Upload Tally Excel / Rates File
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Import Purchase Rate Export from Tally (.xlsx, .xls, .xml, .csv)
+                </p>
+              </div>
+            </div>
+
+            {/* Information Alert Box */}
+            <div className="p-4 rounded-2xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-slate-800 dark:text-teal-200 text-xs space-y-1.5">
+              <div className="font-bold text-teal-900 dark:text-teal-300 flex items-center gap-2">
+                <Zap className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>Automated Rate Sync & History Tracking</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                Upload your Stock Item Summary file exported from Tally. The system will automatically parse material names, update default rates, and log all price changes into the Audit History graph.
+              </p>
+            </div>
+
+            {/* File Drag & Drop Upload Zone */}
+            <div className="space-y-3">
+              <label className="block w-full cursor-pointer group">
+                <div className="p-6 border-2 border-dashed border-teal-500/50 hover:border-teal-500 bg-slate-50 hover:bg-teal-50/50 dark:bg-slate-950 dark:hover:bg-slate-800/80 rounded-2xl text-center transition-all shadow-inner">
+                  <Upload className="w-8 h-8 text-teal-600 dark:text-teal-400 mx-auto mb-2 group-hover:scale-110 transition-transform" />
+                  <span className="text-sm font-extrabold text-slate-900 dark:text-white block">
+                    Click to Select Tally Export File
+                  </span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 block mt-1">
+                    Supports Tally Excel (.xlsx, .xls), XML, or CSV
+                  </span>
+                </div>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.xml,.csv,.txt"
+                  onChange={(e) => {
+                    handleTallyFileUpload(e);
+                    setShowTallyModal(false);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {/* Footer buttons */}
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowTallyModal(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

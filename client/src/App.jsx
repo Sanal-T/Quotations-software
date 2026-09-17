@@ -9,79 +9,21 @@ import WorkflowStepper from './components/WorkflowStepper';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import MaterialsPage from './pages/MaterialsPage';
+import PresetsPage from './pages/PresetsPage';
+import SavedQuotesPage from './pages/SavedQuotesPage';
 
 // Step Views
 import Step1Designer from './components/Step1Designer';
 import Step2Manager from './components/Step2Manager';
 import Step3QuotationView from './components/Step3QuotationView';
+import ChangePasswordModal from './components/ChangePasswordModal';
+import ManageStaffModal from './components/ManageStaffModal';
+import QuotationHistoryModal from './components/QuotationHistoryModal';
+import ErrorBoundary from './components/ErrorBoundary';
 
-// Exact mathematical engine matching reference company BOQ spreadsheet
-export function recalculateQuoteTotals(quote) {
-  // 1. Main Material Items Total
-  const materialItems = quote.material_items || [];
-  const materialTotal = materialItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0);
-
-  // 2. Taxable Processing & Labor Charges Total
-  const expenses = quote.expenses || {};
-  const expensesTotal = Object.values(expenses).reduce((acc, val) => acc + (parseFloat(val) || 0), 0);
-
-  // 3. Service Charge (Profit Margin %) calculated on (Material Total + Labor Total)
-  const baseForServiceCharge = materialTotal + expensesTotal;
-  let profitPercent = quote.profit_percent !== undefined ? parseFloat(quote.profit_percent) : 40;
-  let profitAmount = quote.profit_amount;
-
-  if (quote._lastProfitEdit === 'amount') {
-    profitAmount = parseFloat(quote.profit_amount) || 0;
-    profitPercent = baseForServiceCharge > 0 ? Number(((profitAmount / baseForServiceCharge) * 100).toFixed(2)) : 0;
-  } else {
-    profitAmount = Number(((baseForServiceCharge * profitPercent) / 100).toFixed(2));
-  }
-
-  // 4. Pre-Tax Signage Subtotal
-  const preTaxTotal = Number((materialTotal + expensesTotal + profitAmount).toFixed(2));
-
-  // 5. Signage GST Tax (18%) on Taxable Portion (Labor + Service Margin)
-  const taxableSignageBase = expensesTotal + profitAmount;
-  const taxPercent = quote.tax_percent !== undefined ? parseFloat(quote.tax_percent) : 18;
-  const taxAmount = Number(((taxableSignageBase * taxPercent) / 100).toFixed(2));
-
-  // 6. Total Main Signage Amount
-  const mainSignageTotal = Number((preTaxTotal + taxAmount).toFixed(2));
-
-  // 7. Substructure Steel Frame Section Calculations
-  const frameItems = quote.frame_items || [];
-  const frameTotal = frameItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0);
-  const frameMarginPercent = quote.frame_margin_percent !== undefined ? parseFloat(quote.frame_margin_percent) : 30;
-  const frameMarginAmount = Number(((frameTotal * frameMarginPercent) / 100).toFixed(2));
-  const frameTaxPercent = quote.frame_tax_percent !== undefined ? parseFloat(quote.frame_tax_percent) : 18;
-  const frameTaxAmount = Number(((frameMarginAmount * frameTaxPercent) / 100).toFixed(2));
-  const totalFrameSection = Number((frameTotal + frameMarginAmount + frameTaxAmount).toFixed(2));
-
-  // 8. Combined Grand Total & Final Rounded Total
-  const grandTotal = Number((mainSignageTotal + totalFrameSection).toFixed(2));
-  const roundedTotal = quote.custom_rounded_total ? parseFloat(quote.custom_rounded_total) : (Math.round(grandTotal / 100) * 100 || 71000);
-
-  return {
-    ...quote,
-    material_total: Number(materialTotal.toFixed(2)),
-    expenses_total: Number(expensesTotal.toFixed(2)),
-    subtotal: baseForServiceCharge,
-    profit_percent: profitPercent,
-    profit_amount: profitAmount,
-    pre_tax_total: preTaxTotal,
-    tax_percent: taxPercent,
-    tax_amount: taxAmount,
-    main_signage_total: mainSignageTotal,
-    frame_total: Number(frameTotal.toFixed(2)),
-    frame_margin_percent: frameMarginPercent,
-    frame_margin_amount: frameMarginAmount,
-    frame_tax_percent: frameTaxPercent,
-    frame_tax_amount: frameTaxAmount,
-    total_frame_section: totalFrameSection,
-    grand_total: grandTotal,
-    rounded_total: roundedTotal
-  };
-}
+import { createDefaultProduct, recalculateProductTotals, recalculateQuoteTotals } from './utils/productUtils';
+import { canUnlockQuote, canLockQuote } from './utils/authUtils';
+export { recalculateQuoteTotals, recalculateProductTotals, createDefaultProduct };
 
 function MainAppContent() {
   const navigate = useNavigate();
@@ -90,6 +32,21 @@ function MainAppContent() {
   const [materialsList, setMaterialsList] = useState([]);
   const [saving, setSaving] = useState(false);
   const [notification, setNotification] = useState(null);
+
+  // Fetch Master Materials catalog on initial app mount
+  useEffect(() => {
+    const fetchMasterMaterials = async () => {
+      try {
+        const res = await axios.get('/api/materials');
+        if (res.data && Array.isArray(res.data)) {
+          setMaterialsList(res.data);
+        }
+      } catch (err) {
+        console.error('Error loading materials catalog in App:', err);
+      }
+    };
+    fetchMasterMaterials();
+  }, []);
 
   // Employee Authentication State
   const [currentUser, setCurrentUser] = useState(() => {
@@ -120,150 +77,250 @@ function MainAppContent() {
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Initial State template matching company reference BOQ estimate image
+  // Initial State template for fresh quotation
+  const defaultFirstProduct = createDefaultProduct(1, '');
   const initialQuote = {
     quote_id: '',
-    project_name: 'Signature Foam Main Entrance Signage',
-    client_name: 'Signature Foam',
-    contact_number: '+91 98470 12345',
-    place: 'Kalayanthani',
-    site_address: 'Main Road, Kalayanthani Junction',
+    project_name: '',
+    client_name: '',
+    contact_number: '',
+    place: '',
+    site_address: '',
     quote_date: new Date().toISOString().split('T')[0],
-    designer_name: currentUser && currentUser.department === 'Designers' ? currentUser.name : 'Abhishek',
-    mockup_image: '',
-    images: {
-      signage: '',
-      day_view: '',
-      night_view: '',
-      consumption: []
-    },
-    material_items: [],
-    material_total: 16230,
-    expenses: {
-      cnc: 750,
-      bending: 300,
-      labor: 10000,
-      erection: 3000
-    },
-    expenses_total: 14050,
-    subtotal: 30280,
-    profit_percent: 40,
-    profit_amount: 12112,
-    pre_tax_total: 42392,
-    tax_percent: 18,
-    tax_amount: 4889.16,
-    main_signage_total: 48281.16,
-    frame_items: [],
-    frame_total: 16067,
-    frame_margin_percent: 30,
-    frame_margin_amount: 4820.1,
-    frame_tax_percent: 18,
-    frame_tax_amount: 1774.818,
-    total_frame_section: 22661.918,
-    grand_total: 70943.078,
-    rounded_total: 71000,
+    designer_name: currentUser && currentUser.department === 'Designers' ? currentUser.name : '',
+    estimator_name: currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : '',
+    products: [defaultFirstProduct],
+    activeProductIndex: 0,
     terms_conditions: '',
     status: 'Draft'
   };
 
-  const [quoteData, setQuoteData] = useState(() => recalculateQuoteTotals(initialQuote));
+  const [past, setPast] = useState([]);
+  const [future, setFuture] = useState([]);
 
-  // Fetch materials master list from backend API
-  const fetchMaterials = async () => {
+  // Restore working quotation from localStorage on page refresh so project is never lost
+  const [quoteData, setQuoteData] = useState(() => {
     try {
-      const res = await axios.get('/api/materials');
-      setMaterialsList(res.data || []);
-    } catch (err) {
-      console.error('Error fetching materials:', err);
+      const saved = localStorage.getItem('interext_active_quote');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          const hasProject = Boolean(
+            parsed.quote_id ||
+            parsed.client_name ||
+            parsed.project_name ||
+            (Array.isArray(parsed.products) && parsed.products.some(p => (p.material_items && p.material_items.length > 0) || (p.title && p.title !== 'PRODUCT 1') || (parseFloat(p.amount) > 0) || (parseFloat(p.rate) > 0)))
+          );
+          if (hasProject) {
+            return recalculateQuoteTotals(parsed);
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Error reading active quote from localStorage:', e);
     }
-  };
+    return recalculateQuoteTotals(initialQuote);
+  });
 
-  // Fetch next available Quote ID
-  const fetchNextQuoteId = async () => {
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [isManageStaffOpen, setIsManageStaffOpen] = useState(false);
+  const [historyModalQuoteId, setHistoryModalQuoteId] = useState(null);
+
+  // Automatically save current quoteData to localStorage on every change
+  useEffect(() => {
+    if (!quoteData) return;
     try {
-      const res = await axios.get('/api/quotes/next-id');
-      if (res.data && res.data.nextQuoteId) {
-        setQuoteData(prev => ({
-          ...prev,
-          quote_id: res.data.nextQuoteId
-        }));
+      localStorage.setItem('interext_active_quote', JSON.stringify(quoteData));
+      if (quoteData.quote_id) {
+        localStorage.setItem('interext_active_quote_id', String(quoteData.quote_id));
+      }
+    } catch (e) {
+      console.warn('Failed to persist active quote to localStorage:', e);
+    }
+  }, [quoteData]);
+
+  // Keep track of active step so navigating between tabs or refreshing returns to same step
+  useEffect(() => {
+    if (location.pathname.startsWith('/quote/step')) {
+      const match = location.pathname.match(/\/quote\/step(\d)/);
+      if (match && match[1]) {
+        localStorage.setItem('interext_active_step', match[1]);
+      }
+    }
+  }, [location.pathname]);
+
+  // Toast Notifications disabled per user request
+  const showToast = () => {};
+
+  const handleLoadQuote = async (quoteId) => {
+    if (!quoteId) return;
+    try {
+      const res = await axios.get(`/api/quotes/${quoteId}`);
+      if (res.data) {
+        const loaded = recalculateQuoteTotals(res.data);
+        setQuoteData(loaded);
+        try {
+          localStorage.setItem('interext_active_quote', JSON.stringify(loaded));
+          localStorage.setItem('interext_active_quote_id', String(quoteId));
+        } catch (e) {}
+        showToast(`Loaded quotation ${quoteId}`);
       }
     } catch (err) {
-      console.error('Error fetching next quote ID:', err);
+      console.error('Load quote error:', err);
+      showToast('Failed to load quotation details.', 'error');
     }
   };
 
-  // Seed default sample BOQ grid matching the reference spreadsheet image
-  const initDefaultGrid = (materials) => {
-    if (!materials || materials.length === 0) return;
-
-    const defaultItems = [
-      { id: 1, name: '2 mm led special 040', description: '48" x 57"', width: 4, height: 4.75, sqft: 19, unit: 'SQFT', rate: 125, total: 2375 },
-      { id: 2, name: '2 mm led special 040', description: '48" x 14"', width: 4, height: 1.16, sqft: 5, unit: 'SQFT', rate: 125, total: 625 },
-      { id: 3, name: '3 mm acp tray', description: '48" x 61"', width: 4, height: 5.08, sqft: 21, unit: 'SQFT', rate: 90, total: 1890 },
-      { id: 4, name: '60 mm trim cap white', description: '30 m length', width: 0, height: 0, sqft: 30, unit: 'Meter', rate: 80, total: 2400 },
-      { id: 5, name: 'led strip white', description: '48 m length', width: 0, height: 0, sqft: 48, unit: 'Meter', rate: 70, total: 3360 },
-      { id: 6, name: 'Power supply W (800W)', description: '800W Driver', width: 0, height: 0, sqft: 1, unit: 'PCS', rate: 1900, total: 1900 },
-      { id: 7, name: 'Sticker work dark blue', description: '48" x 20"', width: 4, height: 1.66, sqft: 7, unit: 'SQFT', rate: 50, total: 350 },
-      { id: 8, name: 'Paper drawing template', description: '158" x 36"', width: 13.16, height: 3, sqft: 40, unit: 'SQFT', rate: 10, total: 400 },
-      { id: 9, name: 'Paper drawing template', description: '40" x 24"', width: 3.33, height: 2, sqft: 7, unit: 'SQFT', rate: 10, total: 70 },
-      { id: 10, name: 'Industrial Copper Wire', description: 'Wiring harness', width: 0, height: 0, sqft: 50, unit: 'RFT', rate: 30, total: 1500 },
-      { id: 11, name: 'Silicon Sealant', description: 'Neutral clear', width: 0, height: 0, sqft: 3, unit: 'Tube', rate: 220, total: 660 },
-      { id: 12, name: 'Structural Gum', description: 'Fast bond', width: 0, height: 0, sqft: 1, unit: 'Bottle', rate: 700, total: 700 }
-    ];
-
-    const defaultFrameItems = [
-      { id: 201, name: 'ACP base ER 130 solid gray', description: '144" x 48"', width: 12, height: 4, sqft: 48, unit: 'SQFT', rate: 125, total: 6000 },
-      { id: 202, name: 'ACP labour n cnc', description: 'CNC Router', width: 0, height: 0, sqft: 48, unit: 'SQFT', rate: 30, total: 1440 },
-      { id: 203, name: '1.25" sq pipe (Steel Frame)', description: '3 nos', width: 0, height: 0, sqft: 22.2, unit: 'Meter', rate: 110, total: 2442 },
-      { id: 204, name: '3" leg pipe support', description: '1 nos', width: 0, height: 0, sqft: 23.5, unit: 'Meter', rate: 110, total: 2585 },
-      { id: 205, name: 'Welding Charges', description: 'Frame assembly', width: 0, height: 0, sqft: 1, unit: 'JOB', rate: 2100, total: 2100 },
-      { id: 206, name: 'Concreting & Civil Prep', description: 'Site footing', width: 0, height: 0, sqft: 1, unit: 'JOB', rate: 1500, total: 1500 }
-    ];
-
-    setQuoteData(prev => recalculateQuoteTotals({
-      ...prev,
-      project_name: 'Signature Foam Main Entrance Signage',
-      client_name: 'Signature Foam',
-      contact_number: '+91 98470 12345',
-      place: 'Kalayanthani',
-      site_address: 'Near Town Hall, Kalayanthani',
-      designer_name: currentUser && currentUser.department === 'Designers' ? currentUser.name : (prev.designer_name || 'Abhishek'),
-      material_items: defaultItems,
-      frame_items: defaultFrameItems
-    }));
-  };
-
+  // URL query parameter (?id=...) sync & backup loader
   useEffect(() => {
-    fetchMaterials().then(() => {
-      fetchNextQuoteId();
-    });
-  }, []);
-
-  useEffect(() => {
-    if (materialsList.length > 0 && quoteData.material_items.length === 0 && quoteData.client_name === 'Signature Foam') {
-      initDefaultGrid(materialsList);
+    const params = new URLSearchParams(location.search);
+    const queryId = params.get('id') || params.get('quote_id');
+    if (queryId && String(quoteData?.quote_id) !== String(queryId)) {
+      handleLoadQuote(queryId);
     }
-  }, [materialsList]);
+  }, [location.search]);
 
-  // Toast Notification helper
-  const showToast = (msg, type = 'success') => {
-    setNotification({ msg, type });
-    setTimeout(() => setNotification(null), 3500);
-  };
+  // Keep active quote ID in URL query parameter when in estimate workflow
+  useEffect(() => {
+    if (location.pathname.startsWith('/quote/') && quoteData?.quote_id) {
+      const params = new URLSearchParams(location.search);
+      if (params.get('id') !== String(quoteData.quote_id)) {
+        params.set('id', String(quoteData.quote_id));
+        navigate(`${location.pathname}?${params.toString()}`, { replace: true });
+      }
+    }
+  }, [location.pathname, quoteData?.quote_id]);
 
-  // Centralized State Update with automatic financial recalculations
+  // Centralized State Update with automatic financial recalculations & history tracking
   const updateQuoteData = (fields) => {
     setQuoteData(prev => {
-      const merged = { ...prev, ...fields };
-      return recalculateQuoteTotals(merged);
+      // If quotation is locked and we are not unlocking or simply switching active product index, block modification
+      if (prev?.is_locked && fields.is_locked === undefined && Object.keys(fields).some(k => k !== 'activeProductIndex')) {
+        console.warn(`Quotation #${prev.quote_id} is locked. Modifications blocked.`);
+        return prev;
+      }
+
+      let updatedProducts = Array.isArray(prev.products) ? [...prev.products] : [];
+      let activeIdx = typeof prev.activeProductIndex === 'number' ? prev.activeProductIndex : 0;
+      if (typeof fields.activeProductIndex === 'number') {
+        activeIdx = fields.activeProductIndex;
+      }
+
+      if (fields.products) {
+        updatedProducts = fields.products;
+      } else if (updatedProducts.length > 0 && activeIdx >= 0 && activeIdx < updatedProducts.length) {
+        // Apply active product field updates
+        const activeProd = { ...updatedProducts[activeIdx] };
+        let prodChanged = false;
+
+        const prodFields = [
+          'material_items', 'expenses', 'images', 'frame_items',
+          'profit_percent', 'profit_amount', '_lastProfitEdit',
+          'design_transport_percent', 'service_charge_percent',
+          'design_transport_amount', 'service_charge_amount', '_lastOverheadEdit',
+          'title', 'category', 'specification', 'work_description', 'custom_rounded_total',
+          'frame_margin_percent', 'mockup_image',
+          'designer_name', 'estimator_name',
+          'quantity', 'units', 'rate', 'amount', 'rounded_total'
+        ];
+
+        prodFields.forEach(f => {
+          if (fields[f] !== undefined) {
+            activeProd[f] = fields[f];
+            prodChanged = true;
+          }
+        });
+
+        if (prodChanged) {
+          updatedProducts[activeIdx] = activeProd;
+        }
+      }
+
+      const merged = {
+        ...prev,
+        ...fields,
+        products: updatedProducts,
+        activeProductIndex: activeIdx
+      };
+
+      const nextState = recalculateQuoteTotals(merged);
+      if (JSON.stringify(prev) !== JSON.stringify(nextState)) {
+        setPast(p => [...p.slice(-49), prev]); // Limit history to last 50 states
+        setFuture([]);
+      }
+      return nextState;
     });
   };
+
+  const undo = () => {
+    setQuoteData(current => {
+      if (past.length === 0) return current;
+      const previous = past[past.length - 1];
+      setPast(p => p.slice(0, p.length - 1));
+      setFuture(f => [current, ...f]);
+      showToast('Undone last change ↩️');
+      return previous;
+    });
+  };
+
+  const redo = () => {
+    setQuoteData(current => {
+      if (future.length === 0) return current;
+      const next = future[0];
+      setFuture(f => f.slice(1));
+      setPast(p => [...p, current]);
+      showToast('Redone change ↪️');
+      return next;
+    });
+  };
+
+  const [materialsUndoState, setMaterialsUndoState] = useState({
+    canUndo: false,
+    canRedo: false,
+    undo: () => {},
+    redo: () => {}
+  });
+
+  const isLoginPage = location.pathname === '/login';
+  const isMaterialsPage = location.pathname.startsWith('/materials');
+
+  const activeCanUndo = isMaterialsPage ? materialsUndoState.canUndo : past.length > 0;
+  const activeCanRedo = isMaterialsPage ? materialsUndoState.canRedo : future.length > 0;
+  const activeUndo = isMaterialsPage ? materialsUndoState.undo : undo;
+  const activeRedo = isMaterialsPage ? materialsUndoState.redo : redo;
+
+  // Global Keyboard shortcut listener for Ctrl+Z and Ctrl+Y / Ctrl+Shift+Z
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      // Don't intercept if typing inside an active input field or textarea
+      if (['input', 'textarea', 'select'].includes(document.activeElement?.tagName?.toLowerCase())) {
+        return;
+      }
+
+      const isZ = e.key.toLowerCase() === 'z';
+      const isY = e.key.toLowerCase() === 'y';
+      const isCtrlOrCmd = e.ctrlKey || e.metaKey;
+
+      if (isCtrlOrCmd && isZ && !e.shiftKey) {
+        if (activeCanUndo) {
+          e.preventDefault();
+          activeUndo();
+        }
+      } else if (isCtrlOrCmd && (isY || (isZ && e.shiftKey))) {
+        if (activeCanRedo) {
+          e.preventDefault();
+          activeRedo();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeCanUndo, activeCanRedo, activeUndo, activeRedo]);
 
   const handleLoginSuccess = (userObj) => {
     setCurrentUser(userObj);
     localStorage.setItem('interext_user', JSON.stringify(userObj));
-    showToast(`Welcome back ${userObj.name} (${userObj.designation})!`);
   };
 
   const handleLogout = () => {
@@ -273,25 +330,174 @@ function MainAppContent() {
     showToast('Logged out successfully.');
   };
 
-  const handleNewQuote = () => {
-    setQuoteData(recalculateQuoteTotals({
+  const handleNewQuote = async () => {
+    let nextId = '201';
+    try {
+      const res = await axios.get('/api/quotes/next-id');
+      if (res.data && res.data.nextQuoteId) {
+        nextId = res.data.nextQuoteId;
+      }
+    } catch (err) {
+      console.error('Error fetching next quote ID:', err);
+    }
+
+    const initialDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : '';
+    const initialEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : '';
+    const freshQuote = recalculateQuoteTotals({
       ...initialQuote,
-      designer_name: currentUser && currentUser.department === 'Designers' ? currentUser.name : 'Abhishek'
-    }));
-    fetchNextQuoteId();
-    showToast('Created new blank estimate.');
+      quote_id: nextId,
+      project_name: '',
+      client_name: '',
+      contact_number: '',
+      place: '',
+      site_address: '',
+      quote_date: new Date().toISOString().split('T')[0],
+      designer_name: initialDesigner,
+      estimator_name: initialEstimator,
+      products: [createDefaultProduct(1, '', initialDesigner, initialEstimator)],
+      activeProductIndex: 0,
+      status: 'Draft',
+      is_locked: 0,
+      locked_by: null,
+      locked_at: null,
+      lock_reason: null
+    });
+
+    setQuoteData(freshQuote);
+    try {
+      localStorage.setItem('interext_active_quote', JSON.stringify(freshQuote));
+      localStorage.setItem('interext_active_quote_id', String(nextId));
+    } catch (e) {}
+    setPast([]);
+    setFuture([]);
+    showToast(`Created new estimate: ${nextId}`);
+    navigate(`/quote/step1?id=${nextId}`);
   };
 
-  const handleSaveQuote = async () => {
-    if (!quoteData.quote_id || !quoteData.project_name || !quoteData.client_name) {
-      showToast('Quote ID, Project Name, and Client Name are required!', 'error');
-      navigate('/quote/step1');
+  const handleLockQuote = async (quoteId, reason = 'Finalized and fixed') => {
+    const targetId = quoteId || quoteData?.quote_id;
+    if (!targetId) return;
+
+    if (!canLockQuote(currentUser)) {
+      alert(`Access Restricted: Only Manoj P M (System Head / Manager) can lock this quotation.`);
       return;
     }
 
     try {
       setSaving(true);
-      await axios.post('/api/quotes', quoteData);
+      const lockedByName = currentUser?.name || 'Manoj P M';
+      const res = await axios.post(`/api/quotes/${targetId}/lock`, {
+        locked_by: lockedByName,
+        reason,
+        currentUser
+      });
+
+      const updated = {
+        ...(res.data || quoteData),
+        is_locked: 1,
+        locked_by: lockedByName,
+        locked_at: new Date().toISOString(),
+        lock_reason: reason
+      };
+
+      setQuoteData(prev => ({
+        ...prev,
+        ...updated,
+        is_locked: 1,
+        locked_by: lockedByName,
+        locked_at: updated.locked_at,
+        lock_reason: reason
+      }));
+
+      try {
+        localStorage.setItem('interext_active_quote', JSON.stringify({
+          ...quoteData,
+          ...updated,
+          is_locked: 1,
+          locked_by: lockedByName
+        }));
+      } catch (e) {}
+
+      alert(`🔒 Quotation #${targetId} is now LOCKED. Accidental edits are prevented.`);
+    } catch (err) {
+      console.error('Lock quote error:', err);
+      alert('Failed to lock quotation: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUnlockQuote = async (quoteId) => {
+    const targetId = quoteId || quoteData?.quote_id;
+    if (!targetId) return;
+
+    if (!canUnlockQuote(currentUser, quoteData)) {
+      alert(`Access Restricted: Only Manoj P M (System Head / Manager) can unlock this quotation.`);
+      return;
+    }
+
+    if (!window.confirm(`Are you sure you want to unlock quotation #${targetId} to allow editing?`)) {
+      return;
+    }
+
+    try {
+      setSaving(true);
+      await axios.post(`/api/quotes/${targetId}/unlock`, {
+        unlocked_by: currentUser?.name || 'Manoj P M',
+        currentUser
+      });
+
+      setQuoteData(prev => ({
+        ...prev,
+        is_locked: 0,
+        locked_by: null,
+        locked_at: null,
+        lock_reason: null
+      }));
+
+      try {
+        localStorage.setItem('interext_active_quote', JSON.stringify({
+          ...quoteData,
+          is_locked: 0,
+          locked_by: null,
+          locked_at: null,
+          lock_reason: null
+        }));
+      } catch (e) {}
+
+      alert(`🔓 Quotation #${targetId} has been UNLOCKED. You may now edit and save.`);
+    } catch (err) {
+      console.error('Unlock quote error:', err);
+      alert('Failed to unlock quotation: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveQuote = async () => {
+    if (quoteData.is_locked) {
+      alert(`Quotation #${quoteData.quote_id} is LOCKED by ${quoteData.locked_by || 'System Head'}. Unlock the quotation to make edits.`);
+      return;
+    }
+
+    if (!quoteData.quote_id || !quoteData.project_name || !quoteData.client_name) {
+      showToast('Quote ID, Project Name, and Client Name are required!', 'error');
+      navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`);
+      return;
+    }
+
+    try {
+      setSaving(true);
+      await axios.post('/api/quotes', {
+        ...quoteData,
+        currentUser
+      });
+      try {
+        localStorage.setItem('interext_active_quote', JSON.stringify(quoteData));
+        if (quoteData.quote_id) {
+          localStorage.setItem('interext_active_quote_id', String(quoteData.quote_id));
+        }
+      } catch (e) {}
       showToast(`Quotation ${quoteData.quote_id} saved successfully!`);
     } catch (err) {
       console.error('Save quote error:', err);
@@ -301,34 +507,35 @@ function MainAppContent() {
     }
   };
 
-  const handleLoadQuote = async (quoteId) => {
-    try {
-      const res = await axios.get(`/api/quotes/${quoteId}`);
-      if (res.data) {
-        setQuoteData(recalculateQuoteTotals(res.data));
-        showToast(`Loaded quotation ${quoteId}`);
-      }
-    } catch (err) {
-      console.error('Load quote error:', err);
-      showToast('Failed to load quotation details.', 'error');
-    }
-  };
-
   const handleCloneQuote = async (quoteId) => {
     try {
       const res = await axios.get(`/api/quotes/${quoteId}`);
       if (res.data) {
         const nextIdRes = await axios.get('/api/quotes/next-id');
+        const nextQuoteId = nextIdRes.data?.nextQuoteId || `QT-${Date.now()}`;
+        const activeDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : (res.data.designer_name || '');
+        const activeEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : (res.data.estimator_name || '');
         const cloned = recalculateQuoteTotals({
           ...res.data,
           id: undefined,
-          quote_id: nextIdRes.data?.nextQuoteId || `QT-${Date.now()}`,
-          project_name: `${res.data.project_name} (Copy)`,
+          quote_id: nextQuoteId,
+          project_name: `${res.data.project_name || 'Estimate'} (Copy)`,
           quote_date: new Date().toISOString().split('T')[0],
-          status: 'Draft'
+          designer_name: activeDesigner,
+          estimator_name: activeEstimator,
+          status: 'Draft',
+          is_locked: 0,
+          locked_by: null,
+          locked_at: null,
+          lock_reason: null
         });
         setQuoteData(cloned);
+        try {
+          localStorage.setItem('interext_active_quote', JSON.stringify(cloned));
+          localStorage.setItem('interext_active_quote_id', String(nextQuoteId));
+        } catch (e) {}
         showToast(`Cloned into new estimate ${cloned.quote_id}`);
+        navigate(`/quote/step1?id=${nextQuoteId}`);
       }
     } catch (err) {
       console.error('Clone quote error:', err);
@@ -336,7 +543,84 @@ function MainAppContent() {
     }
   };
 
-  const isLoginPage = location.pathname === '/login';
+  const handleLoadQuoteFromVault = async (quoteRecord) => {
+    if (!quoteRecord) return;
+    try {
+      // Fetch fresh, full quotation detail from API to ensure complete data consistency across network
+      const quoteIdOrNo = quoteRecord.quote_number || quoteRecord.quote_id || quoteRecord.id;
+      let record = quoteRecord;
+      try {
+        const res = await axios.get(`/api/quotes/${quoteIdOrNo}`);
+        if (res.data) {
+          record = res.data;
+        }
+      } catch (fetchErr) {
+        console.warn('Network quote fetch fallback to cached record:', fetchErr);
+      }
+
+      const dataToLoad = record.quote_data && typeof record.quote_data === 'object' && Object.keys(record.quote_data).length > 0 && Array.isArray(record.quote_data.material_items)
+        ? record.quote_data
+        : record;
+
+      const recalculated = recalculateQuoteTotals({
+        ...dataToLoad,
+        quote_id: record.quote_number || dataToLoad.quote_id || `Q-${record.id}`,
+        client_name: record.client_name || dataToLoad.client_name || '',
+        project_name: record.project_name || dataToLoad.project_name || '',
+        place: record.place || dataToLoad.place || '',
+        category: record.category || dataToLoad.category || 'Signage (BS)',
+        category_ref_no: record.category_ref_no || dataToLoad.category_ref_no || ''
+      });
+
+      setQuoteData(recalculated);
+      try {
+        localStorage.setItem('interext_active_quote', JSON.stringify(recalculated));
+        localStorage.setItem('interext_active_quote_id', String(recalculated.quote_id));
+      } catch (e) {}
+      setPast([]);
+      setFuture([]);
+      showToast(`Loaded quotation #${record.quote_number || record.id}`);
+      navigate(`/quote/step2?id=${recalculated.quote_id}`);
+    } catch (err) {
+      console.error('Error in handleLoadQuoteFromVault:', err);
+      showToast('Failed to load quotation details.', 'error');
+    }
+  };
+
+  const handleDuplicateQuoteFromVault = (quoteRecord) => {
+    if (!quoteRecord) return;
+    const dataToLoad = quoteRecord.quote_data && typeof quoteRecord.quote_data === 'object' && Object.keys(quoteRecord.quote_data).length > 0
+      ? quoteRecord.quote_data
+      : quoteRecord;
+
+    const newQuoteNo = `Q-${Date.now().toString().slice(-6)}`;
+    const activeDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : (quoteRecord.designer_name || dataToLoad.designer_name || '');
+    const activeEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : (quoteRecord.estimator_name || dataToLoad.estimator_name || '');
+    const duplicated = recalculateQuoteTotals({
+      ...dataToLoad,
+      id: undefined,
+      quote_id: newQuoteNo,
+      project_name: `${quoteRecord.project_name || dataToLoad.project_name || 'Estimate'} (Copy)`,
+      quote_date: new Date().toISOString().split('T')[0],
+      designer_name: activeDesigner,
+      estimator_name: activeEstimator,
+      status: 'Draft',
+      is_locked: 0,
+      locked_by: null,
+      locked_at: null,
+      lock_reason: null
+    });
+
+    setQuoteData(duplicated);
+    try {
+      localStorage.setItem('interext_active_quote', JSON.stringify(duplicated));
+      localStorage.setItem('interext_active_quote_id', String(newQuoteNo));
+    } catch (e) {}
+    setPast([]);
+    setFuture([]);
+    showToast(`Duplicated as new estimate ${newQuoteNo}`);
+    navigate(`/quote/step1?id=${newQuoteNo}`);
+  };
 
   // Determine current active step for the workflow stepper on /quote/* routes
   let currentStepNum = 1;
@@ -347,42 +631,62 @@ function MainAppContent() {
 
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-teal-500 selection:text-white transition-colors duration-300">
-      {/* Toast Notification Banner */}
-      {notification && (
-        <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-2xl border text-xs font-bold transition transform animate-bounce ${
-          notification.type === 'error'
-            ? 'bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/90 dark:text-rose-200 dark:border-rose-800'
-            : 'bg-teal-900 text-white border-teal-700 dark:bg-teal-950/90 dark:text-teal-200 dark:border-teal-700'
-        }`}>
-          {notification.msg}
-        </div>
-      )}
-
       {/* Multi-Page Navigation Header (Hidden on Login Page) */}
       {!isLoginPage && (
         <Navbar
           currentUser={currentUser}
           onLogout={handleLogout}
+          onOpenChangePassword={() => setIsChangePasswordOpen(true)}
+          onOpenManageStaff={() => setIsManageStaffOpen(true)}
           theme={theme}
           toggleTheme={toggleTheme}
           currentQuoteId={quoteData.quote_id}
+          isLocked={Boolean(quoteData?.is_locked)}
           status={quoteData.status}
           onNewQuote={handleNewQuote}
+          canUndo={activeCanUndo}
+          canRedo={activeCanRedo}
+          undo={activeUndo}
+          redo={activeRedo}
+          onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
         />
       )}
+
+      {/* Change Password Modal */}
+      <ChangePasswordModal
+        currentUser={currentUser}
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+        showToast={showToast}
+      />
+
+      {/* Manage Staff Accounts Modal */}
+      <ManageStaffModal
+        currentUser={currentUser}
+        isOpen={isManageStaffOpen}
+        onClose={() => setIsManageStaffOpen(false)}
+        showToast={showToast}
+      />
+
+      {/* Quotation Audit Trail & Activity History Modal */}
+      <QuotationHistoryModal
+        isOpen={Boolean(historyModalQuoteId)}
+        quoteId={historyModalQuoteId}
+        onClose={() => setHistoryModalQuoteId(null)}
+      />
 
       {/* Workflow Stepper Navigation (Only shown on estimate step pages) */}
       {!isLoginPage && location.pathname.startsWith('/quote/') && (
         <WorkflowStepper
           currentStep={currentStepNum}
-          setStep={(s) => navigate(`/quote/step${s}`)}
+          setStep={(s) => navigate(`/quote/step${s}${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
           currentUser={currentUser}
           quoteData={quoteData}
         />
       )}
 
       {/* Multi-Page Router Outlet Container */}
-      <main className={`flex-1 w-full ${isLoginPage ? '' : 'px-4 lg:px-8 pb-16'}`}>
+      <main className={`flex-1 w-full ${isLoginPage ? '' : 'px-3 sm:px-6 lg:px-8 pb-16'}`}>
         <Routes>
           {/* Starting Login Route */}
           <Route
@@ -413,6 +717,8 @@ function MainAppContent() {
                   onLoadQuote={handleLoadQuote}
                   onCloneQuote={handleCloneQuote}
                   onNewQuote={handleNewQuote}
+                  onLockQuote={handleLockQuote}
+                  onUnlockQuote={handleUnlockQuote}
                 />
               ) : (
                 <Navigate to="/login" replace />
@@ -425,10 +731,17 @@ function MainAppContent() {
             element={
               currentUser ? (
                 <Step1Designer
+                  currentUser={currentUser}
                   quoteData={quoteData}
                   updateQuoteData={updateQuoteData}
                   materialsList={materialsList}
-                  onNextStep={() => navigate('/quote/step2')}
+                  onNextStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                  canUndo={past.length > 0}
+                  canRedo={future.length > 0}
+                  undo={undo}
+                  redo={redo}
+                  isLocked={Boolean(quoteData?.is_locked)}
+                  onUnlockQuote={handleUnlockQuote}
                 />
               ) : (
                 <Navigate to="/login" replace />
@@ -446,17 +759,24 @@ function MainAppContent() {
                 <Navigate to="/quote/step1" replace />
               ) : (
                 <Step2Manager
+                  currentUser={currentUser}
                   quoteData={quoteData}
                   updateQuoteData={updateQuoteData}
                   materialsList={materialsList}
-                  onNextStep={() => navigate('/quote/step3')}
-                  onPrevStep={() => navigate('/quote/step1')}
+                  onNextStep={() => navigate(`/quote/step3${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                  onPrevStep={() => navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                  canUndo={past.length > 0}
+                  canRedo={future.length > 0}
+                  undo={undo}
+                  redo={redo}
+                  isLocked={Boolean(quoteData?.is_locked)}
+                  onUnlockQuote={handleUnlockQuote}
                 />
               )
             }
           />
 
-          {/* Step 3 Guard: Restricted for Designers & Cost Managers */}
+          {/* Step 3 Guard: Restricted for Designers only */}
           <Route
             path="/quote/step3"
             element={
@@ -464,30 +784,81 @@ function MainAppContent() {
                 <Navigate to="/login" replace />
               ) : userDept === 'Designers' ? (
                 <Navigate to="/quote/step1" replace />
-              ) : userDept === 'Cost Managers' ? (
-                <Navigate to="/quote/step2" replace />
               ) : (
-                <Step3QuotationView
-                  quoteData={quoteData}
-                  updateQuoteData={updateQuoteData}
-                  onSaveQuote={handleSaveQuote}
-                  onPrevStep={() => navigate('/quote/step2')}
-                  saving={saving}
-                />
+                <ErrorBoundary>
+                  <Step3QuotationView
+                    currentUser={currentUser}
+                    quoteData={quoteData}
+                    updateQuoteData={updateQuoteData}
+                    onSaveQuote={handleSaveQuote}
+                    onPrevStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                    saving={saving}
+                    canUndo={past.length > 0}
+                    canRedo={future.length > 0}
+                    undo={undo}
+                    redo={redo}
+                    isLocked={Boolean(quoteData?.is_locked)}
+                    onLockQuote={handleLockQuote}
+                    onUnlockQuote={handleUnlockQuote}
+                    onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
+                  />
+                </ErrorBoundary>
               )
             }
           />
 
-          {/* Materials Guard: Restricted for Front Office Only */}
+          {/* Materials Catalog Route */}
           <Route
             path="/materials"
             element={
               !currentUser ? (
                 <Navigate to="/login" replace />
-              ) : userDept !== 'Front Office' ? (
-                <Navigate to="/dashboard" replace />
               ) : (
-                <MaterialsPage />
+                <MaterialsPage onUpdateUndoState={setMaterialsUndoState} />
+              )
+            }
+          />
+          <Route
+            path="/materials/:tab"
+            element={
+              !currentUser ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <MaterialsPage onUpdateUndoState={setMaterialsUndoState} />
+              )
+            }
+          />
+
+          {/* Saved Quotations & Estimates Archive Route */}
+          <Route
+            path="/saved-quotes"
+            element={
+              !currentUser ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <SavedQuotesPage
+                  currentUser={currentUser}
+                  onLoadQuote={handleLoadQuoteFromVault}
+                  onDuplicateQuote={handleDuplicateQuoteFromVault}
+                  onNewQuote={handleNewQuote}
+                  onLockQuote={handleLockQuote}
+                  onUnlockQuote={handleUnlockQuote}
+                  onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
+                />
+              )
+            }
+          />
+
+          {/* Work Presets Master Route */}
+          <Route
+            path="/presets"
+            element={
+              !currentUser ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <ErrorBoundary>
+                  <PresetsPage />
+                </ErrorBoundary>
               )
             }
           />

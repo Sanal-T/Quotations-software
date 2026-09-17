@@ -1,5 +1,6 @@
 import React from 'react';
 import { Layers, Database, History, PlusCircle, Sparkles, Building2, Sun, Moon, UserCheck, LogOut } from 'lucide-react';
+import UndoRedoButtons from './UndoRedoButtons';
 
 export default function Header({
   onOpenMaterials,
@@ -10,7 +11,11 @@ export default function Header({
   theme,
   toggleTheme,
   currentUser,
-  onSwitchUser
+  onSwitchUser,
+  canUndo,
+  canRedo,
+  undo,
+  redo
 }) {
   return (
     <header className="sticky top-0 z-40 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 lg:px-8 py-3.5 shadow-sm dark:shadow-xl transition-colors duration-300">
@@ -30,7 +35,7 @@ export default function Header({
           <div>
             <div className="flex items-center gap-2">
               <h1 className="font-extrabold text-lg text-slate-900 dark:text-white tracking-wide">
-                INTEREXT <span className="text-teal-600 dark:text-teal-400 font-semibold text-xs px-2 py-0.5 rounded bg-teal-500/10 border border-teal-500/20">Pvt. Ltd.</span>
+                Quotation & Estimation System
               </h1>
               {status && (
                 <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider ${
@@ -44,7 +49,7 @@ export default function Header({
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1.5 mt-0.5">
               <Building2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              Signage, Interior & Exterior Quotation & Estimation System
+              Signage, Interior & Exterior
             </p>
           </div>
         </div>
@@ -84,6 +89,9 @@ export default function Header({
               <span className="text-teal-700 dark:text-teal-300 font-bold">{currentQuoteId}</span>
             </div>
           )}
+
+          {/* Undo / Redo Toolbar */}
+          <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} undo={undo} redo={redo} />
 
           {/* Theme Toggle Button */}
           <button

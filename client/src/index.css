@@ -13,6 +13,14 @@
   }
 }
 
+/* Suppress Edge / IE native password reveal icon to prevent icon overlap */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 /* Custom Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
@@ -156,3 +164,41 @@ input[type=range]::-webkit-slider-thumb:hover {
     margin: 10mm;
   }
 }
+
+/* PDF Export & Page Break Utilities */
+.pdf-avoid-break {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.pdf-proof-card {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.pdf-terms-box {
+  break-inside: avoid !important;
+  page-break-inside: avoid !important;
+}
+
+.pdf-page-break-before {
+  break-before: page !important;
+  page-break-before: always !important;
+}
+
+.pdf-text-banner {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  line-height: 1 !important;
+}
+
+.pdf-gst-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  line-height: 1 !important;
+}
+

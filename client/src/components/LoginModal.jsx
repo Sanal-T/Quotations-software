@@ -15,7 +15,13 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
   const [regDesignation, setRegDesignation] = useState('Signage Designer');
   const [regPassword, setRegPassword] = useState('');
 
-  const designationGroups = [
+  const [designations, setDesignations] = useState([]);
+
+  const defaultDesignationGroups = [
+    {
+      group: 'Admin & Technical',
+      options: ['Developer', 'System Admin', 'Managing Director & System Head', 'System Head']
+    },
     {
       group: 'Designers',
       options: ['Signage Designer', 'Interior & Exterior Designer']
@@ -30,12 +36,31 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
     }
   ];
 
+  const designationGroups = React.useMemo(() => {
+    if (!designations || designations.length === 0) return defaultDesignationGroups;
+    const map = new Map();
+    designations.forEach(d => {
+      const dept = d.department || 'Admin & Technical';
+      if (!map.has(dept)) map.set(dept, new Set());
+      map.get(dept).add(d.title);
+    });
+    const result = [];
+    map.forEach((opts, grp) => {
+      result.push({ group: grp, options: Array.from(opts) });
+    });
+    return result;
+  }, [designations]);
+
   // Fetch list of registered employees for quick dropdown
   const fetchEmployees = async () => {
     try {
-      const res = await axios.get('/api/auth/employees');
-      const list = res.data || [];
+      const [empRes, desRes] = await Promise.all([
+        axios.get('/api/auth/employees'),
+        axios.get('/api/auth/designations').catch(() => ({ data: [] }))
+      ]);
+      const list = empRes.data || [];
       setEmployees(list);
+      setDesignations(desRes.data || []);
       if (list.length > 0 && !selectedEmployeeName) {
         setSelectedEmployeeName(list[0].name);
       }

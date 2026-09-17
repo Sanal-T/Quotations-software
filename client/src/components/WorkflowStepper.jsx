@@ -34,14 +34,15 @@ export default function WorkflowStepper({ currentStep, setStep, currentUser, quo
 
   // Helper to check if logged-in user can access a specific step
   const canAccessStep = (stepId) => {
-    if (userDept === 'Front Office') return true;
-    if (userDept === 'Cost Managers' && stepId <= 2) return true;
-    if (userDept === 'Designers' && stepId === 1) return true;
-    return false;
+    if (stepId === 1) return true;
+    // Designers are restricted to Step 1 only.
+    // Except designers, all other roles can access Step 2 (Manager view) & Step 3 (Client Quotation).
+    if (userDept === 'Designers') return false;
+    return true;
   };
 
   return (
-    <div className="w-full my-6 px-4 lg:px-8 no-print">
+    <div className="w-full mt-3 mb-5 px-3 sm:px-6 lg:px-8 no-print">
       <div className="bg-white/80 dark:bg-slate-800/80 p-2 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md dark:shadow-lg transition-colors">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
           {steps.map((step, idx) => {

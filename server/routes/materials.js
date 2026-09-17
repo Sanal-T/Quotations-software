@@ -2,13 +2,131 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 
-// Get all materials
+// Get all materials (Master Catalog + All Custom Materials from Presets & Quotations)
 router.get('/', (req, res) => {
-  db.all("SELECT * FROM materials ORDER BY name ASC", [], (err, rows) => {
+  const masterOnly = req.query.master_only === 'true';
+
+  db.all("SELECT * FROM materials ORDER BY name ASC", [], (err, masterRows) => {
     if (err) {
       return res.status(500).json({ error: err.message });
     }
-    res.json(rows);
+
+    if (masterOnly) {
+      return res.json(masterRows || []);
+    }
+
+    const masterMap = new Map();
+    const resultList = [];
+
+    (masterRows || []).forEach(m => {
+      const key = (m.name || '').trim().toLowerCase();
+      masterMap.set(key, m);
+      resultList.push({
+        id: m.id,
+        name: m.name.trim(),
+        unit: m.unit || 'SQFT',
+        default_rate: parseFloat(m.default_rate) || 0,
+        rate: parseFloat(m.default_rate) || 0,
+        category: m.category || 'General',
+        is_custom: false
+      });
+    });
+
+    // Aggregate custom materials from Presets, Quotations, and Saved Quotations
+    db.all("SELECT title, material_items, frame_items FROM presets", [], (pErr, presetRows) => {
+      db.all("SELECT project_name, material_items, frame_items, products FROM quotations", [], (qErr, quoteRows) => {
+        db.all("SELECT quote_data FROM saved_quotations", [], (sqErr, savedQuoteRows) => {
+          const customMap = new Map();
+
+          function scanItems(items, sourceName) {
+            if (!items) return;
+            let list = [];
+            if (typeof items === 'string') {
+              try { list = JSON.parse(items); } catch(e) { return; }
+            } else if (Array.isArray(items)) {
+              list = items;
+            }
+            if (!Array.isArray(list)) return;
+
+            list.forEach(it => {
+              if (!it || !it.name) return;
+              const rawName = (it.name || '').trim();
+              if (!rawName) return;
+              const key = rawName.toLowerCase();
+
+              if (masterMap.has(key)) return;
+
+              const rate = parseFloat(it.rate) || 0;
+              const unit = (it.unit || 'SQFT').trim();
+
+              if (!customMap.has(key)) {
+                customMap.set(key, {
+                  id: `custom_${customMap.size + 1}`,
+                  name: rawName,
+                  unit: unit,
+                  default_rate: rate,
+                  rate: rate,
+                  category: 'Custom / Preset',
+                  is_custom: true,
+                  source: sourceName
+                });
+              } else {
+                const existing = customMap.get(key);
+                if ((!existing.default_rate || existing.default_rate === 0) && rate > 0) {
+                  existing.default_rate = rate;
+                  existing.rate = rate;
+                }
+                if ((!existing.unit || existing.unit.toLowerCase() === 'sqft') && unit) {
+                  existing.unit = unit;
+                }
+              }
+            });
+          }
+
+          (presetRows || []).forEach(p => {
+            scanItems(p.material_items, `Preset: ${p.title || ''}`);
+            scanItems(p.frame_items, `Preset Frame: ${p.title || ''}`);
+          });
+
+          (quoteRows || []).forEach(q => {
+            scanItems(q.material_items, `Quotation: ${q.project_name || ''}`);
+            scanItems(q.frame_items, `Quotation Frame: ${q.project_name || ''}`);
+            if (q.products) {
+              try {
+                const prods = JSON.parse(q.products);
+                if (Array.isArray(prods)) {
+                  prods.forEach(pr => {
+                    scanItems(pr.material_items, `Quotation: ${q.project_name || ''}`);
+                    scanItems(pr.frame_items, `Quotation Frame: ${q.project_name || ''}`);
+                  });
+                }
+              } catch(e){}
+            }
+          });
+
+          (savedQuoteRows || []).forEach(sq => {
+            if (sq.quote_data) {
+              try {
+                const data = JSON.parse(sq.quote_data);
+                scanItems(data.material_items, 'Saved Quote');
+                scanItems(data.frame_items, 'Saved Quote Frame');
+                if (data.products && Array.isArray(data.products)) {
+                  data.products.forEach(pr => {
+                    scanItems(pr.material_items, 'Saved Quote Product');
+                    scanItems(pr.frame_items, 'Saved Quote Product Frame');
+                  });
+                }
+              } catch(e){}
+            }
+          });
+
+          const customList = Array.from(customMap.values());
+          const fullList = [...resultList, ...customList];
+          fullList.sort((a, b) => a.name.localeCompare(b.name));
+          res.json(fullList);
+        });
+      });
+    });
   });
 });
 
@@ -42,15 +160,228 @@ router.put('/:id', (req, res) => {
   const { id } = req.params;
   const { name, unit, default_rate, category } = req.body;
 
-  const query = `UPDATE materials SET name = ?, unit = ?, default_rate = ?, category = ? WHERE id = ?`;
-  db.run(query, [name, unit, parseFloat(default_rate), category || 'General', id], function(err) {
+  db.get(`SELECT * FROM materials WHERE id = ?`, [id], (err, existing) => {
     if (err) {
       return res.status(500).json({ error: err.message });
     }
-    if (this.changes === 0) {
+    if (!existing) {
       return res.status(404).json({ error: 'Material not found.' });
     }
-    res.json({ message: 'Material updated successfully.' });
+
+    const updatedName = name !== undefined ? name : existing.name;
+    const updatedUnit = unit !== undefined ? unit : existing.unit;
+    const updatedRate = default_rate !== undefined ? parseFloat(default_rate) : existing.default_rate;
+    const updatedCategory = category !== undefined ? category : existing.category;
+
+    const query = `UPDATE materials SET name = ?, unit = ?, default_rate = ?, category = ? WHERE id = ?`;
+    db.run(query, [updatedName, updatedUnit, updatedRate, updatedCategory, id], function(updateErr) {
+      if (updateErr) {
+        return res.status(500).json({ error: updateErr.message });
+      }
+
+      // Log Rate History Audit if price changed
+      if (Math.abs(existing.default_rate - updatedRate) > 0.01) {
+        const oldRate = existing.default_rate;
+        const diff = updatedRate - oldRate;
+        const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
+        db.run("INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [id, updatedName, oldRate, updatedRate, diff, pct, 'Manual Catalog Revision']);
+      }
+
+      res.json({ message: 'Material updated successfully.' });
+    });
+  });
+});
+
+// Get Material Rate Revision History Audit Log & Trends
+router.get('/rate-history', (req, res) => {
+  db.all("SELECT * FROM material_rate_history ORDER BY id DESC LIMIT 100", [], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json(rows || []);
+  });
+});
+
+// GET ALL CUSTOM MATERIALS AGGREGATED ACROSS PRESETS
+router.get('/custom', (req, res) => {
+  db.all("SELECT id, title, category, material_items, updated_at FROM presets ORDER BY CAST(id AS INTEGER) ASC", [], (err, presetRows) => {
+    if (err) return res.status(500).json({ error: err.message });
+
+    db.all("SELECT id, name, unit, default_rate, category FROM materials", [], (mErr, masterRows) => {
+      if (mErr) return res.status(500).json({ error: mErr.message });
+
+      const masterMap = new Map();
+      (masterRows || []).forEach(m => {
+        masterMap.set((m.name || '').trim().toLowerCase(), m);
+      });
+
+      const customMap = new Map();
+
+      (presetRows || []).forEach(p => {
+        let items = [];
+        try {
+          items = JSON.parse(p.material_items || '[]');
+        } catch (e) {
+          items = [];
+        }
+
+        items.forEach(m => {
+          const rawName = (m.name || '').trim();
+          if (!rawName) return;
+          const key = rawName.toLowerCase();
+          const rate = parseFloat(m.rate) || 0;
+          const unit = m.unit || 'SQFT';
+
+          if (!customMap.has(key)) {
+            const masterMatch = masterMap.get(key);
+            customMap.set(key, {
+              name: rawName,
+              unit: unit,
+              rate: rate,
+              presets: [{ id: p.id, title: p.title, rate: rate }],
+              preset_count: 1,
+              is_in_master: !!masterMatch,
+              master_id: masterMatch ? masterMatch.id : null,
+              master_rate: masterMatch ? masterMatch.default_rate : null,
+              master_category: masterMatch ? masterMatch.category : null,
+              updated_at: p.updated_at
+            });
+          } else {
+            const existing = customMap.get(key);
+            if (!existing.presets.some(pr => pr.id === p.id)) {
+              existing.presets.push({ id: p.id, title: p.title, rate: rate });
+              existing.preset_count = existing.presets.length;
+            }
+            if ((!existing.rate || existing.rate === 0) && rate > 0) {
+              existing.rate = rate;
+            }
+          }
+        });
+      });
+
+      const list = Array.from(customMap.values()).sort((a, b) => {
+        if (b.preset_count !== a.preset_count) return b.preset_count - a.preset_count;
+        return a.name.localeCompare(b.name);
+      });
+
+      res.json(list);
+    });
+  });
+});
+
+// UPDATE CUSTOM MATERIAL RATE ACROSS ALL PRESETS
+router.put('/custom/rate', (req, res) => {
+  const { materialName, newRate } = req.body;
+  if (!materialName || newRate === undefined || isNaN(parseFloat(newRate))) {
+    return res.status(400).json({ error: 'Valid materialName and newRate are required.' });
+  }
+
+  const normTarget = materialName.trim().toLowerCase();
+  const rateNum = parseFloat(newRate);
+
+  db.all("SELECT id, title, material_items FROM presets", [], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+
+    let updatedPresetsCount = 0;
+    let oldRate = null;
+
+    db.serialize(() => {
+      db.run("BEGIN TRANSACTION");
+      const stmt = db.prepare("UPDATE presets SET material_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+
+      rows.forEach(p => {
+        let items = [];
+        try {
+          items = JSON.parse(p.material_items || '[]');
+        } catch (e) {
+          items = [];
+        }
+
+        let changed = false;
+        items.forEach(m => {
+          if ((m.name || '').trim().toLowerCase() === normTarget) {
+            if (oldRate === null && m.rate !== undefined) oldRate = parseFloat(m.rate);
+            m.rate = rateNum;
+            const qty = parseFloat(m.sqft) || 0;
+            m.total = Number((qty * rateNum).toFixed(2));
+            changed = true;
+          }
+        });
+
+        if (changed) {
+          stmt.run(JSON.stringify(items), p.id);
+          updatedPresetsCount++;
+        }
+      });
+
+      stmt.finalize();
+
+      if (oldRate !== null && Math.abs(oldRate - rateNum) > 0.01) {
+        const diff = rateNum - oldRate;
+        const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
+        db.run(
+          "INSERT INTO material_rate_history (material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?)",
+          [materialName.trim(), oldRate, rateNum, diff, pct, 'Presets Custom Materials Editor']
+        );
+      }
+
+      db.run("COMMIT", (commitErr) => {
+        if (commitErr) return res.status(500).json({ error: commitErr.message });
+        res.json({
+          success: true,
+          message: `Updated rate for "${materialName}" to ₹${rateNum} across ${updatedPresetsCount} preset(s).`,
+          updatedPresetsCount
+        });
+      });
+    });
+  });
+});
+
+// ADD CUSTOM MATERIAL TO MASTER CATALOG
+router.post('/custom/add-to-master', (req, res) => {
+  const { name, unit, default_rate, category } = req.body;
+  if (!name) return res.status(400).json({ error: 'Material name is required.' });
+
+  const query = `INSERT INTO materials (name, unit, default_rate, category) VALUES (?, ?, ?, ?)`;
+  db.run(query, [name.trim(), unit || 'SQFT', parseFloat(default_rate) || 0, category || 'General'], function(err) {
+    if (err) {
+      if (err.message.includes('UNIQUE constraint failed')) {
+        db.run(
+          "UPDATE materials SET default_rate = ?, unit = ? WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))",
+          [parseFloat(default_rate) || 0, unit || 'SQFT', name.trim()],
+          (uErr) => {
+            if (uErr) return res.status(500).json({ error: uErr.message });
+            return res.json({ success: true, message: `Updated "${name}" in Master Catalog with rate ₹${default_rate}.` });
+          }
+        );
+        return;
+      }
+      return res.status(500).json({ error: err.message });
+    }
+    res.json({
+      success: true,
+      message: `Added "${name}" to Master Materials Catalog.`,
+      id: this.lastID
+    });
+  });
+});
+
+// REMOVE CUSTOM MATERIAL FROM MASTER CATALOG (Change to Preset Only)
+router.post('/custom/remove-from-master', (req, res) => {
+  const { name, master_id } = req.body;
+  if (!name && !master_id) return res.status(400).json({ error: 'Material name or master_id is required.' });
+
+  const query = master_id
+    ? "DELETE FROM materials WHERE id = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?))"
+    : "DELETE FROM materials WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))";
+  const params = master_id ? [master_id, (name || '').trim()] : [(name || '').trim()];
+
+  db.run(query, params, function(err) {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json({
+      success: true,
+      message: `Changed "${name || 'Material'}" into Preset Only (removed from Master Catalog).`,
+      affected: this.changes
+    });
   });
 });
 
@@ -63,6 +394,200 @@ router.delete('/:id', (req, res) => {
     }
     res.json({ message: 'Material deleted successfully.' });
   });
+});
+
+// Tally Prime Live XML HTTP Sync & Rate Batch Import Endpoint
+const { performTallySync, getTallySyncStatus } = require('../services/tallySyncService');
+
+router.get('/tally-status', (req, res) => {
+  res.json(getTallySyncStatus());
+});
+
+router.post('/sync-tally', async (req, res) => {
+  const { tallyHost, tallyPort, rates } = req.body;
+
+  // Option 1: Direct Tally rates array supplied (from XML/Excel upload or webhook)
+  if (Array.isArray(rates) && rates.length > 0) {
+    let updatedCount = 0;
+    const stmt = db.prepare("UPDATE materials SET default_rate = ? WHERE name LIKE ? OR name = ?");
+
+    rates.forEach(item => {
+      if (item.name && item.rate !== undefined) {
+        const parsedRate = parseFloat(item.rate);
+        if (!isNaN(parsedRate) && parsedRate >= 0) {
+          stmt.run(parsedRate, `%${item.name}%`, item.name, function() {
+            if (this.changes > 0) updatedCount++;
+          });
+        }
+      }
+    });
+
+    stmt.finalize(() => {
+      res.json({
+        message: `Successfully synchronized material rates from Tally! Updated ${updatedCount} material items.`,
+        updatedCount
+      });
+    });
+    return;
+  }
+
+  // Option 2: Live HTTP Query to Tally Cloud Server (103.25.126.203:9000)
+  const result = await performTallySync(tallyHost, tallyPort);
+  if (result.success) {
+    res.json(result);
+  } else {
+    res.status(503).json({ error: result.message });
+  }
+});
+
+// Upload and Parse Tally Excel (.xlsx) / CSV Export File
+const multer = require('multer');
+const ExcelJS = require('exceljs');
+const upload = multer({ dest: 'uploads/' });
+
+router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'Please upload a valid Tally export file.' });
+  }
+
+  const filePath = req.file.path;
+  const ratesToUpdate = [];
+
+  try {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    const worksheet = workbook.getWorksheet(1);
+
+    let rateColIdx = -1;
+    let nameColIdx = 1;
+    let unitColIdx = -1;
+    let qtyColIdx = -1;
+
+    // 1. Scan top 5 rows to auto-detect header column positions
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber <= 5) {
+        row.eachCell((cell, colNumber) => {
+          const text = (cell.text || cell.value || '').toString().toLowerCase().trim();
+          if (text.includes('material') || text.includes('item') || text.includes('particulars') || text.includes('description') || text === 'name') {
+            nameColIdx = colNumber;
+          }
+          if (text === 'rate' || text.includes('price') || text.includes('unit price') || text.includes('cost') || text.includes('amount')) {
+            rateColIdx = colNumber;
+          }
+          if (text.includes('quantity') || text === 'qty' || text === 'nos' || text.includes('count')) {
+            qtyColIdx = colNumber;
+          }
+          if (text.includes('unit') || text === 'uom') {
+            unitColIdx = colNumber;
+          }
+        });
+      }
+    });
+
+    worksheet.eachRow((row, rowNumber) => {
+      const nameStr = (row.getCell(nameColIdx).text || row.getCell(nameColIdx).value || '').toString().trim();
+
+      // Skip header row & totals
+      if (!nameStr || nameStr.toLowerCase() === 'material' || nameStr.toLowerCase().includes('particulars') || nameStr.toLowerCase().includes('grand total')) {
+        return;
+      }
+
+      let rateVal = null;
+
+      // Rule A: If an explicit Rate column was detected (e.g. Rate in Column E or F), ONLY read that column!
+      if (rateColIdx > 0) {
+        const cellVal = row.getCell(rateColIdx).text || row.getCell(rateColIdx).value;
+        if (cellVal !== undefined && cellVal !== null && cellVal !== '') {
+          const raw = cellVal.toString().replace(/[^0-9.]/g, '');
+          const num = parseFloat(raw);
+          if (!isNaN(num) && num > 0) {
+            rateVal = num;
+          }
+        }
+        // STRICT: If Rate cell is empty/blank, DO NOT fall back to Quantity or any other column!
+      } else {
+        // Rule B: Fallback ONLY if no Rate header exists in the sheet. Exclude nameColIdx, unitColIdx, and qtyColIdx!
+        const cellValues = [];
+        row.eachCell((cell, colNumber) => {
+          if (colNumber !== nameColIdx && colNumber !== unitColIdx && colNumber !== qtyColIdx) {
+            cellValues.push({ col: colNumber, val: cell.text || cell.value });
+          }
+        });
+        for (let i = cellValues.length - 1; i >= 0; i--) {
+          const val = cellValues[i].val;
+          if (val !== undefined && val !== null && val !== '') {
+            const raw = val.toString().replace(/[^0-9.]/g, '');
+            const num = parseFloat(raw);
+            if (!isNaN(num) && num > 0) {
+              rateVal = num;
+              break;
+            }
+          }
+        }
+      }
+
+      const unitStr = unitColIdx > 0 ? (row.getCell(unitColIdx).text || row.getCell(unitColIdx).value || '').toString().trim() : '';
+
+      // Only update/add items that have a valid positive rate
+      if (nameStr && rateVal !== null && rateVal > 0) {
+        ratesToUpdate.push({ name: nameStr, rate: rateVal, unit: unitStr });
+      }
+    });
+
+    const fs = require('fs');
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+
+    if (ratesToUpdate.length === 0) {
+      return res.status(400).json({ error: 'Could not extract material rates from the uploaded Tally Excel file.' });
+    }
+
+    let updatedCount = 0;
+    db.all("SELECT id, name, default_rate FROM materials", [], (err, existingMaterials) => {
+      const matMap = new Map();
+      (existingMaterials || []).forEach(m => matMap.set(m.name.toLowerCase().trim(), m));
+
+      const updateStmt = db.prepare("UPDATE materials SET default_rate = ? WHERE id = ?");
+      const insertStmt = db.prepare("INSERT INTO materials (name, unit, default_rate, category) VALUES (?, ?, ?, ?)");
+      const historyStmt = db.prepare("INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)");
+
+      ratesToUpdate.forEach(item => {
+        const existing = matMap.get(item.name.toLowerCase().trim());
+        if (existing) {
+          if (Math.abs(existing.default_rate - item.rate) > 0.01) {
+            const oldRate = existing.default_rate;
+            const diff = item.rate - oldRate;
+            const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
+
+            updateStmt.run(item.rate, existing.id, function() {
+              if (this.changes > 0) updatedCount++;
+            });
+
+            historyStmt.run(existing.id, existing.name, oldRate, item.rate, diff, pct, '📁 Excel Import');
+          }
+        } else {
+          const unit = item.unit || 'SQFT';
+          insertStmt.run(item.name, unit, item.rate, 'General', function() {
+            if (this.changes > 0) updatedCount++;
+            historyStmt.run(this.lastID, item.name, 0, item.rate, item.rate, 100, '📁 Excel Import (New)');
+          });
+        }
+      });
+
+      updateStmt.finalize();
+      insertStmt.finalize();
+      historyStmt.finalize(() => {
+        res.json({
+          message: `Successfully imported Excel sheet! Updated/added ${updatedCount} material rates in your catalog.`,
+          updatedCount
+        });
+      });
+    });
+  } catch (err) {
+    console.error('Excel parse error:', err);
+    const fs = require('fs');
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    res.status(500).json({ error: 'Failed to process Tally Excel file. Ensure it is exported as Excel (.xlsx).' });
+  }
 });
 
 module.exports = router;

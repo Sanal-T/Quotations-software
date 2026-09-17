@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   FileText,
   Download,
@@ -22,34 +22,127 @@ import {
   Grid,
   ImageIcon,
   FileCheck,
-  Calculator
+  Calculator,
+  Layers,
+  Plus,
+  Trash2,
+  Lock,
+  Unlock,
+  ShieldAlert,
+  History,
+  Wrench
 } from 'lucide-react';
 import axios from 'axios';
 import html2pdf from 'html2pdf.js';
 
 import ClientQuotationDocument from './ClientQuotationDocument';
+import ProductionEstimateDocument from './ProductionEstimateDocument';
 import ExportButtons from './ExportButtons';
+import UndoRedoButtons from './UndoRedoButtons';
+import { canUnlockQuote, canLockQuote } from '../utils/authUtils';
+import { formatIndianDateTime } from '../utils/dateUtils';
 
 export default function Step3QuotationView({
+  currentUser,
   quoteData,
   updateQuoteData,
   onSaveQuote,
   onPrevStep,
-  saving
+  saving,
+  canUndo,
+  canRedo,
+  undo,
+  redo,
+  isLocked,
+  onLockQuote,
+  onUnlockQuote,
+  onOpenHistory
 }) {
-  const [documentFormat, setDocumentFormat] = useState('estimate'); // 'estimate' (Spreadsheet format) | 'quotation' (Image 1 format)
+  const [documentFormat, setDocumentFormat] = useState(() => {
+    return localStorage.getItem('interext_doc_format') || 'quotation';
+  }); // 'quotation' (1-page official BOQ) | 'estimate' (Internal sheet)
+
+  useEffect(() => {
+    if (documentFormat) {
+      localStorage.setItem('interext_doc_format', documentFormat);
+    }
+  }, [documentFormat]);
+
+  const locked = Boolean(isLocked || quoteData?.is_locked);
+  const canUnlock = canUnlockQuote(currentUser, quoteData);
+  const canLock = canLockQuote(currentUser);
+
   const [editMode, setEditMode] = useState(false);
+
+  useEffect(() => {
+    if (locked && editMode) {
+      setEditMode(false);
+    }
+  }, [locked, editMode]);
+
   const [exporting, setExporting] = useState(false);
   const printRef = useRef(null);
 
-  const rawImages = quoteData.images || {};
+  const products = Array.isArray(quoteData.products) && quoteData.products.length > 0
+    ? quoteData.products
+    : [
+        {
+          id: 'prod_1',
+          title: quoteData.project_name || '',
+          specification: quoteData.specification || quoteData.work_description || '',
+          material_items: quoteData.material_items || [],
+          expenses: quoteData.expenses || {},
+          frame_items: quoteData.frame_items || [],
+          images: quoteData.images || { signage: quoteData.mockup_image || '' },
+          profit_percent: quoteData.profit_percent !== undefined ? quoteData.profit_percent : 40,
+          profit_amount: quoteData.profit_amount || 0,
+          material_total: quoteData.material_total || 0,
+          expenses_total: quoteData.expenses_total || 0,
+          subtotal: quoteData.subtotal || 0,
+          grand_total: quoteData.grand_total || 0,
+          rounded_total: quoteData.rounded_total || 0
+        }
+      ];
+
+  const [selectedEstimateProductIdx, setSelectedEstimateProductIdx] = useState(0);
+
+  const currentProd = (typeof selectedEstimateProductIdx === 'number'
+    ? (products[selectedEstimateProductIdx] || products[0])
+    : products[0]) || {};
+
+  // Safely parse materials
+  let currentMaterials = [];
+  if (Array.isArray(currentProd.material_items)) {
+    currentMaterials = currentProd.material_items;
+  } else if (typeof currentProd.material_items === 'string') {
+    try { currentMaterials = JSON.parse(currentProd.material_items); } catch(e) { currentMaterials = []; }
+  }
+  if (!Array.isArray(currentMaterials)) currentMaterials = [];
+
+  // Safely parse images
+  let rawImages = currentProd.images || {};
+  if (typeof rawImages === 'string') {
+    try { rawImages = JSON.parse(rawImages); } catch (e) { rawImages = {}; }
+  }
+  if (!rawImages || typeof rawImages !== 'object') rawImages = {};
+
+  let consumptionList = [];
+  if (Array.isArray(rawImages.consumption)) {
+    consumptionList = rawImages.consumption;
+  } else if (typeof rawImages.consumption === 'string') {
+    try {
+      const parsed = JSON.parse(rawImages.consumption);
+      consumptionList = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    } catch (e) {
+      consumptionList = rawImages.consumption ? [rawImages.consumption] : [];
+    }
+  }
+
   const images = {
-    signage: rawImages.signage || quoteData.mockup_image || '',
+    signage: rawImages.signage || currentProd.mockup_image || '',
     day_view: rawImages.day_view || '',
     night_view: rawImages.night_view || '',
-    consumption: Array.isArray(rawImages.consumption)
-      ? rawImages.consumption
-      : (rawImages.consumption ? [rawImages.consumption] : [])
+    consumption: consumptionList
   };
 
   // Export to PDF
@@ -60,11 +153,23 @@ export default function Step3QuotationView({
     setExporting(true);
 
     const opt = {
-      margin: [6, 6, 6, 6],
+      margin: [2, 0, 2, 0],
       filename: `${quoteData.quote_id || 'Interext_Quotation'}_${documentFormat}.pdf`,
       image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, logging: false },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      html2canvas: {
+        scale: 2.5,
+        useCORS: true,
+        logging: false,
+        allowTaint: true,
+        windowWidth: 800,
+        scrollX: 0,
+        scrollY: 0
+      },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      pagebreak: {
+        mode: ['avoid-all', 'css', 'legacy'],
+        avoid: ['.pdf-avoid-break', '.pdf-proof-card', '.pdf-terms-box', 'tr', 'table']
+      }
     };
 
     html2pdf()
@@ -82,7 +187,7 @@ export default function Step3QuotationView({
   const handleExportExcel = async () => {
     try {
       setExporting(true);
-      const res = await axios.post('/api/export/excel', quoteData, {
+      const res = await axios.post('/api/export/excel', { ...quoteData, documentFormat }, {
         responseType: 'blob'
       });
       const url = window.URL.createObjectURL(new Blob([res.data]));
@@ -104,7 +209,7 @@ export default function Step3QuotationView({
   const handleExportWord = async () => {
     try {
       setExporting(true);
-      const res = await axios.post('/api/export/docx', quoteData, {
+      const res = await axios.post('/api/export/docx', { ...quoteData, documentFormat }, {
         responseType: 'blob'
       });
       const url = window.URL.createObjectURL(new Blob([res.data]));
@@ -122,91 +227,606 @@ export default function Step3QuotationView({
     }
   };
 
-  const handlePrint = () => {
-    window.print();
+  const [printing, setPrinting] = useState(false);
+
+  const handlePrint = async () => {
+    try {
+      setPrinting(true);
+      const rawElement = printRef.current;
+      if (!rawElement) {
+        alert('Document element unavailable for printing.');
+        setPrinting(false);
+        return;
+      }
+
+      const element = rawElement.classList.contains('printable-area')
+        ? rawElement
+        : (rawElement.querySelector('.printable-area') || rawElement);
+
+      const opt = {
+        margin: [2, 0, 2, 0],
+        filename: `${quoteData.quote_id || 'Quotation'}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: {
+          scale: 2.5,
+          useCORS: true,
+          logging: false,
+          allowTaint: true,
+          windowWidth: 800,
+          scrollX: 0,
+          scrollY: 0
+        },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        pagebreak: {
+          mode: ['avoid-all', 'css', 'legacy'],
+          avoid: ['.pdf-avoid-break', '.pdf-proof-card', '.pdf-terms-box', 'tr', 'table']
+        }
+      };
+
+      const pdfBlob = await html2pdf().set(opt).from(element).output('blob');
+      const blobUrl = URL.createObjectURL(pdfBlob);
+
+      let iframe = document.getElementById('pdf-print-iframe');
+      if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'pdf-print-iframe';
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.style.visibility = 'hidden';
+        document.body.appendChild(iframe);
+      }
+
+      iframe.src = blobUrl;
+      iframe.onload = () => {
+        setTimeout(() => {
+          iframe.contentWindow.focus();
+          iframe.contentWindow.print();
+        }, 300);
+      };
+    } catch (err) {
+      console.error('Print Error:', err);
+      alert('Failed to prepare PDF for printing.');
+    } finally {
+      setPrinting(false);
+    }
   };
 
-  // Mathematical engine variables
-  const materialTotal = quoteData.material_total || 0;
-  const expensesTotal = quoteData.expenses_total || 0;
-  const profitMarginPercent = quoteData.profit_percent !== undefined ? quoteData.profit_percent : 40;
-  const profitMarginAmount = quoteData.profit_amount || 0;
-  const taxAmount = quoteData.tax_amount || 0;
-  const mainSignageTotal = quoteData.main_signage_total || (quoteData.pre_tax_total + taxAmount);
+  // Mathematical engine variables for selected product estimate
+  const materialTotal = parseFloat(currentProd.material_total) || 0;
+  const expensesTotal = parseFloat(currentProd.expenses_total) || 0;
+  const profitMarginPercent = currentProd.profit_percent !== undefined ? (parseFloat(currentProd.profit_percent) || 0) : 40;
+  const profitMarginAmount = parseFloat(currentProd.profit_amount) || 0;
   
-  const frameTotal = quoteData.frame_total || 0;
-  const frameMarginPercent = quoteData.frame_margin_percent !== undefined ? quoteData.frame_margin_percent : 30;
-  const frameMarginAmount = quoteData.frame_margin_amount || 0;
-  const frameTaxAmount = quoteData.frame_tax_amount || 0;
-  const totalFrameSection = quoteData.total_frame_section || (frameTotal + frameMarginAmount + frameTaxAmount);
+  // Split: 15% Design/Recce/Transport & 25% Service Charge
+  const combinedSubtotal = parseFloat(currentProd.subtotal) || (materialTotal + expensesTotal);
+  const designTransportPercent = currentProd.design_transport_percent !== undefined
+    ? (parseFloat(currentProd.design_transport_percent) || 0)
+    : (profitMarginPercent === 40 ? 15 : Number((profitMarginPercent * (15 / 40)).toFixed(2)));
+  const serviceChargePercent = currentProd.service_charge_percent !== undefined
+    ? (parseFloat(currentProd.service_charge_percent) || 0)
+    : (profitMarginPercent === 40 ? 25 : Number((profitMarginPercent * (25 / 40)).toFixed(2)));
+  const designTransportAmount = currentProd.design_transport_amount !== undefined
+    ? (parseFloat(currentProd.design_transport_amount) || 0)
+    : Number(((combinedSubtotal * designTransportPercent) / 100).toFixed(2));
+  const serviceChargeAmount = currentProd.service_charge_amount !== undefined
+    ? (parseFloat(currentProd.service_charge_amount) || 0)
+    : Number(((combinedSubtotal * serviceChargePercent) / 100).toFixed(2));
 
-  const grandTotal = quoteData.grand_total || 0;
-  const roundedTotal = quoteData.rounded_total || Math.round(grandTotal);
+  const mainSignageTotal = parseFloat(currentProd.main_signage_total) || (parseFloat(currentProd.pre_tax_total) || (combinedSubtotal + profitMarginAmount));
+  
+  const frameTotal = parseFloat(currentProd.frame_total) || 0;
+  const frameMarginPercent = currentProd.frame_margin_percent !== undefined ? (parseFloat(currentProd.frame_margin_percent) || 0) : 30;
+  const frameMarginAmount = parseFloat(currentProd.frame_margin_amount) || 0;
+  const totalFrameSection = parseFloat(currentProd.total_frame_section) || (frameTotal + frameMarginAmount);
+
+  const grandTotal = parseFloat(currentProd.grand_total) || (mainSignageTotal + totalFrameSection);
+  const roundedTotal = parseFloat(currentProd.rounded_total) || Math.round(grandTotal);
+
+  const overallRoundedTotal = parseFloat(quoteData.rounded_total) || products.reduce((acc, p) => acc + (parseFloat(p.rounded_total) || 0), 0);
+
+  // Extract all active Labour & Other charges to combine into single continuous table
+  const expenseEntries = useMemo(() => {
+    let rawExpenses = currentProd?.expenses;
+    if (typeof rawExpenses === 'string') {
+      try { rawExpenses = JSON.parse(rawExpenses); } catch (e) { rawExpenses = {}; }
+    }
+    if (!rawExpenses || typeof rawExpenses !== 'object' || (typeof rawExpenses === 'object' && Object.keys(rawExpenses).length === 0)) {
+      rawExpenses = quoteData?.expenses || {};
+      if (typeof rawExpenses === 'string') {
+        try { rawExpenses = JSON.parse(rawExpenses); } catch (e) { rawExpenses = {}; }
+      }
+    }
+    if (!rawExpenses || typeof rawExpenses !== 'object') {
+      rawExpenses = {};
+    }
+
+    const labels = {
+      cnc: 'CNC Cutting Charge',
+      bending: 'Channel Bending Charge',
+      labor: 'Production Labour',
+      erection: 'Erection Labour',
+      transport: 'Transportation Charges',
+      recce: 'Site Visit & Recce',
+      sampling: 'Sampling & Mockup',
+      cnc_cutting_charge: 'CNC Cutting Charge',
+      channel_bending_charge: 'Channel Bending Charge',
+      production_labour: 'Production Labour',
+      erection_labour: 'Erection Labour',
+      transportation_charges: 'Transportation Charges'
+    };
+    const defaultUnits = {
+      cnc: 'Sq.Ft',
+      cnc_cutting_charge: 'Sq.Ft',
+      bending: 'Mtr',
+      channel_bending_charge: 'Mtr',
+      labor: 'LS',
+      production_labour: 'LS',
+      erection: 'LS',
+      erection_labour: 'LS',
+      transport: 'Km',
+      transportation_charges: 'Km',
+      recce: 'LS',
+      sampling: 'Job'
+    };
+
+    if (Array.isArray(rawExpenses)) {
+      return rawExpenses
+        .map(item => {
+          const amt = typeof item === 'object' && item !== null ? parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || 0 : parseFloat(item) || 0;
+          const name = typeof item === 'object' && item !== null ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+          const size = typeof item === 'object' && item !== null ? (item.size || '-') : '-';
+          const defaultU = defaultUnits[item.key] || defaultUnits[name.toLowerCase().replace(/[^a-z0-9]/g, '_')] || 'Job';
+          const unit = (typeof item === 'object' && item !== null && item.unit && item.unit !== 'Job') ? item.unit : defaultU;
+          const qty = typeof item === 'object' && item !== null ? (item.qty !== undefined ? item.qty : 1) : 1;
+          const rate = typeof item === 'object' && item !== null ? (item.rate !== undefined ? item.rate : amt) : amt;
+          return { name, size, unit, qty, rate, amount: amt };
+        })
+        .filter(item => item.amount > 0);
+    }
+
+    return Object.entries(rawExpenses)
+      .filter(([_, val]) => {
+        const amt = typeof val === 'object' && val !== null ? parseFloat(val.cost !== undefined ? val.cost : (val.amount !== undefined ? val.amount : val.total)) || 0 : parseFloat(val) || 0;
+        return amt > 0;
+      })
+      .map(([key, val]) => {
+        const isObj = typeof val === 'object' && val !== null;
+        const amt = isObj ? parseFloat(val.cost !== undefined ? val.cost : (val.amount !== undefined ? val.amount : val.total)) || 0 : parseFloat(val) || 0;
+        const defaultName = labels[key] || key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        const defaultU = defaultUnits[key] || 'Job';
+        const name = isObj ? (val.name || defaultName) : defaultName;
+        const size = isObj ? (val.size || '-') : '-';
+        const unit = (isObj && val.unit && val.unit !== 'Job') ? val.unit : defaultU;
+        const qty = isObj ? (val.qty !== undefined ? val.qty : 1) : 1;
+        const rate = isObj ? (val.rate !== undefined ? val.rate : amt) : amt;
+        return { name, size, unit, qty, rate, amount: amt };
+      });
+  }, [currentProd?.expenses, quoteData?.expenses]);
+
+  const updateCurrentProd = (updatedFields) => {
+    if (!updateQuoteData) return;
+    const prodIdx = typeof selectedEstimateProductIdx === 'number' ? selectedEstimateProductIdx : 0;
+    const updatedProducts = products.map((p, idx) => {
+      if (idx !== prodIdx) return p;
+      return { ...p, ...updatedFields };
+    });
+    updateQuoteData({ products: updatedProducts });
+  };
+
+  const handleMetadataChange = (field, val) => {
+    if (!updateQuoteData) return;
+    if (field === 'product_title') {
+      updateCurrentProd({ title: val });
+    } else {
+      updateQuoteData({ [field]: val });
+    }
+  };
+
+  const handleMaterialChange = (matIdx, field, val) => {
+    const updatedMats = currentMaterials.map((m, i) => {
+      if (i !== matIdx) return m;
+      const copy = { ...m, [field]: val };
+      if (field === 'total') {
+        const t = parseFloat(val) || 0;
+        const qty = parseFloat(copy.sqft) || 1;
+        copy.total = t;
+        copy.rate = qty > 0 ? Number((t / qty).toFixed(2)) : t;
+      } else {
+        const qty = parseFloat(field === 'sqft' ? val : copy.sqft) || 0;
+        const rate = parseFloat(field === 'rate' ? val : copy.rate) || 0;
+        copy.total = Number((qty * rate).toFixed(2));
+      }
+      return copy;
+    });
+
+    const newMatTotal = updatedMats.reduce((acc, m) => acc + (parseFloat(m.total) || 0), 0);
+    const newCombinedSubtotal = newMatTotal + expensesTotal;
+    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = newCombinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      material_items: updatedMats,
+      material_total: newMatTotal,
+      subtotal: newCombinedSubtotal,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleAddMaterial = () => {
+    const newMat = {
+      name: 'New Material Specification',
+      description: '-',
+      unit: 'SQFT',
+      sqft: 1,
+      rate: 0,
+      total: 0
+    };
+    const updatedMats = [...currentMaterials, newMat];
+    const newMatTotal = updatedMats.reduce((acc, m) => acc + (parseFloat(m.total) || 0), 0);
+    const newCombinedSubtotal = newMatTotal + expensesTotal;
+    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = newCombinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      material_items: updatedMats,
+      material_total: newMatTotal,
+      subtotal: newCombinedSubtotal,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleRemoveMaterial = (matIdx) => {
+    const updatedMats = currentMaterials.filter((_, i) => i !== matIdx);
+    const newMatTotal = updatedMats.reduce((acc, m) => acc + (parseFloat(m.total) || 0), 0);
+    const newCombinedSubtotal = newMatTotal + expensesTotal;
+    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = newCombinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      material_items: updatedMats,
+      material_total: newMatTotal,
+      subtotal: newCombinedSubtotal,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleExpenseChange = (expIdx, field, val) => {
+    const updatedExpenses = expenseEntries.map((exp, i) => {
+      if (i !== expIdx) return exp;
+      const copy = { ...exp, [field]: val };
+      if (field === 'amount') {
+        const a = parseFloat(val) || 0;
+        const q = parseFloat(copy.qty !== undefined ? copy.qty : 1) || 1;
+        copy.amount = a;
+        copy.rate = q > 0 ? Number((a / q).toFixed(2)) : a;
+      } else {
+        const q = parseFloat(field === 'qty' ? val : (copy.qty !== undefined ? copy.qty : 1)) || 1;
+        const r = parseFloat(field === 'rate' ? val : (copy.rate !== undefined ? copy.rate : copy.amount)) || 0;
+        copy.amount = Number((q * r).toFixed(2));
+      }
+      return copy;
+    });
+
+    const newExpTotal = updatedExpenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const newCombinedSubtotal = materialTotal + newExpTotal;
+    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = newCombinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      expenses: updatedExpenses,
+      expenses_total: newExpTotal,
+      subtotal: newCombinedSubtotal,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleAddExpense = () => {
+    const newExp = {
+      name: 'Other Labour Charge',
+      size: '-',
+      unit: 'Job',
+      qty: 1,
+      rate: 0,
+      amount: 0
+    };
+    const updatedExpenses = [...expenseEntries, newExp];
+    const newExpTotal = updatedExpenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const newCombinedSubtotal = materialTotal + newExpTotal;
+    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = newCombinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      expenses: updatedExpenses,
+      expenses_total: newExpTotal,
+      subtotal: newCombinedSubtotal,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleRemoveExpense = (expIdx) => {
+    const updatedExpenses = expenseEntries.filter((_, i) => i !== expIdx);
+    const newExpTotal = updatedExpenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const newCombinedSubtotal = materialTotal + newExpTotal;
+    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = newCombinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      expenses: updatedExpenses,
+      expenses_total: newExpTotal,
+      subtotal: newCombinedSubtotal,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleOverheadPercentChange = (type, percentVal) => {
+    const pct = parseFloat(percentVal) || 0;
+    const newDesignPct = type === 'design' ? pct : designTransportPercent;
+    const newServicePct = type === 'service' ? pct : serviceChargePercent;
+
+    const newDesignAmt = Number(((combinedSubtotal * newDesignPct) / 100).toFixed(2));
+    const newServiceAmt = Number(((combinedSubtotal * newServicePct) / 100).toFixed(2));
+    const newProfitAmt = newDesignAmt + newServiceAmt;
+    const newPreTax = combinedSubtotal + newProfitAmt;
+    const newGrand = newPreTax + totalFrameSection;
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      design_transport_percent: newDesignPct,
+      service_charge_percent: newServicePct,
+      design_transport_amount: newDesignAmt,
+      service_charge_amount: newServiceAmt,
+      profit_percent: newDesignPct + newServicePct,
+      profit_amount: newProfitAmt,
+      pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
 
   return (
-    <div className="space-y-8 animate-fadeIn w-full">
+    <div className="space-y-6 animate-fadeIn w-full">
+      {/* LOCKED STATUS BANNER */}
+      {locked && (
+        <div className="bg-amber-500/10 dark:bg-amber-950/40 border-2 border-amber-500/60 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm no-print animate-fadeIn">
+          <div className="flex items-center gap-3.5">
+            <div className="p-3 bg-amber-500 text-slate-950 rounded-xl shadow-md shrink-0">
+              <Lock className="w-6 h-6 stroke-[2.5]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="font-extrabold text-sm text-slate-900 dark:text-amber-200 uppercase tracking-wide">
+                  Quotation #{quoteData.quote_id || 'Estimate'} is Finalized & Locked
+                </h2>
+                <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-amber-500 text-slate-950 rounded-md">
+                  Read Only
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-amber-300/85 mt-0.5">
+                Locked by <span className="font-bold text-slate-900 dark:text-white">{quoteData.locked_by || 'System Head'}</span>
+                {quoteData.locked_at ? ` on ${formatIndianDateTime(quoteData.locked_at)}` : ''}.
+                All document values, pricing, and specifications are protected against modifications.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {canUnlock ? (
+              <button
+                type="button"
+                onClick={() => onUnlockQuote && onUnlockQuote(quoteData.quote_id)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950 font-extrabold text-xs rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer hover:scale-[1.02] active:scale-95"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>Unlock Quotation</span>
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                Contact Manoj P M (Managing Director & System Head) or Admin to unlock.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* TOOLBAR & FORMAT SWITCHER */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-md flex flex-col md:flex-row items-center justify-between gap-4 no-print">
+      <div className="w-full bg-white dark:bg-slate-800/90 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col xl:flex-row items-center justify-between gap-3 no-print">
         
-        {/* Document Format Switcher */}
-        <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-950 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800">
+        {/* Document Format Switcher Segmented Control */}
+        <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-inner">
           <button
             onClick={() => setDocumentFormat('estimate')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-black transition ${
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
               documentFormat === 'estimate'
-                ? 'bg-teal-600 text-white shadow-md ring-1 ring-teal-400'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-teal-600 text-white shadow-sm font-extrabold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-800/50'
             }`}
           >
-            <Calculator className="w-4 h-4" />
-            <span>1. Internal BOQ ESTIMATE (Company Sheet Format)</span>
+            <Calculator className="w-3.5 h-3.5" />
+            <span>BOQ Estimate</span>
           </button>
 
           <button
             onClick={() => setDocumentFormat('quotation')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-black transition ${
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
               documentFormat === 'quotation'
-                ? 'bg-amber-500 text-slate-950 shadow-md ring-1 ring-amber-400'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                ? 'bg-amber-500 text-slate-950 shadow-sm font-extrabold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-800/50'
             }`}
           >
-            <FileCheck className="w-4 h-4" />
-            <span>2. Official Client QUOTATION (Image 1 Format)</span>
+            <FileCheck className="w-3.5 h-3.5" />
+            <span>Client Quotation</span>
+          </button>
+
+          <button
+            onClick={() => setDocumentFormat('production')}
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+              documentFormat === 'production'
+                ? 'bg-blue-600 text-white shadow-sm font-extrabold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-800/50'
+            }`}
+          >
+            <Wrench className="w-3.5 h-3.5" />
+            <span>Production Estimate</span>
           </button>
         </div>
 
         {/* Action Toolbar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setEditMode(!editMode)}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition shadow-sm ${
-              editMode
-                ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-400'
-                : 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
-            }`}
-          >
-            <Edit3 className="w-4 h-4" />
-            <span>{editMode ? 'Lock Edit' : 'Edit Mode'}</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2 justify-end">
+          {/* Workflow Tools */}
+          <div className="flex items-center gap-1.5">
+            {/* Lock / Unlock Toggle Button */}
+            {locked ? (
+              canUnlock && (
+                <button
+                  type="button"
+                  onClick={() => onUnlockQuote && onUnlockQuote(quoteData.quote_id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-xs transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+                  title="Unlock Quotation for Editing"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Unlock</span>
+                </button>
+              )
+            ) : (
+              canLock && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Lock Quotation #${quoteData.quote_id}? Once locked, no one can make accidental or unauthorized edits until it is unlocked.`)) {
+                      if (onLockQuote) onLockQuote(quoteData.quote_id);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+                  title="Lock this Quotation once finalized"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Lock</span>
+                </button>
+              )
+            )}
 
+            {/* Live Edit Mode Toggle */}
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => !locked && setEditMode(prev => !prev)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-xs ${
+                locked
+                  ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 cursor-not-allowed opacity-75'
+                  : editMode
+                    ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 ring-1 ring-amber-300 font-black cursor-pointer'
+                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 cursor-pointer'
+              }`}
+              title={locked ? "Quotation is locked. Unlock to edit inline." : (editMode ? "Done Editing (Switch to Clean Preview Mode)" : "Enable Live Inline Editing on Document")}
+            >
+              {locked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : (editMode ? <Check className="w-3.5 h-3.5 text-slate-950" /> : <Edit3 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />)}
+              <span>{locked ? 'Locked' : (editMode ? 'Done Editing' : 'Edit')}</span>
+            </button>
+
+            {/* Activity / Audit History Button */}
+            {onOpenHistory && (
+              <button
+                type="button"
+                onClick={() => onOpenHistory(quoteData.quote_id)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition shadow-xs cursor-pointer"
+                title="View team collaborators, edit history, and timestamps"
+              >
+                <History className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                <span>History</span>
+              </button>
+            )}
+          </div>
+
+          <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block mx-1" />
+
+          {/* Export & Print */}
+          <div className="flex items-center gap-1.5">
+            <ExportButtons quoteData={quoteData} customRef={printRef} documentFormat={documentFormat} />
+
+            <button
+              onClick={handlePrint}
+              disabled={printing}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-bold transition shadow-xs disabled:opacity-50"
+              title="Print Document"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{printing ? 'Preparing...' : 'Print'}</span>
+            </button>
+          </div>
+
+          <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block mx-1" />
+
+          {/* Save Button */}
           <button
             onClick={onSaveQuote}
-            disabled={saving}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition hover:scale-[1.02] active:scale-95 disabled:opacity-50"
+            disabled={saving || locked}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow-sm transition ${
+              locked
+                ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed opacity-60'
+                : 'bg-teal-600 hover:bg-teal-500 text-white shadow-teal-600/20 hover:scale-[1.02] active:scale-95 disabled:opacity-50 font-black'
+            }`}
+            title={locked ? "Quotation is locked. Unlock to save changes." : "Save Estimate"}
           >
-            <Save className="w-4 h-4" />
+            <Save className="w-3.5 h-3.5" />
             <span>{saving ? 'Saving...' : 'Save Estimate'}</span>
-          </button>
-
-          <ExportButtons quoteData={quoteData} customRef={printRef} />
-
-          <button
-            onClick={handlePrint}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-200 text-xs font-bold transition"
-            title="Print Quotation"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Print</span>
           </button>
         </div>
       </div>
@@ -215,261 +835,737 @@ export default function Step3QuotationView({
       {documentFormat === 'quotation' ? (
         /* FORMAT 1: OFFICIAL CLIENT QUOTATION (EXACT MATCH FOR IMAGE 1) */
         <div ref={printRef} className="w-full flex justify-center">
-          <ClientQuotationDocument quoteData={quoteData} />
+          <ClientQuotationDocument quoteData={quoteData} updateQuoteData={updateQuoteData} editMode={editMode} />
+        </div>
+      ) : documentFormat === 'production' ? (
+        /* FORMAT 3: ESTIMATE FOR PRODUCTION (FOR PRODUCTION/FACTORY FLOOR) */
+        <div ref={printRef} className="w-full flex justify-center">
+          <ProductionEstimateDocument
+            quoteData={quoteData}
+            updateQuoteData={updateQuoteData}
+            editMode={editMode}
+            selectedProductIdx={selectedEstimateProductIdx}
+            setSelectedProductIdx={setSelectedEstimateProductIdx}
+          />
         </div>
       ) : (
         /* FORMAT 2: INTERNAL BOQ ESTIMATE SPREADSHEET (EXACT MATCH FOR SPREADSHEET TEMPLATE IMAGE) */
-        <div className="w-full flex justify-center">
-          <div
-            ref={printRef}
-            className="printable-area w-full max-w-[1250px] bg-white text-slate-900 rounded-xl p-6 shadow-2xl border border-slate-300 font-sans space-y-4 transition-all"
-          >
-            {/* 1. TOP DUAL BANNER HEADERS: SIGNAGE DETAILS (SAGE GREEN) & NIGHT VIEW (PEACH) */}
-            <div className="grid grid-cols-12 gap-4">
-              {/* Left Top Header: SIGNAGE DETAILS */}
-              <div className="col-span-7 bg-[#D9F99D] text-slate-900 border border-slate-400 py-2.5 px-4 text-center font-black text-lg uppercase tracking-widest">
-                SIGNAGE DETAILS
-              </div>
-
-              {/* Right Top Header: NIGHT VIEW */}
-              <div className="col-span-5 bg-[#FEE2E2] text-slate-900 border border-slate-400 py-2.5 px-4 text-center font-black text-lg uppercase tracking-widest">
-                NIGHT VIEW
+        <div className="w-full flex flex-col items-center space-y-4">
+          {/* PRODUCT SWITCHER FOR INTERNAL BOQ ESTIMATE */}
+          {products.length > 1 && (
+            <div className="w-[800px] flex items-center justify-between bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm no-print">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 pl-1">
+                <Layers className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                Product Estimate Sheet:
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {products.map((p, pIdx) => (
+                  <button
+                    key={p.id || pIdx}
+                    onClick={() => setSelectedEstimateProductIdx(pIdx)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                      selectedEstimateProductIdx === pIdx
+                        ? 'bg-teal-600 text-white shadow-sm'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <span>{pIdx + 1}. {p.title || `Product ${pIdx + 1}`}</span>
+                    <span className="font-mono text-[10px] opacity-80">(₹{(p.rounded_total || 0).toLocaleString()})</span>
+                  </button>
+                ))}
+                <button
+                  onClick={() => setSelectedEstimateProductIdx('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition ${
+                    selectedEstimateProductIdx === 'all'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  All Products Summary
+                </button>
               </div>
             </div>
+          )}
 
-            {/* 2. IMAGE PLACEMENT SLOTS AREA (MATCHING SPREADSHEET SLOTS) */}
-            <div className="grid grid-cols-12 gap-4">
-              {/* Left & Middle Slots (Under Signage Details) */}
-              <div className="col-span-7 grid grid-cols-2 gap-4">
-                {/* Signage Design Render Slot */}
-                <div className="border border-slate-300 rounded bg-slate-50 min-h-[180px] p-2 flex flex-col items-center justify-center">
-                  {images.signage ? (
-                    <img src={images.signage} alt="Signage Design" className="max-h-40 w-auto object-contain rounded" />
-                  ) : (
-                    <span className="text-xs text-slate-400 font-medium italic">[ Signage Design Image Slot ]</span>
-                  )}
+          {selectedEstimateProductIdx === 'all' ? (
+            /* ALL PRODUCTS MASTER SUMMARY ESTIMATE SHEET */
+            <div
+              ref={printRef}
+              className="printable-area w-[800px] bg-white text-slate-900 p-4 font-sans space-y-4 box-border border border-slate-300 shadow-md"
+            >
+              <div className="bg-[#0F2C59] text-white p-3 rounded-lg flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-sm uppercase tracking-wider">
+                    {quoteData.project_name || 'PROJECT ESTIMATES MASTER SUMMARY'}
+                  </h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Client: {quoteData.client_name || '-'} | Place: {quoteData.place || '-'} | Date: {quoteData.quote_date || '-'}
+                  </p>
                 </div>
-
-                {/* Site Day View Location Slot */}
-                <div className="border border-slate-300 rounded bg-slate-50 min-h-[180px] p-2 flex flex-col items-center justify-center">
-                  {images.day_view ? (
-                    <img src={images.day_view} alt="Day View Placement" className="max-h-40 w-auto object-contain rounded" />
-                  ) : (
-                    <span className="text-xs text-slate-400 font-medium italic">[ Day Placement Image Slot ]</span>
-                  )}
+                <div className="text-right">
+                  <span className="text-[10px] text-teal-300 uppercase block font-semibold">Total Products</span>
+                  <span className="text-lg font-black font-mono text-white">{products.length}</span>
                 </div>
               </div>
 
-              {/* Right Slot (Under Night View Header) */}
-              <div className="col-span-5 border border-slate-300 rounded bg-slate-50 min-h-[180px] p-2 flex flex-col items-center justify-center">
-                {images.night_view ? (
-                  <img src={images.night_view} alt="Night View" className="max-h-40 w-auto object-contain rounded" />
+              {/* Master Consolidation Table */}
+              <div className="border border-black overflow-hidden">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-900 font-bold border-b border-black text-[11px] uppercase">
+                      <th className="p-2 w-10 text-center border-r border-black">Sl No</th>
+                      <th className="p-2 border-r border-black">Product Title & Scope</th>
+                      <th className="p-2 w-24 text-right border-r border-black">Materials (₹)</th>
+                      <th className="p-2 w-24 text-right border-r border-black">Labour (₹)</th>
+                      <th className="p-2 w-24 text-right border-r border-black">Margin (₹)</th>
+                      <th className="p-2 w-28 text-right font-black">Quoted LS (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black text-slate-900 font-semibold text-xs">
+                    {products.map((p, idx) => (
+                      <tr key={p.id || idx} className="hover:bg-slate-50">
+                        <td className="p-2.5 text-center font-mono font-bold border-r border-black">{idx + 1}</td>
+                        <td className="p-2.5 border-r border-black">
+                          <p className="font-bold uppercase text-xs text-black">{p.title || `Product ${idx + 1}`}</p>
+                          {p.specification && <p className="text-[10px] text-slate-600 mt-0.5">{p.specification}</p>}
+                        </td>
+                        <td className="p-2.5 text-right font-mono border-r border-black">{(parseFloat(p.material_total) || 0).toLocaleString()}</td>
+                        <td className="p-2.5 text-right font-mono border-r border-black">{(parseFloat(p.expenses_total) || 0).toLocaleString()}</td>
+                        <td className="p-2.5 text-right font-mono border-r border-black text-amber-700">{(parseFloat(p.profit_amount) || 0).toLocaleString()}</td>
+                        <td className="p-2.5 text-right font-mono font-black text-sm text-teal-800">
+                          {(parseFloat(p.rounded_total) || 0).toLocaleString()}.00
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-[#6B21A8] text-white font-black text-xs uppercase">
+                      <td colSpan="5" className="p-2.5 text-right tracking-wider border-r border-black">
+                        ALL PRODUCTS COMBINED TOTAL ({products.length} Products):
+                      </td>
+                      <td className="p-2.5 text-right font-mono text-base tracking-tight">
+                        {(parseFloat(overallRoundedTotal) || 0).toLocaleString()}.00
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          ) : (
+            /* INDIVIDUAL PRODUCT ESTIMATE SPREADSHEET */
+            <div
+              ref={printRef}
+              className="printable-area w-[800px] bg-white text-slate-900 p-3 font-sans space-y-2.5 box-border border border-slate-300 shadow-md"
+            >
+              {/* 1. TOP THREE IMAGE BANNER HEADERS */}
+              <div className="grid grid-cols-12 gap-3">
+                {/* Left Top Header: SIGNAGE DETAILS with Product Name */}
+                <div className="col-span-6 bg-[#D9F99D] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-2.5 overflow-visible">
+                  {editMode ? (
+                    <div className="flex items-center gap-1 w-full justify-center">
+                      <span className="shrink-0 text-[11px]">SIGNAGE DETAILS —</span>
+                      <input
+                        type="text"
+                        value={currentProd.title || ''}
+                        onChange={(e) => handleMetadataChange('product_title', e.target.value)}
+                        placeholder="Product Title"
+                        className="bg-white/90 border border-dashed border-amber-500 rounded px-1.5 py-0 text-xs font-black text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-600 flex-1 max-w-[220px]"
+                      />
+                    </div>
+                  ) : (
+                    `SIGNAGE DETAILS — ${currentProd.title || `Product ${selectedEstimateProductIdx + 1}`}`
+                  )}
+                </div>
+
+                {/* Middle Top Header: DAY VIEW */}
+                <div className="col-span-3 bg-[#FEE2E2] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-1.5 overflow-visible">
+                  DAY VIEW
+                </div>
+
+                {/* Right Top Header: NIGHT VIEW */}
+                <div className="col-span-3 bg-[#FEE2E2] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-1.5 overflow-visible">
+                  NIGHT VIEW
+                </div>
+              </div>
+
+            {/* 2. IMAGE PLACEMENT SLOTS AREA (PERFECT HTML2CANVAS ASPECT RATIO RENDERING) */}
+            <div className="grid grid-cols-12 gap-3">
+              {/* Signage Design Render Slot (Under Signage Details - Col 6) */}
+              <div className="col-span-6 border border-slate-400 bg-white h-36 p-1.5 flex items-center justify-center overflow-hidden">
+                {images.signage ? (
+                  <img
+                    src={images.signage}
+                    alt="Signage Design"
+                    className="max-h-32 max-w-full w-auto h-auto object-contain block mx-auto"
+                    style={{ maxHeight: '128px', maxWidth: '100%', objectFit: 'contain' }}
+                  />
                 ) : (
-                  <span className="text-xs text-slate-400 font-medium italic">[ Illuminated Night View Image Slot ]</span>
+                  <span className="text-[10px] text-slate-400 font-medium italic">[ Signage Design ]</span>
+                )}
+              </div>
+
+              {/* Site Day View Location Slot (Under Day View Header - Col 3) */}
+              <div className="col-span-3 border border-slate-400 bg-white h-36 p-1.5 flex items-center justify-center overflow-hidden">
+                {images.day_view ? (
+                  <img
+                    src={images.day_view}
+                    alt="Day View Placement"
+                    className="max-h-32 max-w-full w-auto h-auto object-contain block mx-auto"
+                    style={{ maxHeight: '128px', maxWidth: '100%', objectFit: 'contain' }}
+                  />
+                ) : (
+                  <span className="text-[10px] text-slate-400 font-medium italic">[ Day Placement ]</span>
+                )}
+              </div>
+
+              {/* Right Slot (Under Night View Header - Col 3) */}
+              <div className="col-span-3 border border-slate-400 bg-white h-36 p-1.5 flex items-center justify-center overflow-hidden">
+                {images.night_view ? (
+                  <img
+                    src={images.night_view}
+                    alt="Night View"
+                    className="max-h-32 max-w-full w-auto h-auto object-contain block mx-auto"
+                    style={{ maxHeight: '128px', maxWidth: '100%', objectFit: 'contain' }}
+                  />
+                ) : (
+                  <span className="text-[10px] text-slate-400 font-medium italic">[ Illuminated Night View ]</span>
                 )}
               </div>
             </div>
 
             {/* 3. CLIENT METADATA BLOCK (SAGE GREEN BACKGROUND #D1E7DD MATCHING SPREADSHEET) */}
-            <div className="bg-[#D1E7DD] border border-slate-400 p-3 text-xs font-bold grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-y-1.5 gap-x-6">
-              <p><span className="text-slate-700 font-semibold">Clint Name : </span><span className="font-extrabold text-slate-900">{quoteData.client_name || 'Signature Foam'}</span></p>
-              <p><span className="text-slate-700 font-semibold">Contact Number : </span><span className="font-mono text-slate-900">{quoteData.contact_number || '+91 98470 12345'}</span></p>
-              <p><span className="text-slate-700 font-semibold">Place : </span><span className="text-slate-900">{quoteData.place || 'Kalayanthani'}</span></p>
-              <p><span className="text-slate-700 font-semibold">Date : </span><span className="font-mono text-slate-900">{quoteData.quote_date || '24.07.2026'}</span></p>
-              <p><span className="text-slate-700 font-semibold">Designer : </span><span className="text-slate-900">{quoteData.designer_name || 'Abhishek'}</span></p>
-              <p><span className="text-slate-700 font-semibold">Estimater : </span><span className="text-slate-900">{quoteData.estimator_name || '-'}</span></p>
+            <div className="bg-[#D1E7DD] border border-slate-400 p-2 text-xs font-bold space-y-1">
+              <div className="grid grid-cols-12 gap-x-3 gap-y-1 items-center">
+                <div className="col-span-5 flex items-center gap-1 whitespace-nowrap overflow-visible">
+                  <span className="text-slate-700 font-semibold shrink-0">Client Name : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={quoteData.client_name || ''}
+                      onChange={(e) => handleMetadataChange('client_name', e.target.value)}
+                      className="font-extrabold text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-extrabold text-slate-900 leading-tight inline-block">{quoteData.client_name || 'Signature Foam'}</span>
+                  )}
+                </div>
+                <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
+                  <span className="text-slate-700 font-semibold shrink-0">Contact Number : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={quoteData.contact_number || ''}
+                      onChange={(e) => handleMetadataChange('contact_number', e.target.value)}
+                      className="font-mono text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-mono font-bold text-slate-900 leading-tight inline-block">{quoteData.contact_number || '+91 98470 12345'}</span>
+                  )}
+                </div>
+                <div className="col-span-3 flex items-center gap-1 whitespace-nowrap overflow-visible">
+                  <span className="text-slate-700 font-semibold shrink-0">Place : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={quoteData.place || ''}
+                      onChange={(e) => handleMetadataChange('place', e.target.value)}
+                      className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-bold text-slate-900 leading-tight inline-block">{quoteData.place || 'Kalayanthani'}</span>
+                  )}
+                </div>
+                <div className="col-span-5 flex items-center gap-1 whitespace-nowrap overflow-visible">
+                  <span className="text-slate-700 font-semibold shrink-0">Product Title : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={currentProd.title || quoteData.project_name || ''}
+                      onChange={(e) => handleMetadataChange('product_title', e.target.value)}
+                      className="text-teal-900 font-extrabold bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="text-teal-950 font-extrabold leading-tight inline-block">{currentProd.title || quoteData.project_name || 'Signboard'}</span>
+                  )}
+                </div>
+                <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
+                  <span className="text-slate-700 font-semibold shrink-0">Designer : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={currentProd.designer_name || quoteData.designer_name || ''}
+                      onChange={(e) => {
+                        updateCurrentProd({ designer_name: e.target.value });
+                        handleMetadataChange('designer_name', e.target.value);
+                      }}
+                      className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-bold text-slate-900 leading-tight inline-block">{currentProd.designer_name || quoteData.designer_name || '-'}</span>
+                  )}
+                </div>
+                <div className="col-span-3 flex items-center gap-1 whitespace-nowrap overflow-visible">
+                  <span className="text-slate-700 font-semibold shrink-0">Estimator : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={currentProd.estimator_name || quoteData.estimator_name || ''}
+                      onChange={(e) => {
+                        updateCurrentProd({ estimator_name: e.target.value });
+                        handleMetadataChange('estimator_name', e.target.value);
+                      }}
+                      className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-bold text-slate-900 leading-tight inline-block">{currentProd.estimator_name || quoteData.estimator_name || '-'}</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* 4. MAIN TABLE & MATERIAL CONSUMPTION IMAGES SIDE-BY-SIDE */}
-            <div className="grid grid-cols-12 gap-4">
-              {/* Left Column (Columns A-G): Main Material & Taxable Tables */}
-              <div className="col-span-7 space-y-3">
-                {/* Main Material Table */}
+            <div className="grid grid-cols-12 gap-3">
+              {/* Left Column (Columns A-G): Single Unified Material & Labour Table */}
+              <div className="col-span-7 space-y-2">
                 <table className="w-full text-left text-xs border-collapse border border-slate-900">
                   <thead>
                     <tr className="bg-[#E9D5FF] text-slate-900 font-black text-[10.5px] uppercase border-b border-slate-900">
-                      <th className="p-1.5 w-10 text-center border-r border-slate-900">SL NO</th>
-                      <th className="p-1.5 border-r border-slate-900">ITEM</th>
-                      <th className="p-1.5 w-24 text-center border-r border-slate-900">SIZE</th>
-                      <th className="p-1.5 w-12 text-center border-r border-slate-900">UNIT</th>
-                      <th className="p-1.5 w-12 text-center border-r border-slate-900">QTY</th>
-                      <th className="p-1.5 w-14 text-right border-r border-slate-900">RATE</th>
-                      <th className="p-1.5 w-24 text-right">MATERIAL AMOUNT</th>
+                      <th className="p-1.5 w-8 text-center border-r border-slate-900 align-middle">SL NO</th>
+                      <th className="p-1.5 border-r border-slate-900 min-w-[140px] align-middle">ITEM</th>
+                      <th className="p-1.5 w-16 text-center border-r border-slate-900 align-middle">SIZE</th>
+                      <th className="p-1.5 w-11 text-center border-r border-slate-900 align-middle">UNIT</th>
+                      <th className="p-1.5 w-10 text-center border-r border-slate-900 align-middle">QTY</th>
+                      <th className="p-1.5 w-14 text-right border-r border-slate-900 align-middle">RATE</th>
+                      <th className="p-1.5 w-20 text-right align-middle">AMOUNT</th>
+                      {editMode && (
+                        <th className="p-1.5 w-7 text-center bg-purple-200 border-l border-slate-900 no-print align-middle">✕</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-400 text-slate-900 font-semibold">
-                    {(!quoteData.material_items || quoteData.material_items.length === 0) ? (
+                    {/* Material Items (1 to N) */}
+                    {currentMaterials.length === 0 && expenseEntries.length === 0 ? (
                       <tr>
-                        <td colSpan="7" className="p-4 text-center text-slate-400 italic">No material items added</td>
+                        <td colSpan={editMode ? 8 : 7} className="p-4 text-center text-slate-400 italic align-middle">No items added</td>
                       </tr>
                     ) : (
-                      quoteData.material_items.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50">
-                          <td className="p-1 text-center font-mono border-r border-slate-400">{idx + 1}</td>
-                          <td className="p-1 font-bold border-r border-slate-400">{item.name}</td>
-                          <td className="p-1 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700">
-                            {item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '-')}
+                      currentMaterials.map((item, idx) => (
+                        <tr key={`mat-${idx}`} className="hover:bg-slate-50">
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">{idx + 1}</td>
+                          <td className="p-1.5 font-bold border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={item.name || ''}
+                                onChange={(e) => handleMaterialChange(idx, 'name', e.target.value)}
+                                className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              item.name || '-'
+                            )}
                           </td>
-                          <td className="p-1 text-center font-mono border-r border-slate-400">{item.unit || 'SQFT'}</td>
-                          <td className="p-1 text-center font-mono font-bold border-r border-slate-400">{item.sqft}</td>
-                          <td className="p-1 text-right font-mono border-r border-slate-400">{item.rate}</td>
-                          <td className="p-1 text-right font-mono font-bold">{(item.total || 0).toLocaleString()}</td>
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '')}
+                                onChange={(e) => handleMaterialChange(idx, 'description', e.target.value)}
+                                placeholder="Size"
+                                className="w-full text-center px-1 py-0.5 text-[11px] text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '-')
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={item.unit || 'SQFT'}
+                                onChange={(e) => handleMaterialChange(idx, 'unit', e.target.value)}
+                                className="w-10 text-center px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              item.unit || 'SQFT'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono font-bold border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={item.sqft !== undefined ? item.sqft : 0}
+                                onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                                className="w-12 text-center px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              item.sqft || 0
+                            )}
+                          </td>
+                          <td className="p-1.5 text-right font-mono border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={item.rate !== undefined ? item.rate : 0}
+                                onChange={(e) => handleMaterialChange(idx, 'rate', e.target.value)}
+                                className="w-14 text-right px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              item.rate || 0
+                            )}
+                          </td>
+                          <td className="p-1.5 text-right font-mono font-bold align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={item.total !== undefined ? item.total : 0}
+                                onChange={(e) => handleMaterialChange(idx, 'total', e.target.value)}
+                                className="w-16 text-right px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              (parseFloat(item.total) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            )}
+                          </td>
+                          {editMode && (
+                            <td className="p-1 text-center no-print border-l border-slate-300 align-middle">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMaterial(idx)}
+                                className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
+                                title="Remove Material"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
 
-                    {/* MATERIAL TOTAL ROW (ORANGE #FDBA74 MATCHING SPREADSHEET) */}
-                    <tr className="bg-[#FDBA74] text-slate-950 font-black">
-                      <td colSpan="6" className="p-1.5 text-right uppercase text-xs border-r border-slate-900">TOTAL</td>
-                      <td className="p-1.5 text-right font-mono text-sm">{materialTotal.toLocaleString()}</td>
-                    </tr>
-                  </tbody>
-                </table>
+                    {/* Add Material Button Row (Edit Mode Only) */}
+                    {editMode && (
+                      <tr className="no-print bg-amber-50/40">
+                        <td colSpan={8} className="p-1.5 text-left border-b border-slate-300">
+                          <button
+                            type="button"
+                            onClick={handleAddMaterial}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded border border-amber-300 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Material Item</span>
+                          </button>
+                        </td>
+                      </tr>
+                    )}
 
-                {/* Taxable Items Table */}
-                <table className="w-full text-left text-xs border-collapse border border-slate-900">
-                  <thead>
-                    <tr className="bg-[#E9D5FF] text-slate-900 font-black text-[10.5px] uppercase border-b border-slate-900">
-                      <th colSpan="7" className="p-1.5">TAXABLE ITEMS</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-400 text-slate-900 font-semibold">
-                    {quoteData.expenses && Object.entries(quoteData.expenses).map(([key, val], idx) => {
-                      if (!val || val <= 0) return null;
-                      const labels = {
-                        cnc: 'cnc cutting charge',
-                        bending: 'channel bending charge',
-                        labor: 'production labour',
-                        erection: 'errection labour',
-                        transport: 'transportation & freight',
-                        recce: 'site visit & recce'
-                      };
+                    {/* Continuous Labour & Other Charges (N+1, N+2, ...) */}
+                    {expenseEntries.map((exp, expIdx) => {
+                      const slNo = currentMaterials.length + expIdx + 1;
+                      const expRate = parseFloat(exp.rate !== undefined ? exp.rate : exp.amount) || 0;
+                      const expQty = exp.qty !== undefined ? exp.qty : 1;
+                      const expAmt = parseFloat(exp.amount) || (expQty * expRate);
                       return (
-                        <tr key={key} className="hover:bg-slate-50">
-                          <td colSpan="6" className="p-1 font-bold border-r border-slate-400 capitalize">{labels[key] || key.replace(/_/g, ' ')}</td>
-                          <td className="p-1 text-right font-mono font-bold font-sm">{(val).toLocaleString()}</td>
+                        <tr key={`exp-${expIdx}`} className="hover:bg-slate-50">
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">{slNo}</td>
+                          <td className="p-1.5 font-bold border-r border-slate-400 align-middle capitalize">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={exp.name || ''}
+                                onChange={(e) => handleExpenseChange(expIdx, 'name', e.target.value)}
+                                className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              exp.name || '-'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={exp.size || '-'}
+                                onChange={(e) => handleExpenseChange(expIdx, 'size', e.target.value)}
+                                className="w-full text-center px-1 py-0.5 text-[11px] text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              exp.size || '-'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={exp.unit || 'Job'}
+                                onChange={(e) => handleExpenseChange(expIdx, 'unit', e.target.value)}
+                                className="w-10 text-center px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              exp.unit || 'Job'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono font-bold border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={expQty}
+                                onChange={(e) => handleExpenseChange(expIdx, 'qty', e.target.value)}
+                                className="w-12 text-center px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              expQty
+                            )}
+                          </td>
+                          <td className="p-1.5 text-right font-mono border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={expRate}
+                                onChange={(e) => handleExpenseChange(expIdx, 'rate', e.target.value)}
+                                className="w-14 text-right px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              expRate.toLocaleString()
+                            )}
+                          </td>
+                          <td className="p-1.5 text-right font-mono font-bold align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={expAmt !== undefined ? expAmt : 0}
+                                onChange={(e) => handleExpenseChange(expIdx, 'amount', e.target.value)}
+                                className="w-16 text-right px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              expAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            )}
+                          </td>
+                          {editMode && (
+                            <td className="p-1 text-center no-print border-l border-slate-300 align-middle">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveExpense(expIdx)}
+                                className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
+                                title="Remove Expense"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
 
-                    {/* TAXABLE LABOR TOTAL (ORANGE #FDBA74 MATCHING SPREADSHEET) */}
+                    {/* Add Expense Button Row (Edit Mode Only) */}
+                    {editMode && (
+                      <tr className="no-print bg-amber-50/40">
+                        <td colSpan={8} className="p-1.5 text-left border-b border-slate-300">
+                          <button
+                            type="button"
+                            onClick={handleAddExpense}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-amber-900 bg-amber-100 hover:bg-amber-200 rounded border border-amber-300 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Labour / Other Charge</span>
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* TOTAL ROW (ORANGE #FDBA74 MATCHING SPREADSHEET) */}
                     <tr className="bg-[#FDBA74] text-slate-950 font-black">
-                      <td colSpan="6" className="p-1.5 text-right uppercase text-xs border-r border-slate-900">TOTAL</td>
-                      <td className="p-1.5 text-right font-mono text-sm">{expensesTotal.toLocaleString()}</td>
+                      <td colSpan={6} className="p-1.5 text-right uppercase text-xs border-r border-slate-900 align-middle">TOTAL</td>
+                      <td className="p-1.5 text-right font-mono text-sm align-middle">{(materialTotal + expensesTotal).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      {editMode && <td className="no-print"></td>}
                     </tr>
 
-                    {/* SERVICE CHARGE (PROFIT MARGIN) ROW */}
-                    <tr className="bg-slate-100 text-slate-900 font-medium">
-                      <td colSpan="6" className="p-1 text-right text-[10.5px] border-r border-slate-400">
-                        <span className="font-bold text-slate-950">service charge</span> -(design charges, site visit, recce, sampling charges, transportation) ({profitMarginPercent}%):
+                    {/* 1. DESIGN CHARGES, SITE VISIT, RECCE, SAMPLING CHARGES (15%) */}
+                    <tr className="bg-slate-50 text-slate-900 font-medium">
+                      <td colSpan={6} className="p-1.5 text-right text-[10.5px] border-r border-slate-400 align-middle">
+                        <span className="font-bold text-slate-950">Design Charges, Site Visit, Recce, Sampling Charges</span>{' '}
+                        {editMode ? (
+                          <span className="inline-flex items-center gap-1">
+                            (
+                            <input
+                              type="number"
+                              step="any"
+                              value={designTransportPercent}
+                              onChange={(e) => handleOverheadPercentChange('design', e.target.value)}
+                              className="w-12 text-center px-1 py-0.5 font-bold text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                            />
+                            %):
+                          </span>
+                        ) : (
+                          `(${designTransportPercent}%):`
+                        )}
                       </td>
-                      <td className="p-1 text-right font-mono font-bold text-emerald-800">{profitMarginAmount.toLocaleString()}</td>
+                      <td className="p-1.5 text-right font-mono font-bold text-emerald-800 align-middle">
+                        {editMode ? (
+                          <input
+                            type="number"
+                            step="any"
+                            value={designTransportAmount || 0}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value) || 0;
+                              const sub = combinedSubtotal || 1;
+                              const pct = Number(((val / sub) * 100).toFixed(2));
+                              handleOverheadPercentChange('design', pct);
+                            }}
+                            className="w-20 text-right px-1 py-0.5 font-bold text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                          />
+                        ) : (
+                          (designTransportAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        )}
+                      </td>
+                      {editMode && <td className="no-print"></td>}
                     </tr>
 
-                    {/* PRE-TAX SUM ROW (ORANGE #FDBA74 MATCHING SPREADSHEET) */}
-                    <tr className="bg-[#FDBA74] text-slate-950 font-black">
-                      <td colSpan="6" className="p-1.5 text-right uppercase text-xs border-r border-slate-900">SUM</td>
-                      <td className="p-1.5 text-right font-mono text-sm">{(quoteData.pre_tax_total || 0).toLocaleString()}</td>
+                    {/* 2. SERVICE CHARGE (25%) */}
+                    <tr className="bg-slate-100 text-slate-900 font-medium">
+                      <td colSpan={6} className="p-1.5 text-right text-[10.5px] border-r border-slate-400 align-middle">
+                        <span className="font-bold text-slate-950">Service Charge</span>{' '}
+                        {editMode ? (
+                          <span className="inline-flex items-center gap-1">
+                            (
+                            <input
+                              type="number"
+                              step="any"
+                              value={serviceChargePercent}
+                              onChange={(e) => handleOverheadPercentChange('service', e.target.value)}
+                              className="w-12 text-center px-1 py-0.5 font-bold text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                            />
+                            %):
+                          </span>
+                        ) : (
+                          `(${serviceChargePercent}%):`
+                        )}
+                      </td>
+                      <td className="p-1.5 text-right font-mono font-bold text-emerald-800 align-middle">
+                        {editMode ? (
+                          <input
+                            type="number"
+                            step="any"
+                            value={serviceChargeAmount || 0}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value) || 0;
+                              const sub = combinedSubtotal || 1;
+                              const pct = Number(((val / sub) * 100).toFixed(2));
+                              handleOverheadPercentChange('service', pct);
+                            }}
+                            className="w-20 text-right px-1 py-0.5 font-bold text-xs bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                          />
+                        ) : (
+                          (serviceChargeAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        )}
+                      </td>
+                      {editMode && <td className="no-print"></td>}
                     </tr>
 
-                    {/* TAX (GST 18%) ROW */}
-                    <tr className="bg-slate-100 font-bold">
-                      <td colSpan="6" className="p-1.5 text-right uppercase text-[11px] border-r border-slate-400">TAX ({quoteData.tax_percent || 18}%)</td>
-                      <td className="p-1.5 text-right font-mono text-sky-900">{taxAmount.toLocaleString()}</td>
+                    {/* TOTAL AMOUNT ROW (RENAMED FROM SUM, TAX REMOVED) */}
+                    <tr className="bg-[#4ADE80] text-slate-950 font-black border-b border-slate-900">
+                      <td colSpan={6} className="p-2 text-right uppercase text-xs border-r border-slate-900 align-middle">TOTAL AMOUNT</td>
+                      <td className="p-2 text-right font-mono text-base align-middle">
+                        {editMode ? (
+                          <input
+                            type="number"
+                            step="any"
+                            value={currentProd.pre_tax_total !== undefined ? currentProd.pre_tax_total : (parseFloat(currentProd.subtotal) || 0)}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value) || 0;
+                              updateCurrentProd({
+                                pre_tax_total: val,
+                                grand_total: val + totalFrameSection,
+                                rounded_total: Math.round(val + totalFrameSection)
+                              });
+                            }}
+                            className="w-24 text-right px-1 py-0.5 font-black text-sm text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                          />
+                        ) : (
+                          (parseFloat(currentProd.pre_tax_total) || parseFloat(currentProd.subtotal) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        )}
+                      </td>
+                      {editMode && <td className="no-print"></td>}
                     </tr>
 
-                    {/* MAIN SIGNAGE TOTAL AMOUNT (BRIGHT GREEN #4ADE80 MATCHING SPREADSHEET) */}
-                    <tr className="bg-[#4ADE80] text-slate-950 font-black">
-                      <td colSpan="6" className="p-2 text-right uppercase text-xs border-r border-slate-900">TOTAL AMOUNT</td>
-                      <td className="p-2 text-right font-mono text-base">{mainSignageTotal.toLocaleString()}</td>
+                    {/* SMALL GAP SEPARATING TOTAL AMOUNT AND FINAL ROUNDED QUOTED AMOUNT */}
+                    <tr className="h-2.5 bg-white">
+                      <td colSpan={editMode ? 8 : 7} className="h-2.5 p-0 bg-white" style={{ borderLeft: 'hidden', borderRight: 'hidden', borderTop: 'none', borderBottom: 'none' }}></td>
+                    </tr>
+
+                    {/* FINAL ROUNDED QUOTED AMOUNT (INSIDE MAIN TABLE FOR EXACT COLUMN ALIGNMENT) */}
+                    <tr className="bg-[#FFFF00] text-slate-950 font-black">
+                      <td colSpan={6} className="p-2.5 text-right uppercase text-xs font-black tracking-wider border-y-2 border-l-2 border-r border-slate-900 align-middle">
+                        FINAL ROUNDED QUOTED AMOUNT
+                      </td>
+                      <td className="p-2.5 text-right font-mono text-xl font-black border-y-2 border-r-2 border-slate-900 align-middle">
+                        {editMode ? (
+                          <input
+                            type="number"
+                            step="any"
+                            value={currentProd.custom_rounded_total !== undefined ? currentProd.custom_rounded_total : (roundedTotal || 0)}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value) || 0;
+                              updateCurrentProd({
+                                custom_rounded_total: val,
+                                rounded_total: val,
+                                amount: val
+                              });
+                            }}
+                            className="w-28 text-right px-1 py-0.5 font-black text-xl text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                          />
+                        ) : (
+                          (currentProd.custom_rounded_total !== undefined ? currentProd.custom_rounded_total : (roundedTotal || 0)).toLocaleString()
+                        )}
+                      </td>
+                      {editMode && <td className="no-print"></td>}
                     </tr>
                   </tbody>
                 </table>
-
-                {/* Substructure Frame Table */}
-                {quoteData.frame_items && quoteData.frame_items.length > 0 && (
-                  <table className="w-full text-left text-xs border-collapse border border-slate-900 pt-2">
-                    <tbody className="divide-y divide-slate-400 text-slate-900 font-semibold">
-                      {quoteData.frame_items.map((fItem, fIdx) => (
-                        <tr key={fIdx} className="hover:bg-slate-50">
-                          <td className="p-1 font-bold border-r border-slate-400">{fItem.name}</td>
-                          <td className="p-1 text-center font-mono w-24 border-r border-slate-400 text-slate-700">{fItem.description || '-'}</td>
-                          <td className="p-1 text-center font-mono w-12 border-r border-slate-400">{fItem.sqft}</td>
-                          <td className="p-1 text-right font-mono w-14 border-r border-slate-400">{fItem.rate}</td>
-                          <td className="p-1 text-right font-mono font-bold w-24">{(fItem.total || 0).toLocaleString()}</td>
-                        </tr>
-                      ))}
-
-                      <tr className="bg-slate-200 font-bold">
-                        <td colSpan="4" className="p-1 text-right uppercase text-[11px] border-r border-slate-900">FRAME BASE SUBTOTAL</td>
-                        <td className="p-1 text-right font-mono">{frameTotal.toLocaleString()}</td>
-                      </tr>
-
-                      <tr className="bg-slate-100 font-semibold">
-                        <td colSpan="4" className="p-1 text-right text-[11px] border-r border-slate-400">FRAME MARGIN ({frameMarginPercent}%)</td>
-                        <td className="p-1 text-right font-mono text-amber-800">{frameMarginAmount.toLocaleString()}</td>
-                      </tr>
-
-                      <tr className="bg-slate-100 font-semibold">
-                        <td colSpan="4" className="p-1 text-right text-[11px] border-r border-slate-400">FRAME TAX ({quoteData.frame_tax_percent || 18}%)</td>
-                        <td className="p-1 text-right font-mono text-sky-800">{frameTaxAmount.toLocaleString()}</td>
-                      </tr>
-
-                      <tr className="bg-slate-300 font-black">
-                        <td colSpan="4" className="p-1.5 text-right uppercase text-xs border-r border-slate-900">SUBSTRUCTURE SECTION TOTAL</td>
-                        <td className="p-1.5 text-right font-mono text-sm">{totalFrameSection.toLocaleString()}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                )}
-
-                {/* COMBINED UNROUNDED & FINAL YELLOW HIGHLIGHTED BOX MATCHING SPREADSHEET */}
-                <div className="pt-3 space-y-2 flex flex-col items-end">
-                  <div className="flex items-center gap-6 text-xs font-mono font-bold text-slate-700">
-                    <span>COMBINED UNROUNDED SUM :</span>
-                    <span className="text-sm font-black text-slate-950">{grandTotal.toLocaleString()}</span>
-                  </div>
-
-                  {/* Highlighted Yellow Box (#FFFF00) */}
-                  <div className="bg-[#FFFF00] text-slate-950 px-8 py-2.5 rounded border-2 border-slate-950 text-right font-black shadow-md">
-                    <span className="text-3xl font-mono tracking-tight font-black">{roundedTotal.toLocaleString()}</span>
-                  </div>
-                </div>
               </div>
 
-              {/* Right Column (Columns H-U): VERTICALLY STACKED MATERIAL CONSUMPTION DIAGRAMS */}
-              <div className="col-span-5 space-y-3">
-                {/* Right Top Header: METERIAL CONSEMPTION IMAGE */}
-                <div className="bg-[#FEE2E2] text-slate-900 border border-slate-400 py-2.5 px-4 text-center font-black text-sm uppercase tracking-widest">
-                  METERIAL CONSEMPTION IMAGE
+              {/* Right Column (Columns H-U): MATERIAL CONSUMPTION DIAGRAMS */}
+              <div className="col-span-5 space-y-2">
+                {/* Right Top Header: MATERIAL CONSUMPTION IMAGE */}
+                <div className="bg-[#FEE2E2] text-slate-900 border border-slate-400 h-7 flex items-center justify-center text-center font-black text-xs uppercase tracking-widest leading-none py-0">
+                  MATERIAL CONSUMPTION IMAGE
                 </div>
 
-                <div className="border border-slate-300 rounded bg-slate-50 p-3 flex flex-col items-center space-y-4 min-h-[500px]">
+                <div className="border border-slate-400 bg-white p-2 min-h-[160px] flex flex-col justify-center">
                   {images.consumption.length === 0 ? (
-                    <div className="text-center text-slate-400 text-xs p-10 italic space-y-2 my-auto">
-                      <Grid className="w-10 h-10 mx-auto opacity-30 text-rose-500" />
+                    <div className="text-center text-slate-400 text-[10px] p-4 italic space-y-1 my-auto">
+                      <Grid className="w-6 h-6 mx-auto opacity-30 text-rose-500" />
                       <span>[ Material Consumption CAD Diagrams Space ]</span>
                     </div>
                   ) : (
-                    images.consumption.map((imgUrl, idx) => (
-                      <div key={idx} className="w-full flex flex-col items-center p-2 bg-white rounded border border-slate-300 shadow-sm">
-                        <img
-                          src={imgUrl}
-                          alt={`Material Consumption Diagram ${idx + 1}`}
-                          className="max-h-[500px] w-auto object-contain rounded"
-                        />
-                        <span className="text-[10px] font-bold text-slate-500 font-mono mt-1">
-                          Diagram #{idx + 1}
-                        </span>
-                      </div>
-                    ))
+                    <div className="flex flex-col gap-3">
+                      {images.consumption.map((imgUrl, idx) => (
+                        <div key={idx} className="w-full flex flex-col items-center p-1.5 bg-white rounded border border-slate-400 shadow-sm overflow-hidden">
+                          <div className="w-full min-h-[140px] flex items-center justify-center bg-white p-1 rounded overflow-hidden">
+                            <img
+                              src={imgUrl}
+                              alt={`Material Consumption Diagram ${idx + 1}`}
+                              className="max-h-48 max-w-full w-auto h-auto object-contain block mx-auto"
+                              style={{ maxHeight: '180px', maxWidth: '100%', objectFit: 'contain' }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-extrabold text-slate-700 font-mono mt-1">
+                            Diagram #{idx + 1}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+    )}
 
       {/* STEP 3 BOTTOM NAVIGATION */}
       <div className="flex items-center justify-between pt-4 no-print">
@@ -483,11 +1579,15 @@ export default function Step3QuotationView({
 
         <button
           onClick={onSaveQuote}
-          disabled={saving}
-          className="flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-white font-bold text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.02] active:scale-95 disabled:opacity-50"
+          disabled={saving || locked}
+          className={`flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-sm shadow-lg transition-all ${
+            locked
+              ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 cursor-not-allowed opacity-75'
+              : 'bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-white shadow-teal-500/25 transform hover:scale-[1.02] active:scale-95 disabled:opacity-50'
+          }`}
         >
-          <Save className="w-5 h-5" />
-          <span>{saving ? 'Saving Estimate...' : 'Save & Finalize BOQ Estimate'}</span>
+          {locked ? <Lock className="w-5 h-5 text-amber-500" /> : <Save className="w-5 h-5" />}
+          <span>{locked ? 'Quotation Finalized & Locked' : (saving ? 'Saving Estimate...' : 'Save & Finalize BOQ Estimate')}</span>
         </button>
       </div>
     </div>

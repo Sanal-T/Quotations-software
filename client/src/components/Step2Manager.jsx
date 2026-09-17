@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { handleEnterKeyNavigation } from '../utils/keyboardNavigation';
 import {
   Calculator,
   Percent,
@@ -21,56 +22,271 @@ import {
   Copy,
   Edit3,
   Check,
-  X
+  X,
+  ImageIcon,
+  FolderArchive,
+  ChevronDown,
+  Lock,
+  Unlock,
+  MoveUp,
+  MoveDown
 } from 'lucide-react';
 import axios from 'axios';
-import ExportButtons from './ExportButtons';
 import SearchableSelect from './SearchableSelect';
+import UndoRedoButtons from './UndoRedoButtons';
+import PresetSelector from './PresetSelector';
+import ProductTabs from './ProductTabs';
+import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit } from '../utils/unitUtils';
+import { PRESET_CATEGORIES } from '../utils/presetUtils';
+import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
+import { canUnlockQuote } from '../utils/authUtils';
+
+export const defaultExpenseUnits = {
+  cnc: 'Sq.Ft',
+  cnc_cutting_charge: 'Sq.Ft',
+  bending: 'Mtr',
+  channel_bending_charge: 'Mtr',
+  fiber_laser: 'Sq.Ft',
+  fiber_laser_cutting_charge: 'Sq.Ft',
+  ss_titanium_bending: 'Mtr',
+  ss_titanium_welding: 'Mtr',
+  labor: 'LS',
+  production_labour: 'LS',
+  erection: 'LS',
+  erection_labour: 'LS',
+  transport: 'Km',
+  transportation: 'Km',
+  transportation_charges: 'Km',
+  recce: 'LS',
+  sampling: 'Job'
+};
+
+export const labourUnitOptions = ['Sq.Ft', 'Mtr', 'LS', 'Km', 'Job', 'nos', 'PCS', 'Meter', 'Day', 'Hour', 'Set', 'pkt'];
+
+export const PRODUCTION_LABOUR_PRESETS = [
+  { id: 'below_12', label: 'Labour Charge Below 12"', size: 'Below 12"', rate: 250 },
+  { id: '12_14', label: 'Labour Charge 12" - 14"', size: '12" - 14"', rate: 300 },
+  { id: '15_20', label: 'Labour Charge 15" - 20"', size: '15" - 20"', rate: 350 },
+  { id: '20_30', label: 'Labour Charge 20" x 30"', size: '20" x 30"', rate: 400 },
+];
+
+export const CNC_CUTTING_THICKNESS_PRESETS = [
+  { id: '3mm', label: '3 mm', size: '3 mm', thickness: 3, rate: 15 },
+  { id: '4mm', label: '4 mm', size: '4 mm', thickness: 4, rate: 20 },
+  { id: '5mm', label: '5 mm', size: '5 mm', thickness: 5, rate: 25 },
+  { id: '6mm', label: '6 mm', size: '6 mm', thickness: 6, rate: 30 },
+  { id: '8mm', label: '8 mm', size: '8 mm', thickness: 8, rate: 40 },
+  { id: '10mm', label: '10 mm', size: '10 mm', thickness: 10, rate: 50 },
+  { id: '12mm', label: '12 mm', size: '12 mm', thickness: 12, rate: 60 },
+  { id: '18mm', label: '18 mm', size: '18 mm', thickness: 18, rate: 90 },
+  { id: '20mm', label: '20 mm', size: '20 mm', thickness: 20, rate: 100 },
+  { id: '25mm', label: '25 mm', size: '25 mm', thickness: 25, rate: 125 }
+];
+
+export function isCncCuttingCharge(name) {
+  if (!name) return false;
+  const n = name.toLowerCase().trim();
+  return n.includes('cnc') || n.includes('cnc cutting');
+}
+
+export function matchCncPreset(size, rate) {
+  const cleanSize = (size || '').toLowerCase().replace(/\s+/g, '');
+  if (cleanSize && cleanSize !== '-') {
+    const matchedBySize = CNC_CUTTING_THICKNESS_PRESETS.find(p => 
+      p.size.toLowerCase().replace(/\s+/g, '') === cleanSize ||
+      p.id.toLowerCase() === cleanSize ||
+      cleanSize === `${p.thickness}mm` ||
+      cleanSize === String(p.thickness)
+    );
+    if (matchedBySize) return matchedBySize;
+  }
+  const r = parseFloat(rate) || 0;
+  if (r > 0) {
+    return CNC_CUTTING_THICKNESS_PRESETS.find(p => p.rate === r) || null;
+  }
+  return null;
+}
+
+export const STANDARD_OPERATIONAL_CHARGES = [
+  { id: 'cnc_cutting', name: 'CNC Cutting Charge', rate: 15, unit: 'Sq.Ft', size: '3 mm', hint: '15/sqft - 3 mm thickness' },
+  { id: 'channel_bending', name: 'Channel Bending Charge', rate: 10, unit: 'Mtr', size: '-', hint: '10/m' },
+  { id: 'fiber_laser', name: 'Fiber Laser Cutting Charge', rate: 75, unit: 'Sq.Ft', size: '-', hint: '75-100/sqft' },
+  { id: 'ss_titanium_bending', name: 'SS Titanium Bending', rate: 15, unit: 'Mtr', size: '-', hint: '15/m' },
+  { id: 'ss_titanium_welding', name: 'SS Titanium Welding', rate: 250, unit: 'Mtr', size: '-', hint: '250/m' },
+  { id: 'erection_labour', name: 'Erection Labour', rate: 1500, unit: 'LS', size: '-', hint: '1500' },
+  { id: 'transportation', name: 'Transportation', rate: 40, unit: 'Km', size: '-', hint: '40/km' },
+  { id: 'transportation_charges', name: 'Transportation Charges', rate: 40, unit: 'Km', size: '-', hint: '40/km' }
+];
 
 export default function Step2Manager({
+  currentUser,
   quoteData,
   updateQuoteData,
   materialsList = [],
   onNextStep,
-  onPrevStep
+  onPrevStep,
+  canUndo,
+  canRedo,
+  undo,
+  redo,
+  isLocked,
+  onUnlockQuote
 }) {
   const navigate = useNavigate();
 
+  const products = Array.isArray(quoteData.products) && quoteData.products.length > 0
+    ? quoteData.products
+    : [{ id: 'prod_1', title: '', rounded_total: quoteData.rounded_total || 0 }];
+  const activeIndex = typeof quoteData.activeProductIndex === 'number'
+    ? Math.min(Math.max(0, quoteData.activeProductIndex), products.length - 1)
+    : 0;
+  const currentProduct = products[activeIndex] || products[0];
+  const currentMaterials = Array.isArray(currentProduct.material_items) ? currentProduct.material_items : [];
+  const currentFrameItems = Array.isArray(currentProduct.frame_items) ? currentProduct.frame_items : [];
+  const currentExpenses = (currentProduct.expenses && typeof currentProduct.expenses === 'object' && Object.keys(currentProduct.expenses).length > 0)
+    ? currentProduct.expenses
+    : (quoteData.expenses || {});
+
   // New Custom Labor Charge Modal / Form State
   const [newLaborName, setNewLaborName] = useState('');
+  const [newLaborSize, setNewLaborSize] = useState('-');
+  const [newLaborUnit, setNewLaborUnit] = useState('Job');
+  const [newLaborQty, setNewLaborQty] = useState('1');
+  const [newLaborRate, setNewLaborRate] = useState('');
   const [newLaborAmount, setNewLaborAmount] = useState('');
   const [showAddLaborInput, setShowAddLaborInput] = useState(false);
+  const [savingVault, setSavingVault] = useState(false);
+  const [vaultSuccessMsg, setVaultSuccessMsg] = useState('');
+  const [editingLabourName, setEditingLabourName] = useState({});
+  const [editingLabourSize, setEditingLabourSize] = useState({});
+
+  const containerRef = useRef(null);
+  const shouldFocusNewRowRef = useRef(false);
+
+  const handleSaveToVault = async () => {
+    if (locked) {
+      alert(`Quotation #${quoteData.quote_id} is LOCKED by ${quoteData.locked_by || 'System Head'}. Unlock it first to save changes.`);
+      return;
+    }
+    try {
+      setSavingVault(true);
+      const quoteNo = quoteData.quote_id || `Q-${Date.now().toString().slice(-6)}`;
+      const payload = {
+        id: quoteData.id,
+        quote_number: quoteNo,
+        client_name: quoteData.client_name || 'Client Unspecified',
+        project_name: quoteData.project_name || 'Project Estimate',
+        place: quoteData.place || '',
+        category: quoteData.category || 'Signage (BS)',
+        grand_total: quoteData.grand_total || 0,
+        rounded_total: quoteData.rounded_total || 0,
+        status: quoteData.status || 'Saved',
+        quote_data: quoteData
+      };
+      const res = await axios.post('/api/saved-quotes', payload);
+      if (res.data && res.data.id) {
+        updateQuoteData({ id: res.data.id, quote_id: res.data.quote_number || quoteNo });
+      }
+      setVaultSuccessMsg(`Quotation ${quoteNo} saved to Archive Vault!`);
+      setTimeout(() => setVaultSuccessMsg(''), 4000);
+    } catch (err) {
+      console.error('Failed to save to vault:', err);
+      alert('Failed to save quotation to archive vault.');
+    } finally {
+      setSavingVault(false);
+    }
+  };
+
+  // Dynamic list of standard unit options generated from master catalog & standard defaults
+  const standardUnits = useMemo(() => {
+    const catalogUnits = (materialsList || []).map(m => m.unit).filter(Boolean);
+    const defaults = ['SQFT', 'Sq.Ft', 'nos', 'PCS', 'PC', 'Mtr', 'Meter', 'Roll', 'Sq.Mtr', 'Kg', 'pkt', 'LS', 'Ft', 'Ltr', 'Box', 'Set', 'RFT', 'Tube', 'Bottle'];
+    return Array.from(new Set([...catalogUnits, ...defaults]));
+  }, [materialsList]);
 
   // 1. MAIN MATERIAL ITEM HANDLERS (ADD, EDIT, DELETE)
   const handleMaterialChange = (index, field, value) => {
-    const updatedItems = [...(quoteData.material_items || [])];
+    const updatedItems = [...currentMaterials];
     const currentItem = { ...updatedItems[index], [field]: value };
 
-    // If material name changes, auto-populate default rate and unit
-    if (field === 'name' && materialsList.length > 0) {
-      const matched = materialsList.find(m => m.name === value);
-      if (matched) {
-        currentItem.rate = matched.default_rate;
-        currentItem.unit = matched.unit;
+    // If material name changes, auto-populate default rate, unit, and standard width/height specs
+    if (field === 'name') {
+      if (isPowerSupplyItem(value)) {
+        const matchedPs = matchPowerSupply(value, currentItem.description);
+        if (matchedPs) {
+          currentItem.name = matchedPs.name;
+          currentItem.description = `${matchedPs.wattage} - ${matchedPs.warranty}`;
+          currentItem.rate = matchedPs.rate !== undefined ? matchedPs.rate : currentItem.rate;
+          currentItem.unit = matchedPs.unit || 'nos';
+        } else {
+          const defaultPs = POWER_SUPPLY_OPTIONS[0];
+          currentItem.name = defaultPs.name;
+          currentItem.description = `${defaultPs.wattage} - ${defaultPs.warranty}`;
+          currentItem.rate = defaultPs.rate;
+          currentItem.unit = defaultPs.unit || 'nos';
+        }
+      } else {
+        const matchedMat = materialsList.find(m => (m.name || '').trim().toLowerCase() === (value || '').trim().toLowerCase());
+        if (matchedMat) {
+          const selectedRate = matchedMat.default_rate !== undefined ? matchedMat.default_rate : (matchedMat.rate !== undefined ? matchedMat.rate : currentItem.rate);
+          currentItem.rate = selectedRate;
+          currentItem.unit = matchedMat.unit || currentItem.unit || 'Sq.Ft';
+          if (!currentItem.dim_unit) {
+            currentItem.dim_unit = getDefaultDimUnit(currentItem.unit);
+          }
+
+          // Auto-extract width & height from material title e.g. "8 X 4", "144" x 48"", "10x4", "8x4"
+          const dimMatch = value.match(/(\d+(?:\.\d+)?)\s*(?:"|'|ft|in)?\s*[\*xX]\s*(\d+(?:\.\d+)?)/);
+          if (dimMatch) {
+            const parsedW = parseFloat(dimMatch[1]);
+            const parsedH = parseFloat(dimMatch[2]);
+            if (!isNaN(parsedW) && !isNaN(parsedH) && parsedW > 0 && parsedH > 0) {
+              currentItem.width = parsedW;
+              currentItem.height = parsedH;
+              if (!currentItem.description || currentItem.description.trim() === '') {
+                currentItem.description = `${parsedW}' x ${parsedH}'`;
+              }
+            }
+          }
+        }
       }
     }
 
-    const w = parseFloat(currentItem.width) || 0;
-    const h = parseFloat(currentItem.height) || 0;
-    const rate = parseFloat(currentItem.rate) || 0;
-    const isDimensionBased = currentItem.unit === 'SQFT' || !currentItem.unit;
+    if (field === 'unit') {
+      currentItem.dim_unit = getDefaultDimUnit(value);
+    }
 
-    if (isDimensionBased) {
-      if (w > 0 && h > 0) {
-        currentItem.sqft = Number((w * h).toFixed(2));
-      } else if (field === 'sqft') {
-        currentItem.sqft = parseFloat(value) || 0;
+    const applicable = isDimensionApplicable(currentItem.unit);
+    const rate = parseFloat(currentItem.rate) || 0;
+
+    if (applicable) {
+      if (!currentItem.dim_unit) {
+        currentItem.dim_unit = getDefaultDimUnit(currentItem.unit);
+      }
+      const w = parseFloat(currentItem.width) || 0;
+      const h = parseFloat(currentItem.height) || 0;
+      if (field === 'sqft') {
+        // Manual quantity override
+        currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
+      } else if (w > 0 && h > 0) {
+        // Standard equation based on unit
+        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, currentItem.dim_unit);
+      } else if (field === 'width' || field === 'height' || field === 'unit' || field === 'dim_unit') {
+        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, currentItem.dim_unit);
       }
     } else {
-      currentItem.sqft = parseFloat(currentItem.quantity || currentItem.sqft) || 1;
+      // Non-dimensional unit (nos, Roll, pkt, LS, Kg, Ltr, PC): Clear width & height
+      currentItem.width = '';
+      currentItem.height = '';
+      currentItem.dim_unit = '';
+      if (field === 'sqft') {
+        currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
+      } else if (currentItem.sqft === undefined || currentItem.sqft === '' || currentItem.sqft === 0) {
+        currentItem.sqft = 0;
+      }
     }
 
-    const qty = parseFloat(currentItem.sqft) || 0;
+    const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     currentItem.total = Number((qty * rate).toFixed(2));
     updatedItems[index] = currentItem;
 
@@ -78,41 +294,205 @@ export default function Step2Manager({
   };
 
   const handleAddMaterialRow = () => {
-    const defaultMaterial = materialsList[0] || { name: '2 mm led special 040', default_rate: 125, unit: 'SQFT' };
     const newItem = {
       id: Date.now(),
-      name: defaultMaterial.name,
+      name: '',
       description: '',
-      width: 4,
-      height: 2,
-      sqft: 8,
-      unit: defaultMaterial.unit,
-      rate: defaultMaterial.default_rate,
-      total: Number((8 * defaultMaterial.default_rate).toFixed(2))
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'SQFT',
+      rate: 0,
+      total: 0
     };
-    updateQuoteData({ material_items: [...(quoteData.material_items || []), newItem] });
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
   };
 
+  const handleAddPowerSupplyRow = () => {
+    const defaultPs = POWER_SUPPLY_OPTIONS[0];
+    const newItem = {
+      id: Date.now(),
+      name: defaultPs.name,
+      description: `${defaultPs.wattage} - ${defaultPs.warranty}`,
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'nos',
+      rate: defaultPs.rate,
+      total: 0
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+  };
+
+  const handleTableLastField = () => {
+    shouldFocusNewRowRef.current = true;
+    handleAddMaterialRow();
+  };
+
+  useEffect(() => {
+    if (shouldFocusNewRowRef.current) {
+      shouldFocusNewRowRef.current = false;
+      setTimeout(() => {
+        const rows = containerRef.current?.querySelectorAll('tbody tr');
+        if (rows && rows.length > 0) {
+          const lastRow = rows[rows.length - 1];
+          const trigger = lastRow?.querySelector('button[data-enter-nav="true"]');
+          if (trigger) {
+            trigger.focus();
+            trigger.click();
+          }
+        }
+      }, 50);
+    }
+  }, [currentMaterials.length]);
+
   const handleDeleteMaterialRow = (index) => {
-    const updated = (quoteData.material_items || []).filter((_, i) => i !== index);
+    const updated = currentMaterials.filter((_, i) => i !== index);
     updateQuoteData({ material_items: updated });
   };
 
   const handleDuplicateMaterialRow = (index) => {
-    const itemToCopy = quoteData.material_items[index];
+    const itemToCopy = currentMaterials[index];
+    if (!itemToCopy) return;
     const newItem = { ...itemToCopy, id: Date.now() };
-    const updated = [...quoteData.material_items];
+    const updated = [...currentMaterials];
     updated.splice(index + 1, 0, newItem);
     updateQuoteData({ material_items: updated });
   };
 
-  // 2. TAXABLE PROCESSING & LABOR CHARGE HANDLERS (ADD, EDIT, DELETE)
-  const handleExpenseAmountChange = (key, val) => {
-    const numVal = parseFloat(val) || 0;
-    const updatedExpenses = {
-      ...(quoteData.expenses || {}),
-      [key]: numVal
+  const handleInsertMaterialRowBelow = (index) => {
+    const newItem = {
+      id: Date.now(),
+      name: '',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'SQFT',
+      rate: 0,
+      total: 0
     };
+    const updated = [...currentMaterials];
+    updated.splice(index + 1, 0, newItem);
+    updateQuoteData({ material_items: updated });
+  };
+
+  const handleMoveMaterialRow = (index, direction) => {
+    const items = [...currentMaterials];
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= items.length) return;
+    const temp = items[index];
+    items[index] = items[targetIndex];
+    items[targetIndex] = temp;
+    updateQuoteData({ material_items: items });
+  };
+
+  // 2. LABOUR & OTHER CHARGES HANDLERS (ADD, EDIT, DELETE, REORDER)
+  const handleExpenseFieldChange = (key, field, value) => {
+    const raw = currentExpenses;
+    let updatedExpenses;
+
+    if (Array.isArray(raw)) {
+      updatedExpenses = raw.map((item, idx) => {
+        const itemKey = (typeof item === 'object' && item !== null)
+          ? (item.key || (item.name ? item.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') : `charge_${idx + 1}`))
+          : `charge_${idx + 1}`;
+        if (itemKey === key) {
+          const current = (typeof item === 'object' && item !== null) ? { ...item } : { amount: parseFloat(item) || 0 };
+          current[field] = value;
+          if (field === 'qty' || field === 'rate') {
+            const q = field === 'qty' ? (parseFloat(value) || 0) : (parseFloat(current.qty) || 0);
+            const r = field === 'rate' ? (parseFloat(value) || 0) : (parseFloat(current.rate) || 0);
+            current.amount = Number((q * r).toFixed(2));
+          } else if (field === 'amount') {
+            const a = parseFloat(value) || 0;
+            const q = parseFloat(current.qty) || 0;
+            current.amount = a;
+            current.rate = q > 0 ? Number((a / q).toFixed(2)) : a;
+          }
+          return current;
+        }
+        return item;
+      });
+    } else {
+      updatedExpenses = { ...raw };
+      const currentVal = updatedExpenses[key];
+      const defaultName = key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+      const currentObj = (typeof currentVal === 'object' && currentVal !== null)
+        ? { ...currentVal }
+        : {
+            name: defaultName,
+            size: '-',
+            unit: 'Job',
+            qty: 0,
+            rate: parseFloat(currentVal) || 0,
+            amount: 0
+          };
+
+      currentObj[field] = value;
+
+      if (field === 'qty' || field === 'rate') {
+        const q = field === 'qty' ? (parseFloat(value) || 0) : (parseFloat(currentObj.qty) || 0);
+        const r = field === 'rate' ? (parseFloat(value) || 0) : (parseFloat(currentObj.rate) || 0);
+        currentObj.amount = Number((q * r).toFixed(2));
+      } else if (field === 'amount') {
+        const a = parseFloat(value) || 0;
+        const q = parseFloat(currentObj.qty) || 0;
+        currentObj.amount = a;
+        currentObj.rate = q > 0 ? Number((a / q).toFixed(2)) : a;
+      }
+
+      updatedExpenses[key] = currentObj;
+    }
+
+    updateQuoteData({ expenses: updatedExpenses });
+  };
+
+  const handleExpenseMultipleFieldsChange = (key, fieldsObj) => {
+    const raw = currentExpenses;
+    let updatedExpenses;
+
+    if (Array.isArray(raw)) {
+      updatedExpenses = raw.map((item, idx) => {
+        const itemKey = (typeof item === 'object' && item !== null)
+          ? (item.key || (item.name ? item.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') : `charge_${idx + 1}`))
+          : `charge_${idx + 1}`;
+        if (itemKey === key) {
+          const current = (typeof item === 'object' && item !== null) ? { ...item } : { amount: parseFloat(item) || 0 };
+          Object.assign(current, fieldsObj);
+          const q = parseFloat(current.qty !== undefined ? current.qty : 1) || 1;
+          const r = parseFloat(current.rate !== undefined ? current.rate : 0) || 0;
+          current.amount = Number((q * r).toFixed(2));
+          return current;
+        }
+        return item;
+      });
+    } else {
+      updatedExpenses = { ...raw };
+      const currentVal = updatedExpenses[key];
+      const defaultName = key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+      const currentObj = (typeof currentVal === 'object' && currentVal !== null)
+        ? { ...currentVal }
+        : {
+            name: defaultName,
+            size: '-',
+            unit: 'LS',
+            qty: 1,
+            rate: parseFloat(currentVal) || 0,
+            amount: parseFloat(currentVal) || 0
+          };
+
+      Object.assign(currentObj, fieldsObj);
+      const q = parseFloat(currentObj.qty !== undefined ? currentObj.qty : 1) || 1;
+      const r = parseFloat(currentObj.rate !== undefined ? currentObj.rate : 0) || 0;
+      currentObj.amount = Number((q * r).toFixed(2));
+
+      updatedExpenses[key] = currentObj;
+    }
+
     updateQuoteData({ expenses: updatedExpenses });
   };
 
@@ -121,28 +501,95 @@ export default function Step2Manager({
     if (!newLaborName.trim()) return;
 
     const formattedKey = newLaborName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
-    const amt = parseFloat(newLaborAmount) || 0;
+    const q = parseFloat(newLaborQty) || 1;
+    const r = parseFloat(newLaborRate) || (parseFloat(newLaborAmount) || 0);
+    const amt = newLaborAmount !== '' ? (parseFloat(newLaborAmount) || 0) : Number((q * r).toFixed(2));
 
-    const updatedExpenses = {
-      ...(quoteData.expenses || {}),
-      [formattedKey]: amt
+    const newRow = {
+      name: newLaborName.trim(),
+      size: newLaborSize.trim() || '-',
+      unit: newLaborUnit || 'Job',
+      qty: q,
+      rate: r,
+      amount: amt
     };
+
+    const raw = currentExpenses;
+    let updatedExpenses;
+    if (Array.isArray(raw)) {
+      updatedExpenses = [...raw, { key: formattedKey, ...newRow }];
+    } else {
+      updatedExpenses = {
+        ...raw,
+        [formattedKey]: newRow
+      };
+    }
 
     updateQuoteData({ expenses: updatedExpenses });
     setNewLaborName('');
+    setNewLaborSize('-');
+    setNewLaborUnit('Job');
+    setNewLaborQty('1');
+    setNewLaborRate('');
     setNewLaborAmount('');
     setShowAddLaborInput(false);
   };
 
   const handleDeleteLaborRow = (key) => {
-    const updatedExpenses = { ...(quoteData.expenses || {}) };
-    delete updatedExpenses[key];
+    const raw = currentExpenses;
+    let updatedExpenses;
+    if (Array.isArray(raw)) {
+      updatedExpenses = raw.filter((item, idx) => {
+        const itemKey = (typeof item === 'object' && item !== null)
+          ? (item.key || (item.name ? item.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') : `charge_${idx + 1}`))
+          : `charge_${idx + 1}`;
+        return itemKey !== key;
+      });
+    } else {
+      updatedExpenses = { ...raw };
+      delete updatedExpenses[key];
+    }
     updateQuoteData({ expenses: updatedExpenses });
+  };
+
+  const handleInsertLaborRowBelow = (index) => {
+    const newRow = {
+      key: `charge_${Date.now()}`,
+      name: 'Custom Labour Charge',
+      size: '-',
+      unit: 'Job',
+      qty: 1,
+      rate: 0,
+      amount: 0
+    };
+
+    const entries = expenseEntries.map(e => ({ ...e }));
+    entries.splice(index + 1, 0, newRow);
+    updateQuoteData({ expenses: entries });
+  };
+
+  const handleDuplicateLaborRow = (index) => {
+    const entries = expenseEntries.map(e => ({ ...e }));
+    const itemToCopy = entries[index];
+    if (!itemToCopy) return;
+    const newRow = { ...itemToCopy, key: `charge_${Date.now()}` };
+    entries.splice(index + 1, 0, newRow);
+    updateQuoteData({ expenses: entries });
+  };
+
+  const handleMoveLaborRow = (index, direction) => {
+    const entries = expenseEntries.map(e => ({ ...e }));
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= entries.length) return;
+    const temp = entries[index];
+    entries[index] = entries[targetIndex];
+    entries[targetIndex] = temp;
+    updateQuoteData({ expenses: entries });
   };
 
   // 3. SUBSTRUCTURE FRAME ITEM HANDLERS (ADD, EDIT, DELETE)
   const handleFrameChange = (index, field, value) => {
-    const updated = [...(quoteData.frame_items || [])];
+    const updated = [...currentFrameItems];
     const item = { ...updated[index], [field]: value };
     const qty = parseFloat(item.sqft) || 1;
     const rate = parseFloat(item.rate) || 0;
@@ -163,27 +610,51 @@ export default function Step2Manager({
       rate: 125,
       total: 6000
     };
-    updateQuoteData({ frame_items: [...(quoteData.frame_items || []), newItem] });
+    updateQuoteData({ frame_items: [...currentFrameItems, newItem] });
   };
 
   const handleDeleteFrameRow = (index) => {
-    const updated = (quoteData.frame_items || []).filter((_, i) => i !== index);
+    const updated = currentFrameItems.filter((_, i) => i !== index);
     updateQuoteData({ frame_items: updated });
   };
 
   // Profit Margin controls
   const handleMarginPercentChange = (val) => {
-    const p = parseFloat(val) || 0;
+    const p = Math.max(0, parseFloat(val) || 0);
+    const base = (currentProduct.material_total || 0) + (currentProduct.expenses_total || 0);
+    const dtPct = Number((p * (15 / 40)).toFixed(2));
+    const scPct = Number((p - dtPct).toFixed(2));
+    const dtAmt = Number(((base * dtPct) / 100).toFixed(2));
+    const scAmt = Number(((base * scPct) / 100).toFixed(2));
+    const pAmt = Number((dtAmt + scAmt).toFixed(2));
+
     updateQuoteData({
       profit_percent: p,
+      profit_amount: pAmt,
+      design_transport_percent: dtPct,
+      service_charge_percent: scPct,
+      design_transport_amount: dtAmt,
+      service_charge_amount: scAmt,
       _lastProfitEdit: 'percent'
     });
   };
 
   const handleMarginAmountChange = (val) => {
-    const amt = parseFloat(val) || 0;
+    const amt = Math.max(0, parseFloat(val) || 0);
+    const base = (currentProduct.material_total || 0) + (currentProduct.expenses_total || 0);
+    const p = base > 0 ? Number(((amt / base) * 100).toFixed(2)) : 0;
+    const dtPct = Number((p * (15 / 40)).toFixed(2));
+    const scPct = Number((p - dtPct).toFixed(2));
+    const dtAmt = Number(((base * dtPct) / 100).toFixed(2));
+    const scAmt = Number((amt - dtAmt).toFixed(2));
+
     updateQuoteData({
+      profit_percent: p,
       profit_amount: amt,
+      design_transport_percent: dtPct,
+      service_charge_percent: scPct,
+      design_transport_amount: dtAmt,
+      service_charge_amount: scAmt,
       _lastProfitEdit: 'amount'
     });
   };
@@ -201,24 +672,31 @@ export default function Step2Manager({
         status: 'Forwarded to Front Office'
       };
       updateQuoteData({ status: 'Forwarded to Front Office' });
-      await axios.post('/api/quotes', updatedQuote);
-      alert(`Quote ${quoteData.quote_id} forwarded to Front Office successfully!`);
-      navigate('/dashboard');
+      await axios.post('/api/quotes', {
+        ...updatedQuote,
+        currentUser
+      });
+      if (onNextStep) {
+        onNextStep();
+      } else {
+        navigate(`/quote/step3${quoteData.quote_id ? `?id=${quoteData.quote_id}` : ''}`);
+      }
     } catch (err) {
       console.error('Forward to front office error:', err);
-      alert('Failed to forward quote to Front Office.');
+      const errMsg = err.response?.data?.error || err.message || 'Failed to forward quote to Front Office.';
+      alert(`Forward Error: ${errMsg}`);
     }
   };
 
-  const expenses = quoteData.expenses || {};
-  const subtotal = quoteData.subtotal || 0;
-  const marginPercent = quoteData.profit_percent !== undefined ? quoteData.profit_percent : 40;
-  const marginAmount = quoteData.profit_amount || 0;
-  const preTaxTotal = quoteData.pre_tax_total || 0;
-  const taxPercent = quoteData.tax_percent !== undefined ? quoteData.tax_percent : 18;
-  const taxAmount = quoteData.tax_amount || 0;
-  const grandTotal = quoteData.grand_total || 0;
-  const roundedTotal = quoteData.rounded_total || Math.round(grandTotal);
+  const expenses = currentExpenses;
+  const subtotal = currentProduct.subtotal !== undefined ? currentProduct.subtotal : (quoteData.subtotal || 0);
+  const marginPercent = currentProduct.profit_percent !== undefined ? currentProduct.profit_percent : 40;
+  const marginAmount = currentProduct.profit_amount !== undefined ? currentProduct.profit_amount : 0;
+  const preTaxTotal = currentProduct.pre_tax_total !== undefined ? currentProduct.pre_tax_total : 0;
+  const taxPercent = currentProduct.tax_percent !== undefined ? currentProduct.tax_percent : 0;
+  const taxAmount = currentProduct.tax_amount !== undefined ? currentProduct.tax_amount : 0;
+  const grandTotal = currentProduct.grand_total !== undefined ? currentProduct.grand_total : 0;
+  const roundedTotal = currentProduct.rounded_total !== undefined ? currentProduct.rounded_total : Math.round(grandTotal);
 
   // Label dictionary for default expense keys
   const defaultExpenseLabels = {
@@ -232,10 +710,153 @@ export default function Step2Manager({
     misc: 'Miscellaneous Overhead Charge'
   };
 
-  const expenseEntries = Object.entries(expenses);
+  const handleMetaChange = (field, value) => {
+    updateQuoteData({ [field]: value });
+  };
+
+  const expenseEntries = useMemo(() => {
+    const raw = currentExpenses;
+    const defaultLabels = {
+      cnc: 'CNC Cutting Charge',
+      bending: 'Channel Bending Charge',
+      labor: 'Production Labour',
+      erection: 'Erection Labour',
+      transport: 'Transportation Charges',
+      cnc_cutting_charge: 'CNC Cutting Charge',
+      channel_bending_charge: 'Channel Bending Charge',
+      production_labour: 'Production Labour',
+      erection_labour: 'Erection Labour',
+      transportation_charges: 'Transportation Charges',
+      recce: 'Site Visit & Recce',
+      sampling: 'Sampling & Mockup'
+    };
+
+    if (Array.isArray(raw)) {
+      return raw.map((item, idx) => {
+        if (typeof item === 'object' && item !== null) {
+          const name = item.name || item.title || `Charge ${idx + 1}`;
+          const key = item.key || name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+          const qty = item.qty !== undefined ? (parseFloat(item.qty) || 0) : 0;
+          const rate = item.rate !== undefined ? (parseFloat(item.rate) || 0) : (parseFloat(item.cost ?? item.amount ?? item.total) || 0);
+          const amount = item.amount !== undefined ? (parseFloat(item.amount) || 0) : Number((qty * rate).toFixed(2));
+          const defaultU = defaultExpenseUnits[key] || defaultExpenseUnits[name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')] || 'Job';
+          return {
+            key,
+            name,
+            size: item.size || '-',
+            unit: item.unit && item.unit !== 'Job' ? item.unit : defaultU,
+            qty,
+            rate,
+            amount
+          };
+        }
+        const amt = parseFloat(item) || 0;
+        return {
+          key: `charge_${idx + 1}`,
+          name: `Charge ${idx + 1}`,
+          size: '-',
+          unit: 'Job',
+          qty: 0,
+          rate: amt,
+          amount: 0
+        };
+      });
+    }
+
+    if (typeof raw === 'object' && raw !== null) {
+      return Object.entries(raw).map(([key, val]) => {
+        const defaultName = defaultLabels[key] || key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        const defaultU = defaultExpenseUnits[key] || 'Job';
+        if (typeof val === 'object' && val !== null) {
+          const name = val.name || defaultName;
+          const qty = val.qty !== undefined ? (parseFloat(val.qty) || 0) : 0;
+          const rate = val.rate !== undefined ? (parseFloat(val.rate) || 0) : (parseFloat(val.cost ?? val.amount ?? val.total) || 0);
+          const amount = val.amount !== undefined ? (parseFloat(val.amount) || 0) : Number((qty * rate).toFixed(2));
+          return {
+            key,
+            name,
+            size: val.size || '-',
+            unit: val.unit && val.unit !== 'Job' ? val.unit : defaultU,
+            qty,
+            rate,
+            amount
+          };
+        }
+        const amt = parseFloat(val) || 0;
+        return {
+          key,
+          name: defaultName,
+          size: '-',
+          unit: defaultU,
+          qty: 0,
+          rate: amt,
+          amount: 0
+        };
+      });
+    }
+
+    return [];
+  }, [quoteData.expenses]);
+
+  const locked = Boolean(isLocked || quoteData?.is_locked);
+  const canUnlock = canUnlockQuote(currentUser, quoteData);
 
   return (
-    <div className="space-y-8 animate-fadeIn w-full">
+    <div
+      ref={containerRef}
+      data-enter-container="true"
+      onKeyDown={(e) => !locked && handleEnterKeyNavigation(e, containerRef.current, handleTableLastField)}
+      className="space-y-8 animate-fadeIn w-full"
+    >
+      {/* LOCKED STATUS BANNER */}
+      {locked && (
+        <div className="bg-amber-500/10 dark:bg-amber-950/40 border-2 border-amber-500/60 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate-fadeIn">
+          <div className="flex items-center gap-3.5">
+            <div className="p-3 bg-amber-500 text-slate-950 rounded-xl shadow-md shrink-0">
+              <Lock className="w-6 h-6 stroke-[2.5]" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="font-extrabold text-sm text-slate-900 dark:text-amber-200 uppercase tracking-wide">
+                  Quotation #{quoteData.quote_id || 'Estimate'} is Finalized & Locked
+                </h2>
+                <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-amber-500 text-slate-950 rounded-md">
+                  Read Only
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-amber-300/85 mt-0.5">
+                Locked by <span className="font-bold text-slate-900 dark:text-white">{quoteData.locked_by || 'System Head'}</span>.
+                Cost calculations, materials, expenses, and profit margins are frozen in read-only mode.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {canUnlock ? (
+              <button
+                type="button"
+                onClick={() => onUnlockQuote && onUnlockQuote(quoteData.quote_id)}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-amber-400 dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-slate-950 font-extrabold text-xs rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer hover:scale-[1.02] active:scale-95 pointer-events-auto"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>Unlock Quotation</span>
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                Contact Manoj P M (Managing Director & System Head) to unlock.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2 MAIN CONTENT WRAPPER */}
+      <div className={`space-y-8 ${locked ? 'pointer-events-none opacity-80 select-none' : ''}`}>
+        {/* PRESET SELECTOR TOOLBAR */}
+        <div data-no-enter-nav="true">
+          <PresetSelector quoteData={quoteData} updateQuoteData={updateQuoteData} mode="manager" />
+        </div>
+
       {/* 1. SECTION HEADER */}
       <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -244,12 +865,11 @@ export default function Step2Manager({
             Cost Manager Section — Material Rates & Expense Calculations
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Add, edit, or remove material items, unit rates, processing charges, labor costs, frame rates, and profit margins.
+            Add, edit, or remove material items, unit rates, processing charges, labour costs, frame rates, and profit margins.
           </p>
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <ExportButtons quoteData={quoteData} />
           <button
             onClick={handleForwardToFrontOffice}
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 transition hover:scale-[1.02] active:scale-95"
@@ -259,6 +879,201 @@ export default function Step2Manager({
           </button>
         </div>
       </div>
+
+      {/* MULTI-PRODUCT TABS MANAGER */}
+      <div data-no-enter-nav="true">
+        <ProductTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          showAmounts={true}
+          readOnly={false}
+        />
+      </div>
+
+      {/* ACTIVE PRODUCT ESTIMATE BANNER (LIGHT & DARK MODE READY) */}
+      <div className="bg-gradient-to-r from-teal-50/90 via-white to-slate-50 dark:from-teal-950/40 dark:via-slate-900/60 dark:to-slate-900/40 border border-teal-200/80 dark:border-teal-500/30 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors">
+        <div className="flex items-center gap-3">
+          <span className="w-8 h-8 rounded-xl bg-teal-600 dark:bg-teal-500 text-white dark:text-slate-950 font-mono font-black text-sm flex items-center justify-center shadow-md shadow-teal-600/20 dark:shadow-teal-500/20">
+            {activeIndex + 1}
+          </span>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs uppercase font-bold text-teal-700 dark:text-teal-400 tracking-wider">Active Product Estimate:</span>
+              <span className="text-sm font-black text-slate-900 dark:text-white">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
+              <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold text-[10px] border border-amber-500/30">
+                {currentProduct.category || 'Signage (BS)'}
+              </span>
+            </div>
+            {currentProduct.specification && (
+              <p className="text-xs text-slate-600 dark:text-slate-300 font-medium mt-0.5 max-w-xl truncate">
+                {currentProduct.specification}
+              </p>
+            )}
+            <div className="flex items-center gap-3 mt-2 flex-wrap text-xs">
+              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Designer:</span>
+                <input
+                  type="text"
+                  value={currentProduct.designer_name !== undefined ? currentProduct.designer_name : (quoteData.designer_name || '')}
+                  onChange={(e) => updateQuoteData({ designer_name: e.target.value })}
+                  placeholder="Designer Name"
+                  className="bg-transparent font-semibold text-slate-900 dark:text-white text-xs outline-none w-28 focus:text-teal-600 dark:focus:text-teal-400"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700/60 shadow-sm">
+                <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase tracking-wide">Estimator:</span>
+                <input
+                  type="text"
+                  value={currentProduct.estimator_name !== undefined ? currentProduct.estimator_name : (quoteData.estimator_name || '')}
+                  onChange={(e) => updateQuoteData({ estimator_name: e.target.value })}
+                  placeholder="Estimator Name"
+                  className="bg-transparent font-bold text-amber-900 dark:text-amber-200 text-xs outline-none w-28 focus:text-amber-600 dark:focus:text-amber-400"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-4 flex-wrap">
+          {/* Individual Product Financial Badges */}
+          <div className="flex items-center gap-3 text-xs font-mono bg-white dark:bg-black/40 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm">
+            <div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans uppercase">Material:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-200">₹{(currentProduct.material_total || 0).toLocaleString()}</span>
+            </div>
+            <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
+            <div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans uppercase">Labour/Exp:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-200">₹{(currentProduct.expenses_total || 0).toLocaleString()}</span>
+            </div>
+            <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
+            <div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans uppercase">Margin ({currentProduct.profit_percent || 40}%):</span>
+              <span className="font-bold text-amber-600 dark:text-amber-400">₹{(currentProduct.profit_amount || 0).toLocaleString()}</span>
+            </div>
+            <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
+            <div>
+              <span className="text-[10px] text-teal-700 dark:text-teal-300 block font-sans uppercase font-bold">This Product LS:</span>
+              <span className="font-black text-teal-700 dark:text-teal-400 text-sm">₹{(currentProduct.rounded_total || 0).toLocaleString()}</span>
+            </div>
+          </div>
+
+          {/* Quick Product Switcher buttons */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={activeIndex === 0}
+              onClick={() => updateQuoteData({ activeProductIndex: activeIndex - 1 })}
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:pointer-events-none shadow-sm transition"
+            >
+              ← Prev
+            </button>
+            <span className="text-xs text-slate-600 dark:text-slate-400 px-1 font-mono font-bold">
+              {activeIndex + 1}/{products.length}
+            </span>
+            <button
+              type="button"
+              disabled={activeIndex >= products.length - 1}
+              onClick={() => updateQuoteData({ activeProductIndex: activeIndex + 1 })}
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 disabled:opacity-40 disabled:pointer-events-none shadow-sm transition"
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* QUOTATION SPECIFICATIONS & CLIENT METADATA GRID */}
+      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
+          <UserCheck className="w-4 h-4 text-amber-500" />
+          Quotation Specifications & Client Metadata
+        </h3>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Quote ID</label>
+            <input
+              type="text"
+              value={quoteData.quote_id || ''}
+              onChange={(e) => handleMetaChange('quote_id', e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-teal-700 dark:text-teal-300 font-mono text-xs focus:border-teal-500 outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Client Name</label>
+            <input
+              type="text"
+              value={quoteData.client_name || ''}
+              onChange={(e) => handleMetaChange('client_name', e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Contact</label>
+            <input
+              type="text"
+              value={quoteData.contact_number || ''}
+              onChange={(e) => handleMetaChange('contact_number', e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono focus:border-teal-500 outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Place</label>
+            <input
+              type="text"
+              value={quoteData.place || ''}
+              onChange={(e) => handleMetaChange('place', e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Date</label>
+            <input
+              type="date"
+              value={quoteData.quote_date || ''}
+              onChange={(e) => handleMetaChange('quote_date', e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* VISUAL PROOF GALLERY FOR COST MANAGER */}
+      {((currentProduct.images?.signage || currentProduct.mockup_image) || currentProduct.images?.day_view || currentProduct.images?.night_view || (Array.isArray(currentProduct.images?.consumption) && currentProduct.images.consumption.length > 0)) && (
+        <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
+            <ImageIcon className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+            Designer Visual Proofs & Material CAD Diagrams — <span className="text-teal-600 dark:text-teal-400">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
+          </h3>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {(currentProduct.images?.signage || currentProduct.mockup_image) && (
+              <div className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
+                <img src={currentProduct.images?.signage || currentProduct.mockup_image} alt="Signage Design" className="max-h-24 mx-auto object-contain rounded" />
+                <span className="text-[10px] font-bold text-slate-500 block mt-1">Signage Proof</span>
+              </div>
+            )}
+            {currentProduct.images?.day_view && (
+              <div className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
+                <img src={currentProduct.images.day_view} alt="Day Placement" className="max-h-24 mx-auto object-contain rounded" />
+                <span className="text-[10px] font-bold text-slate-500 block mt-1">Day Placement</span>
+              </div>
+            )}
+            {currentProduct.images?.night_view && (
+              <div className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
+                <img src={currentProduct.images.night_view} alt="Night View" className="max-h-24 mx-auto object-contain rounded" />
+                <span className="text-[10px] font-bold text-slate-500 block mt-1">Night View</span>
+              </div>
+            )}
+            {Array.isArray(currentProduct.images?.consumption) && currentProduct.images.consumption.map((cImg, cIdx) => (
+              <div key={cIdx} className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
+                <img src={cImg} alt={`Consumption ${cIdx + 1}`} className="max-h-24 mx-auto object-contain rounded" />
+                <span className="text-[10px] font-bold text-emerald-600 block mt-1">CAD Diagram #{cIdx + 1}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 2. MAIN SIGNAGE MATERIAL COST TABLE (WITH ADD, EDIT, DELETE) */}
       <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
@@ -275,8 +1090,18 @@ export default function Step2Manager({
 
           <div className="flex items-center gap-3">
             <span className="text-xs font-mono font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-full border border-teal-500/20">
-              Total: ₹{(quoteData.material_total || 0).toLocaleString()}
+              Total: ₹{(currentProduct.material_total || 0).toLocaleString()}
             </span>
+
+            <button
+              type="button"
+              onClick={handleAddPowerSupplyRow}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95"
+              title="Add Power Supply with warranty & wattage options"
+            >
+              <Plus className="w-4 h-4 text-amber-500" />
+              <span>Power Supply</span>
+            </button>
 
             <button
               onClick={handleAddMaterialRow}
@@ -288,96 +1113,209 @@ export default function Step2Manager({
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
+        <div className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-purple-100 dark:bg-slate-950/90 text-purple-950 dark:text-purple-300 uppercase tracking-wider font-extrabold border-b border-purple-200 dark:border-slate-700">
-                <th className="p-3 w-12 text-center">SL NO</th>
-                <th className="p-3 min-w-[200px]">ITEM / DESCRIPTION</th>
-                <th className="p-3 min-w-[140px]">SIZE / SPECS</th>
-                <th className="p-3 w-20 text-center">W</th>
-                <th className="p-3 w-20 text-center">H</th>
-                <th className="p-3 w-24 text-center">QTY / SQFT</th>
-                <th className="p-3 w-24 text-center">UNIT</th>
-                <th className="p-3 w-28 text-right">RATE (₹)</th>
-                <th className="p-3 w-32 text-right">AMOUNT (₹)</th>
-                <th className="p-3 w-24 text-center">ACTIONS</th>
+                <th className="p-2.5 w-12 text-center">SL NO</th>
+                <th className="p-2.5 min-w-[280px]">ITEM / DESCRIPTION</th>
+                <th className="p-2.5 min-w-[150px]">SIZE / SPECS</th>
+                <th className="p-2.5 w-36 min-w-[135px] text-center">
+                  <div className="flex flex-col items-center">
+                    <span className="font-bold">W (DIM)</span>
+                    <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 lowercase">unit selectable</span>
+                  </div>
+                </th>
+                <th className="p-2.5 w-36 min-w-[135px] text-center">
+                  <div className="flex flex-col items-center">
+                    <span className="font-bold">H (DIM)</span>
+                    <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 lowercase">unit selectable</span>
+                  </div>
+                </th>
+                <th className="p-2.5 w-44 min-w-[160px] text-center">
+                  <div className="flex flex-col items-center">
+                    <span className="font-bold">QTY / MEASURE</span>
+                    <span className="text-[9.5px] font-semibold text-purple-700 dark:text-purple-400 lowercase">std equation</span>
+                  </div>
+                </th>
+                <th className="p-2.5 w-24 text-center">UNIT</th>
+                <th className="p-2.5 w-28 text-right">RATE (₹)</th>
+                <th className="p-2.5 w-32 text-right">AMOUNT (₹)</th>
+                <th className="p-2.5 w-24 text-center">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200 font-medium">
-              {(!quoteData.material_items || quoteData.material_items.length === 0) ? (
+              {currentMaterials.length === 0 ? (
                 <tr>
                   <td colSpan="10" className="p-8 text-center text-slate-400 italic">
-                    No material items added yet. Click <span className="text-teal-600 dark:text-teal-400 font-bold">"Add Material Item"</span> above.
+                    No material items added yet. Click <span className="text-teal-600 dark:text-teal-400 font-bold">"Add Material Item"</span> or <span className="text-amber-600 dark:text-amber-400 font-bold">"+ Power Supply"</span> above.
                   </td>
                 </tr>
               ) : (
-                quoteData.material_items.map((item, idx) => (
-                  <tr key={item.id || idx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
-                    <td className="p-2 text-center font-mono text-slate-500">{idx + 1}</td>
-                    <td className="p-2">
-                      <SearchableSelect
-                        options={materialsList}
-                        value={item.name || ''}
-                        onChange={(val) => handleMaterialChange(idx, 'name', val)}
-                        placeholder="Search material..."
-                      />
+                currentMaterials.map((item, idx) => {
+                  const dimConfig = getUnitDimensionConfig(item.unit, item.dim_unit);
+                  const isPs = isPowerSupplyItem(item.name);
+                  const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
+
+                  return (
+                    <tr key={item.id || idx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
+                      <td className="p-2 align-top text-center font-mono text-slate-500">
+                        <div className="h-[34px] flex items-center justify-center font-bold text-xs">{idx + 1}</div>
+                      </td>
+                      <td className="p-2 align-top">
+                        <SearchableSelect
+                          options={materialsList}
+                          value={item.name || ''}
+                          onChange={(val) => handleMaterialChange(idx, 'name', val)}
+                          placeholder="Select Material"
+                        />
+                        {isPs && (
+                          <div className="mt-1 flex items-center gap-1 bg-amber-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-amber-500/40">
+                            <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0">Model:</span>
+                            <select
+                              value={matchedPs?.id || ''}
+                              onChange={(e) => {
+                                const selId = e.target.value;
+                                const opt = POWER_SUPPLY_OPTIONS.find(o => o.id === selId);
+                                if (opt) {
+                                  const updatedItems = [...currentMaterials];
+                                  const curr = { ...updatedItems[idx] };
+                                  curr.name = opt.name;
+                                  curr.description = `${opt.wattage} - ${opt.warranty}`;
+                                  curr.rate = opt.rate;
+                                  curr.unit = opt.unit || 'nos';
+                                  curr.width = '';
+                                  curr.height = '';
+                                  const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+                                  curr.total = Number((qty * opt.rate).toFixed(2));
+                                  updatedItems[idx] = curr;
+                                  updateQuoteData({ material_items: updatedItems });
+                                }
+                              }}
+                              className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-amber-700 dark:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
+                              title="Select Power Supply Model"
+                            >
+                              <option value="" disabled>-- Select Model --</option>
+                              <optgroup label="1: 2 Year Warranty Impex">
+                                {IMPEX_POWER_SUPPLIES.map(p => (
+                                  <option key={p.id} value={p.id}>{p.name} (₹{p.rate})</option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="2: 5 Year Warranty Osram">
+                                {OSRAM_POWER_SUPPLIES.map(p => (
+                                  <option key={p.id} value={p.id}>{p.name} (₹{p.rate})</option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2 align-top">
+                        <input
+                          type="text"
+                          value={item.description || ''}
+                          onChange={(e) => handleMaterialChange(idx, 'description', e.target.value)}
+                          placeholder='e.g. 48" x 12"'
+                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-teal-500"
+                        />
+                      </td>
+                      <td className="p-2 align-top">
+                        {isDimensionApplicable(item.unit) ? (
+                          <div className="relative flex items-center h-[34px]">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={item.width !== undefined ? item.width : ''}
+                              onChange={(e) => handleMaterialChange(idx, 'width', e.target.value)}
+                              placeholder={dimConfig.wPlaceholder}
+                              className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-teal-500 shadow-xs"
+                              title={dimConfig.wTitle}
+                            />
+                            <select
+                              data-no-enter-nav="true"
+                              tabIndex={-1}
+                              value={dimConfig.dimUnit}
+                              onChange={(e) => handleMaterialChange(idx, 'dim_unit', e.target.value)}
+                              className="absolute right-1 text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
+                              title="Select dimension unit (in, ft, m, mm, cm)"
+                            >
+                              {DIMENSION_UNITS.map(d => (
+                                <option key={d.id} value={d.id}>{d.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Width not applicable for count/bulk unit">
+                            -
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-2 align-top">
+                        {isDimensionApplicable(item.unit) ? (
+                          <div className="relative flex items-center h-[34px]">
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              value={item.height !== undefined ? item.height : ''}
+                              onChange={(e) => handleMaterialChange(idx, 'height', e.target.value)}
+                              placeholder={dimConfig.hPlaceholder}
+                              className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-teal-500 shadow-xs"
+                              title={dimConfig.hTitle}
+                            />
+                            <select
+                              data-no-enter-nav="true"
+                              tabIndex={-1}
+                              value={dimConfig.dimUnit}
+                              onChange={(e) => handleMaterialChange(idx, 'dim_unit', e.target.value)}
+                              className="absolute right-1 text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
+                              title="Select dimension unit (in, ft, m, mm, cm)"
+                            >
+                              {DIMENSION_UNITS.map(d => (
+                                <option key={d.id} value={d.id}>{d.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : (
+                          <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Height not applicable for count/bulk unit">
+                            -
+                          </div>
+                        )}
+                      </td>
+                    <td className="p-2 align-top">
+                      <div className="flex flex-col items-center gap-1">
+                        <input
+                          type="number"
+                          step="0.001"
+                          min="0"
+                          value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
+                          onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                          placeholder="0"
+                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-500/50 text-teal-700 dark:text-teal-300 font-bold font-mono text-center text-xs outline-none focus:border-teal-500"
+                          title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                        />
+                        <span className="text-[9.5px] font-semibold text-teal-600 dark:text-teal-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
+                          {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                        </span>
+                      </div>
                     </td>
-                    <td className="p-2">
-                      <input
-                        type="text"
-                        value={item.description || ''}
-                        onChange={(e) => handleMaterialChange(idx, 'description', e.target.value)}
-                        placeholder='e.g. 48" x 57"'
-                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-teal-500"
-                      />
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        value={item.width !== undefined ? item.width : ''}
-                        onChange={(e) => handleMaterialChange(idx, 'width', e.target.value)}
-                        className="w-full px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs outline-none focus:border-teal-500"
-                      />
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        value={item.height !== undefined ? item.height : ''}
-                        onChange={(e) => handleMaterialChange(idx, 'height', e.target.value)}
-                        className="w-full px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs outline-none focus:border-teal-500"
-                      />
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        value={item.sqft !== undefined ? item.sqft : ''}
-                        onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
-                        className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-500/50 text-teal-700 dark:text-teal-300 font-bold font-mono text-center text-xs outline-none focus:border-teal-500"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
+                    <td className="p-2 align-top">
                       <select
-                        value={item.unit || 'SQFT'}
+                        data-no-enter-nav="true"
+                        value={item.unit || 'Sq.Ft'}
                         onChange={(e) => handleMaterialChange(idx, 'unit', e.target.value)}
-                        className="px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs outline-none"
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
                       >
-                        <option value="SQFT">SQFT</option>
-                        <option value="PCS">PCS</option>
-                        <option value="Meter">Meter</option>
-                        <option value="RFT">RFT</option>
-                        <option value="Tube">Tube</option>
-                        <option value="Bottle">Bottle</option>
-                        <option value="JOB">JOB</option>
+                        {item.unit && !standardUnits.includes(item.unit) && (
+                          <option key={item.unit} value={item.unit}>{item.unit}</option>
+                        )}
+                        {standardUnits.map(u => (
+                          <option key={u} value={u}>{u}</option>
+                        ))}
                       </select>
                     </td>
-                    <td className="p-2">
+                    <td className="p-2 align-top">
                       <input
                         type="number"
                         step="0.5"
@@ -385,22 +1323,52 @@ export default function Step2Manager({
                         value={item.rate !== undefined ? item.rate : ''}
                         onChange={(e) => handleMaterialChange(idx, 'rate', e.target.value)}
                         placeholder="Rate (₹)"
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-slate-900 border border-amber-400 text-right font-mono font-bold text-amber-700 dark:text-amber-300 text-xs outline-none focus:border-amber-500"
+                        className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-slate-900 border border-amber-400 text-right font-mono font-bold text-amber-700 dark:text-amber-300 text-xs outline-none focus:border-amber-500"
                       />
                     </td>
-                    <td className="p-2 text-right font-mono font-extrabold text-slate-900 dark:text-white text-sm">
-                      ₹{(item.total || 0).toLocaleString()}
+                    <td className="p-2 align-top">
+                      <div className="h-[34px] flex items-center justify-end font-mono font-extrabold text-slate-900 dark:text-white text-sm">
+                        ₹{(item.total || 0).toLocaleString()}
+                      </div>
                     </td>
-                    <td className="p-2 text-center">
-                      <div className="flex items-center justify-center gap-1">
+                    <td className="p-2 align-top">
+                      <div className="h-[34px] flex items-center justify-center gap-0.5">
                         <button
+                          type="button"
+                          onClick={() => handleMoveMaterialRow(idx, 'up')}
+                          disabled={idx === 0}
+                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                          title="Move Item Up"
+                        >
+                          <MoveUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveMaterialRow(idx, 'down')}
+                          disabled={idx === currentMaterials.length - 1}
+                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                          title="Move Item Down"
+                        >
+                          <MoveDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleInsertMaterialRowBelow(idx)}
+                          className="p-1 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                          title="Insert Material Just Below"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleDuplicateMaterialRow(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 transition"
+                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition"
                           title="Duplicate Item"
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDeleteMaterialRow(idx)}
                           className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
                           title="Delete Item Row"
@@ -410,13 +1378,13 @@ export default function Step2Manager({
                       </div>
                     </td>
                   </tr>
-                ))
+                ); })
               )}
 
               <tr className="bg-amber-100 dark:bg-amber-950/40 font-black text-slate-900 dark:text-amber-200">
                 <td colSpan="8" className="p-3 text-right uppercase text-xs">TOTAL MATERIAL COST:</td>
                 <td className="p-3 text-right font-mono text-base text-amber-700 dark:text-amber-300">
-                  ₹{(quoteData.material_total || 0).toLocaleString()}
+                  ₹{(currentProduct.material_total || 0).toLocaleString()}
                 </td>
                 <td className="p-3"></td>
               </tr>
@@ -425,22 +1393,22 @@ export default function Step2Manager({
         </div>
       </div>
 
-      {/* 3. TAXABLE PROCESSING & LABOR CHARGES TABLE (WITH ADD, EDIT, DELETE) */}
+      {/* 2. LABOUR & OTHER CHARGES TABLE (WITH ADD, EDIT, DELETE) */}
       <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Wrench className="w-5 h-5 text-amber-500" />
-              2. Taxable Processing & Labor Charges Table (Add, Edit & Delete)
+              2. Labour & Other Charges Table (Add, Edit & Delete)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Add new labor charge rows, edit amounts, or remove unwanted operational charges.
+              Add new labour charge rows, edit amounts, or remove unwanted operational charges.
             </p>
           </div>
 
           <div className="flex items-center gap-3">
             <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
-              Labor Subtotal: ₹{(quoteData.expenses_total || 0).toLocaleString()}
+              Labour Subtotal: ₹{(quoteData.expenses_total || 0).toLocaleString()}
             </span>
 
             <button
@@ -448,33 +1416,154 @@ export default function Step2Manager({
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-md shadow-amber-500/20 transition hover:scale-[1.02] active:scale-95"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Processing Charge</span>
+              <span>Add Labour Charge</span>
             </button>
           </div>
         </div>
 
-        {/* Form to Add New Processing / Labor Charge */}
+        {/* Form to Add New Processing / Labour Charge */}
         {showAddLaborInput && (
-          <form onSubmit={handleAddCustomLabor} className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 flex flex-col sm:flex-row items-center gap-3 animate-fadeIn">
-            <div className="flex-1 w-full">
+          <form onSubmit={handleAddCustomLabor} className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center gap-3 animate-fadeIn">
+            <div className="flex-1 min-w-[220px]">
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">Charge Type</label>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const prodPreset = PRODUCTION_LABOUR_PRESETS.find(p => p.id === val);
+                    const cncPreset = CNC_CUTTING_THICKNESS_PRESETS.find(p => `cnc_${p.id}` === val || p.id === val);
+                    const opPreset = STANDARD_OPERATIONAL_CHARGES.find(p => p.id === val);
+                    if (prodPreset) {
+                      setNewLaborName(prodPreset.label);
+                      setNewLaborSize(prodPreset.size);
+                      setNewLaborUnit('LS');
+                      setNewLaborRate(String(prodPreset.rate));
+                      const q = parseFloat(newLaborQty) || 1;
+                      setNewLaborAmount(String(q * prodPreset.rate));
+                    } else if (cncPreset) {
+                      setNewLaborName('CNC Cutting Charge');
+                      setNewLaborSize(cncPreset.size);
+                      setNewLaborUnit('Sq.Ft');
+                      setNewLaborRate(String(cncPreset.rate));
+                      const q = parseFloat(newLaborQty) || 1;
+                      setNewLaborAmount(String(q * cncPreset.rate));
+                    } else if (opPreset) {
+                      setNewLaborName(opPreset.name);
+                      setNewLaborSize(opPreset.size || '-');
+                      setNewLaborUnit(opPreset.unit || 'Job');
+                      setNewLaborRate(String(opPreset.rate));
+                      const q = parseFloat(newLaborQty) || 1;
+                      setNewLaborAmount(String(q * opPreset.rate));
+                    }
+                  }}
+                  className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-100/70 dark:bg-amber-900/40 rounded px-1.5 py-0.5 border border-amber-300 dark:border-amber-700 outline-none cursor-pointer"
+                >
+                  <option value="" disabled>⚡ Quick Presets ↓</option>
+                  <optgroup label="Production Labour">
+                    {PRODUCTION_LABOUR_PRESETS.map(p => (
+                      <option key={p.id} value={p.id}>{p.label} (₹{p.rate})</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="CNC Cutting (by Thickness)">
+                    {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
+                      <option key={`cnc_${p.id}`} value={`cnc_${p.id}`}>
+                        CNC Cutting {p.size} (₹{p.rate}/Sq.Ft)
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Operational & Processing">
+                    {STANDARD_OPERATIONAL_CHARGES.map(p => (
+                      <option key={p.id} value={p.id}>{p.name} (₹{p.rate}/{p.unit})</option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
               <input
                 type="text"
                 value={newLaborName}
                 onChange={(e) => setNewLaborName(e.target.value)}
-                placeholder="Charge Title (e.g. Special Crane Lift / Sampling)"
+                placeholder="e.g. Special Crane Lift / Sampling"
                 className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-bold text-slate-900 dark:text-white outline-none"
+                required
               />
             </div>
-            <div className="w-full sm:w-40">
+            <div className="w-28">
+              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Size / Specs</label>
+              <input
+                type="text"
+                value={newLaborSize}
+                onChange={(e) => setNewLaborSize(e.target.value)}
+                placeholder="-"
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none text-center"
+              />
+            </div>
+            <div className="w-24">
+              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Unit</label>
+              <select
+                value={newLaborUnit}
+                onChange={(e) => setNewLaborUnit(e.target.value)}
+                className="w-full px-2 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-bold text-slate-900 dark:text-white outline-none cursor-pointer"
+              >
+                {labourUnitOptions.map(u => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            </div>
+            <div className="w-20">
+              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Quantity</label>
               <input
                 type="number"
+                step="0.5"
+                min="0"
+                value={newLaborQty}
+                onChange={(e) => {
+                  const q = e.target.value;
+                  setNewLaborQty(q);
+                  if (newLaborRate) {
+                    setNewLaborAmount(((parseFloat(q) || 0) * (parseFloat(newLaborRate) || 0)).toFixed(2));
+                  }
+                }}
+                placeholder="1"
+                className="w-full px-2 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none text-center"
+              />
+            </div>
+            <div className="w-28">
+              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Rate (₹)</label>
+              <input
+                type="number"
+                step="1"
+                min="0"
+                value={newLaborRate}
+                onChange={(e) => {
+                  const r = e.target.value;
+                  setNewLaborRate(r);
+                  setNewLaborAmount(((parseFloat(newLaborQty) || 1) * (parseFloat(r) || 0)).toFixed(2));
+                }}
+                placeholder="Rate (₹)"
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none text-right"
+              />
+            </div>
+            <div className="w-28">
+              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Amount (₹)</label>
+              <input
+                type="number"
+                step="1"
+                min="0"
                 value={newLaborAmount}
-                onChange={(e) => setNewLaborAmount(e.target.value)}
+                onChange={(e) => {
+                  const a = e.target.value;
+                  setNewLaborAmount(a);
+                  const q = parseFloat(newLaborQty) || 1;
+                  if (q > 0) {
+                    setNewLaborRate(((parseFloat(a) || 0) / q).toFixed(2));
+                  }
+                }}
                 placeholder="Amount (₹)"
                 className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none text-right"
               />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 pt-5">
               <button type="submit" className="px-4 py-2 rounded-lg bg-amber-500 text-slate-950 font-black text-xs shadow">
                 Save Row
               </button>
@@ -490,46 +1579,443 @@ export default function Step2Manager({
             <thead>
               <tr className="bg-purple-100 dark:bg-slate-950/90 text-purple-950 dark:text-purple-300 uppercase tracking-wider font-extrabold border-b border-purple-200 dark:border-slate-700">
                 <th className="p-3 w-12 text-center">SL NO</th>
-                <th className="p-3">PROCESSING & LABOR CHARGE TYPE</th>
-                <th className="p-3 w-28 text-center">QTY</th>
-                <th className="p-3 w-36 text-right">AMOUNT (₹)</th>
-                <th className="p-3 w-20 text-center">ACTIONS</th>
+                <th className="p-3 min-w-[200px]">LABOUR & CHARGE TYPE</th>
+                <th className="p-3 min-w-[140px]">SIZE / SPECS</th>
+                <th className="p-3 w-24 text-center">UNIT</th>
+                <th className="p-3 w-24 text-center">QUANTITY</th>
+                <th className="p-3 w-28 text-right">RATE (₹)</th>
+                <th className="p-3 w-32 text-right">AMOUNT (₹)</th>
+                <th className="p-3 w-32 min-w-[130px] text-center">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200 font-medium">
               {expenseEntries.length === 0 ? (
                 <tr>
-                  <td colSpan="5" className="p-8 text-center text-slate-400 italic">
-                    No processing charges added yet. Click <span className="text-amber-500 font-bold">"Add Processing Charge"</span> above.
+                  <td colSpan="8" className="p-8 text-center text-slate-400 italic">
+                    No labour charges added yet. Click <span className="text-amber-500 font-bold">"Add Labour Charge"</span> above.
                   </td>
                 </tr>
               ) : (
-                expenseEntries.map(([key, val], idx) => {
-                  const label = defaultExpenseLabels[key] || key.replace(/_/g, ' ').toUpperCase();
+                expenseEntries.map((item, idx) => {
+                  const isProductionLabour = (item.key && item.key.startsWith('production_labour')) || 
+                    item.key === 'labor' ||
+                    (item.name && item.name.toLowerCase().includes('production labour')) ||
+                    (item.name && item.name.toLowerCase().startsWith('labour charge')) ||
+                    (item.name && item.name.toLowerCase().includes('default'));
+
+                  const isCncCutting = !isProductionLabour && (
+                    (item.key && item.key.includes('cnc')) ||
+                    isCncCuttingCharge(item.name)
+                  );
+
+                  const cleanName = (item.name || '').replace(/\s*-\s*₹\d+(\.\d+)?/g, '').trim().toLowerCase();
+                  const cleanSize = (item.size || '').replace(/\s*\(₹\d+(\.\d+)?\)/g, '').trim().toLowerCase();
+
+                  const matchedPreset = isProductionLabour ? PRODUCTION_LABOUR_PRESETS.find(
+                    p => p.label.toLowerCase() === cleanName ||
+                         p.size.toLowerCase() === cleanSize ||
+                         p.size.toLowerCase() === cleanName
+                  ) : null;
+
+                  const matchedCncPreset = isCncCutting ? matchCncPreset(item.size, item.rate) : null;
+
+                  const isDefault = isProductionLabour && !matchedPreset && (
+                    !item.name ||
+                    cleanName === 'labour charge (default)' ||
+                    cleanName === 'production labour' ||
+                    cleanName === 'production labour (default)' ||
+                    cleanName.includes('default')
+                  );
+
                   return (
-                    <tr key={key} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
+                    <tr key={item.key || idx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
                       <td className="p-2.5 text-center font-mono text-slate-500">{idx + 1}</td>
-                      <td className="p-2.5 font-bold text-slate-900 dark:text-white capitalize">{label}</td>
-                      <td className="p-2.5 text-center font-mono">1</td>
+                      
+                      {/* Column 2: LABOUR & CHARGE TYPE */}
+                      <td className="p-2.5 font-bold text-slate-900 dark:text-white">
+                        {isProductionLabour ? (
+                          editingLabourName[item.key] ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={item.name || ''}
+                                onChange={(e) => handleExpenseFieldChange(item.key, 'name', e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-400 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-amber-500/20"
+                                placeholder="Labour Charge Type"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourName(prev => ({ ...prev, [item.key]: false }))}
+                                className="p-1.5 text-slate-400 hover:text-amber-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Switch to Dropdown List"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <select
+                                value={matchedPreset?.id || (isDefault ? 'default' : 'custom')}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === 'custom') {
+                                    setEditingLabourName(prev => ({ ...prev, [item.key]: true }));
+                                  } else if (val === 'default') {
+                                    handleExpenseMultipleFieldsChange(item.key, {
+                                      name: 'Labour Charge (Default)',
+                                      size: '-',
+                                      rate: 0
+                                    });
+                                  } else {
+                                    const preset = PRODUCTION_LABOUR_PRESETS.find(p => p.id === val);
+                                    if (preset) {
+                                      handleExpenseMultipleFieldsChange(item.key, {
+                                        name: preset.label,
+                                        size: preset.size,
+                                        rate: preset.rate
+                                      });
+                                    }
+                                  }
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-600 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-amber-500/20 cursor-pointer shadow-sm"
+                              >
+                                <option value="default">Labour Charge (Default)</option>
+                                {PRODUCTION_LABOUR_PRESETS.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.label}
+                                  </option>
+                                ))}
+                                <option value="custom">✏️ Custom / Type Other Name...</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourName(prev => ({ ...prev, [item.key]: true }))}
+                                className="p-1.5 text-slate-400 hover:text-amber-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Edit Name Directly"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )
+                        ) : isCncCutting ? (
+                          editingLabourName[item.key] ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={item.name || ''}
+                                onChange={(e) => handleExpenseFieldChange(item.key, 'name', e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-400 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500/20"
+                                placeholder="CNC Charge Name"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourName(prev => ({ ...prev, [item.key]: false }))}
+                                className="p-1.5 text-slate-400 hover:text-sky-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Switch to Dropdown List"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <select
+                                value={matchedCncPreset?.id || (item.name === 'CNC Cutting Charge' ? 'default' : 'custom')}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === 'custom') {
+                                    setEditingLabourName(prev => ({ ...prev, [item.key]: true }));
+                                  } else if (val === 'default') {
+                                    handleExpenseMultipleFieldsChange(item.key, {
+                                      name: 'CNC Cutting Charge',
+                                      size: '3 mm',
+                                      rate: 15,
+                                      unit: 'Sq.Ft'
+                                    });
+                                  } else {
+                                    const preset = CNC_CUTTING_THICKNESS_PRESETS.find(p => p.id === val);
+                                    if (preset) {
+                                      handleExpenseMultipleFieldsChange(item.key, {
+                                        name: 'CNC Cutting Charge',
+                                        size: preset.size,
+                                        rate: preset.rate,
+                                        unit: 'Sq.Ft'
+                                      });
+                                    }
+                                  }
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-400 dark:border-sky-600 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500/20 cursor-pointer shadow-sm"
+                              >
+                                <option value="default">CNC Cutting Charge (Standard)</option>
+                                {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    CNC Cutting - {p.size} (₹{p.rate}/Sq.Ft)
+                                  </option>
+                                ))}
+                                <option value="custom">✏️ Custom / Type Other Name...</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourName(prev => ({ ...prev, [item.key]: true }))}
+                                className="p-1.5 text-slate-400 hover:text-sky-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Edit Name Directly"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )
+                        ) : (
+                          <input
+                            type="text"
+                            value={item.name || ''}
+                            onChange={(e) => handleExpenseFieldChange(item.key, 'name', e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-amber-500"
+                          />
+                        )}
+                      </td>
+
+                      {/* Column 3: SIZE / SPECS */}
+                      <td className="p-2.5">
+                        {isProductionLabour ? (
+                          editingLabourSize[item.key] ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={item.size !== undefined ? item.size : '-'}
+                                onChange={(e) => handleExpenseFieldChange(item.key, 'size', e.target.value)}
+                                placeholder="-"
+                                className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-400 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-amber-500/20"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourSize(prev => ({ ...prev, [item.key]: false }))}
+                                className="p-1.5 text-slate-400 hover:text-amber-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Switch to Size Dropdown"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <select
+                                value={matchedPreset?.id || (item.size === '-' || !item.size ? 'none' : 'custom')}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === 'custom') {
+                                    setEditingLabourSize(prev => ({ ...prev, [item.key]: true }));
+                                  } else if (val === 'none') {
+                                    handleExpenseMultipleFieldsChange(item.key, {
+                                      name: 'Labour Charge (Default)',
+                                      size: '-',
+                                      rate: 0
+                                    });
+                                  } else {
+                                    const preset = PRODUCTION_LABOUR_PRESETS.find(p => p.id === val);
+                                    if (preset) {
+                                      handleExpenseMultipleFieldsChange(item.key, {
+                                        name: preset.label,
+                                        size: preset.size,
+                                        rate: preset.rate
+                                      });
+                                    }
+                                  }
+                                }}
+                                className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-600 text-center font-mono text-xs font-semibold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-amber-500/20 cursor-pointer shadow-sm"
+                              >
+                                <option value="none">- Select Size -</option>
+                                {PRODUCTION_LABOUR_PRESETS.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.size}
+                                  </option>
+                                ))}
+                                <option value="custom">✏️ Custom Specs...</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourSize(prev => ({ ...prev, [item.key]: true }))}
+                                className="p-1.5 text-slate-400 hover:text-amber-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Edit Specs Directly"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )
+                        ) : isCncCutting ? (
+                          editingLabourSize[item.key] ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={item.size !== undefined ? item.size : '3 mm'}
+                                onChange={(e) => handleExpenseFieldChange(item.key, 'size', e.target.value)}
+                                placeholder="Thickness (e.g. 3 mm)"
+                                className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-400 text-center font-mono text-xs outline-none focus:ring-2 focus:ring-sky-500/20"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourSize(prev => ({ ...prev, [item.key]: false }))}
+                                className="p-1.5 text-slate-400 hover:text-sky-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Switch to Thickness Dropdown"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <select
+                                value={matchedCncPreset?.id || (item.size === '-' || !item.size ? 'none' : 'custom')}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === 'custom') {
+                                    setEditingLabourSize(prev => ({ ...prev, [item.key]: true }));
+                                  } else if (val === 'none') {
+                                    handleExpenseMultipleFieldsChange(item.key, {
+                                      size: '-',
+                                      rate: 15,
+                                      unit: 'Sq.Ft'
+                                    });
+                                  } else {
+                                    const preset = CNC_CUTTING_THICKNESS_PRESETS.find(p => p.id === val);
+                                    if (preset) {
+                                      handleExpenseMultipleFieldsChange(item.key, {
+                                        size: preset.size,
+                                        rate: preset.rate,
+                                        unit: 'Sq.Ft'
+                                      });
+                                    }
+                                  }
+                                }}
+                                className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-400 dark:border-sky-600 text-center font-mono text-xs font-semibold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-sky-500/20 cursor-pointer shadow-sm"
+                              >
+                                <option value="none">- Select Thickness -</option>
+                                {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.size} (₹{p.rate}/Sq.Ft)
+                                  </option>
+                                ))}
+                                <option value="custom">✏️ Custom Thickness...</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLabourSize(prev => ({ ...prev, [item.key]: true }))}
+                                className="p-1.5 text-slate-400 hover:text-sky-500 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                                title="Edit Thickness Directly"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )
+                        ) : (
+                          <input
+                            type="text"
+                            value={item.size !== undefined ? item.size : '-'}
+                            onChange={(e) => handleExpenseFieldChange(item.key, 'size', e.target.value)}
+                            placeholder="-"
+                            className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs outline-none focus:border-amber-500"
+                          />
+                        )}
+                      </td>
+
+                      {/* Column 4: UNIT */}
+                      <td className="p-2.5 text-center">
+                        <select
+                          value={item.unit || (isCncCutting ? 'Sq.Ft' : (defaultExpenseUnits[item.key] || 'Job'))}
+                          onChange={(e) => handleExpenseFieldChange(item.key, 'unit', e.target.value)}
+                          className="w-full px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
+                        >
+                          {labourUnitOptions.map(u => (
+                            <option key={u} value={u}>{u}</option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* Column 5: QUANTITY */}
+                      <td className="p-2.5 text-center">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={item.qty !== undefined && item.qty !== null && item.qty !== '' && item.qty !== 0 ? item.qty : ''}
+                          onChange={(e) => handleExpenseFieldChange(item.key, 'qty', e.target.value)}
+                          placeholder="0"
+                          className="w-full px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-bold font-mono text-center text-xs outline-none focus:border-amber-500"
+                        />
+                      </td>
+
+                      {/* Column 6: RATE (₹) */}
                       <td className="p-2.5">
                         <input
                           type="number"
-                          step="10"
+                          step="1"
                           min="0"
-                          value={val !== undefined ? val : ''}
-                          onChange={(e) => handleExpenseAmountChange(key, e.target.value)}
+                          value={item.rate !== undefined ? item.rate : ''}
+                          onChange={(e) => handleExpenseFieldChange(item.key, 'rate', e.target.value)}
                           placeholder="0"
-                          className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-right font-mono font-bold text-slate-900 dark:text-white text-xs outline-none focus:border-amber-500"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-right font-mono font-bold text-slate-900 dark:text-white text-xs outline-none focus:border-amber-500"
                         />
                       </td>
+
+                      {/* Column 7: AMOUNT (₹) */}
+                      <td className="p-2.5">
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          value={item.amount !== undefined ? item.amount : ''}
+                          onChange={(e) => handleExpenseFieldChange(item.key, 'amount', e.target.value)}
+                          placeholder="0"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-slate-900 border border-amber-400 text-right font-mono font-bold text-amber-700 dark:text-amber-300 text-xs outline-none focus:border-amber-500"
+                        />
+                      </td>
+
+                      {/* Column 8: ACTIONS */}
                       <td className="p-2.5 text-center">
-                        <button
-                          onClick={() => handleDeleteLaborRow(key)}
-                          className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
-                          title="Delete Charge Row"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center justify-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveLaborRow(idx, 'up')}
+                            disabled={idx === 0}
+                            className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                            title="Move Charge Up"
+                          >
+                            <MoveUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveLaborRow(idx, 'down')}
+                            disabled={idx === expenseEntries.length - 1}
+                            className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                            title="Move Charge Down"
+                          >
+                            <MoveDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleInsertLaborRowBelow(idx)}
+                            className="p-1 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                            title="Insert New Charge Just Below"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateLaborRow(idx)}
+                            className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition"
+                            title="Duplicate Charge"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLaborRow(item.key)}
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
+                            title="Delete Charge Row"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -537,9 +2023,9 @@ export default function Step2Manager({
               )}
 
               <tr className="bg-amber-100 dark:bg-amber-950/40 font-black text-slate-900 dark:text-amber-200">
-                <td colSpan="3" className="p-3 text-right uppercase text-xs">PROCESSING & LABOR SUB-TOTAL:</td>
+                <td colSpan="6" className="p-3 text-right uppercase text-xs">LABOUR & CHARGES SUB-TOTAL:</td>
                 <td className="p-3 text-right font-mono text-base text-amber-700 dark:text-amber-300">
-                  ₹{(quoteData.expenses_total || 0).toLocaleString()}
+                  ₹{(currentProduct.expenses_total || 0).toLocaleString()}
                 </td>
                 <td className="p-3"></td>
               </tr>
@@ -548,135 +2034,12 @@ export default function Step2Manager({
         </div>
       </div>
 
-      {/* 4. SECONDARY SUBSTRUCTURE FRAME TABLE (WITH ADD, EDIT, DELETE) */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Layers className="w-5 h-5 text-amber-500" />
-              3. Substructure, Steel Frame & Civil Works Rates (Add, Edit & Delete)
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Add structural frame rows, edit specifications, rates, or remove items.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
-              Frame Total: ₹{(quoteData.frame_total || 0).toLocaleString()}
-            </span>
-
-            <button
-              onClick={handleAddFrameRow}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-md shadow-amber-500/20 transition hover:scale-[1.02] active:scale-95"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Frame Item</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-amber-100 dark:bg-slate-950/90 text-amber-950 dark:text-amber-300 uppercase tracking-wider font-extrabold border-b border-amber-200 dark:border-slate-700">
-                <th className="p-3 w-12 text-center">#</th>
-                <th className="p-3 min-w-[180px]">STRUCTURAL ITEM</th>
-                <th className="p-3">DETAILS</th>
-                <th className="p-3 w-20 text-center">QTY</th>
-                <th className="p-3 w-20 text-center">UNIT</th>
-                <th className="p-3 w-28 text-right">RATE (₹)</th>
-                <th className="p-3 w-32 text-right">AMOUNT (₹)</th>
-                <th className="p-3 w-20 text-center">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200 font-medium">
-              {(!quoteData.frame_items || quoteData.frame_items.length === 0) ? (
-                <tr>
-                  <td colSpan="8" className="p-8 text-center text-slate-400 italic">
-                    No substructure frame items added yet.
-                  </td>
-                </tr>
-              ) : (
-                quoteData.frame_items.map((fItem, fIdx) => (
-                  <tr key={fIdx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40">
-                    <td className="p-2 text-center font-mono text-slate-500">{fIdx + 1}</td>
-                    <td className="p-2">
-                      <input
-                        type="text"
-                        value={fItem.name || ''}
-                        onChange={(e) => handleFrameChange(fIdx, 'name', e.target.value)}
-                        placeholder="Frame Item Name"
-                        className="w-full px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 text-xs font-bold text-slate-900 dark:text-white outline-none"
-                      />
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="text"
-                        value={fItem.description || ''}
-                        onChange={(e) => handleFrameChange(fIdx, 'description', e.target.value)}
-                        placeholder="Details / Specs"
-                        className="w-full px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 text-xs text-slate-800 dark:text-slate-200 outline-none"
-                      />
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={fItem.sqft !== undefined ? fItem.sqft : ''}
-                        onChange={(e) => handleFrameChange(fIdx, 'sqft', e.target.value)}
-                        className="w-full px-1.5 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 text-center font-mono font-bold text-xs outline-none"
-                      />
-                    </td>
-                    <td className="p-2 text-center">
-                      <select
-                        value={fItem.unit || 'SQFT'}
-                        onChange={(e) => handleFrameChange(fIdx, 'unit', e.target.value)}
-                        className="px-1 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 text-xs outline-none"
-                      >
-                        <option value="SQFT">SQFT</option>
-                        <option value="PCS">PCS</option>
-                        <option value="Meter">Meter</option>
-                        <option value="RFT">RFT</option>
-                        <option value="JOB">JOB</option>
-                      </select>
-                    </td>
-                    <td className="p-2">
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0"
-                        value={fItem.rate !== undefined ? fItem.rate : ''}
-                        onChange={(e) => handleFrameChange(fIdx, 'rate', e.target.value)}
-                        className="w-full px-2 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-300 text-right font-mono font-bold text-xs outline-none"
-                      />
-                    </td>
-                    <td className="p-2 text-right font-mono font-bold text-slate-900 dark:text-white text-sm">
-                      ₹{(fItem.total || 0).toLocaleString()}
-                    </td>
-                    <td className="p-2 text-center">
-                      <button
-                        onClick={() => handleDeleteFrameRow(fIdx)}
-                        className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
-                        title="Delete Frame Item"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* 5. SERVICE MARGIN & PROFIT CONTROLS */}
+      {/* 3. SERVICE MARGIN & PROFIT CONTROLS */}
       <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-6">
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-700">
           <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Sliders className="w-5 h-5 text-amber-500" />
-            4. Service Charge / Margin (%) & Profit Calculation
+            3. Service Charge / Margin (%) & Profit Calculation
           </h3>
           <span className="text-xs font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-full border border-teal-500/20">
             Default Margin: 40%
@@ -686,29 +2049,67 @@ export default function Step2Manager({
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Margin Percentage:</span>
-            <span className="text-lg font-black font-mono text-amber-500">{marginPercent}%</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min="0"
+                max="500"
+                step="0.5"
+                value={marginPercent !== undefined ? marginPercent : 40}
+                onChange={(e) => handleMarginPercentChange(e.target.value)}
+                className="w-20 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-amber-500/60 text-base font-black font-mono text-amber-500 text-right outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400"
+              />
+              <span className="text-sm font-black font-mono text-amber-500">%</span>
+            </div>
           </div>
 
-          <div className="relative pt-2 pb-6">
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              value={marginPercent}
-              onChange={(e) => handleMarginPercentChange(e.target.value)}
-              className="w-full h-3 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
-            />
+          <div className="space-y-2">
+            <div className="relative pt-2 pb-5">
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={Math.min(100, Math.max(0, marginPercent || 0))}
+                onChange={(e) => handleMarginPercentChange(e.target.value)}
+                className="w-full h-3 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-500"
+              />
 
-            <div className="flex justify-between text-[11px] font-bold font-mono text-slate-500 dark:text-slate-400 px-1 mt-2">
-              {[0, 25, 50, 75, 100].map(tick => (
+              {/* Mathematically Accurate Scale Marks aligned to exact percentage */}
+              <div className="relative w-full h-4 mt-1">
+                {[0, 20, 40, 60, 80, 100].map(tick => (
+                  <div
+                    key={tick}
+                    style={{ left: `${tick}%` }}
+                    className="absolute -translate-x-1/2 flex flex-col items-center cursor-pointer select-none"
+                    onClick={() => handleMarginPercentChange(tick)}
+                  >
+                    <div className={`w-0.5 h-1.5 ${Math.round(marginPercent) === tick ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'}`} />
+                    <span className={`text-[10px] font-mono font-bold ${Math.round(marginPercent) === tick ? 'text-amber-500 font-black scale-110' : 'text-slate-400 dark:text-slate-500 hover:text-slate-700'}`}>
+                      {tick}%
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Quick 1-Click Margin Preset Pills */}
+            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+              <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 mr-1">
+                Quick Presets:
+              </span>
+              {[0, 15, 25, 35, 40, 50, 75, 100].map(p => (
                 <button
-                  key={tick}
+                  key={p}
                   type="button"
-                  onClick={() => handleMarginPercentChange(tick)}
-                  className={`hover:text-amber-500 transition ${marginPercent === tick ? 'text-amber-500 font-extrabold scale-110' : ''}`}
+                  onClick={() => handleMarginPercentChange(p)}
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono font-bold transition ${
+                    marginPercent === p
+                      ? 'bg-amber-500 text-slate-950 font-black shadow-sm scale-105 ring-1 ring-amber-400'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-amber-500/20 hover:text-amber-600 dark:hover:text-amber-400'
+                  }`}
                 >
-                  {tick}%
+                  {p}%
                 </button>
               ))}
             </div>
@@ -721,58 +2122,74 @@ export default function Step2Manager({
               </label>
               <input
                 type="number"
+                step="any"
                 value={marginAmount !== undefined ? marginAmount : ''}
                 onChange={(e) => handleMarginAmountChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-amber-500/50 text-xs font-mono font-bold text-amber-600 dark:text-amber-400 outline-none"
+                placeholder="₹ Amount"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-amber-500/50 text-xs font-mono font-bold text-amber-600 dark:text-amber-400 outline-none focus:border-amber-400"
               />
+            </div>
+            <div className="bg-slate-50 dark:bg-slate-900/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between text-[11px]">
+              <div>
+                <span className="text-slate-500 block text-[10px]">Design & Transport ({((marginPercent || 0) * (15 / 40)).toFixed(1)}%):</span>
+                <span className="font-mono font-bold text-slate-800 dark:text-slate-200">₹{(currentProduct.design_transport_amount || 0).toLocaleString()}</span>
+              </div>
+              <div className="text-right">
+                <span className="text-slate-500 block text-[10px]">Service Charge ({((marginPercent || 0) - ((marginPercent || 0) * (15 / 40))).toFixed(1)}%):</span>
+                <span className="font-mono font-bold text-teal-600 dark:text-teal-400">₹{(currentProduct.service_charge_amount || 0).toLocaleString()}</span>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                GST Tax Percentage (%)
-              </label>
-              <input
-                type="number"
-                value={taxPercent}
-                onChange={(e) => handleTaxPercentChange(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-sky-500/50 text-xs font-mono font-bold text-sky-600 dark:text-sky-400 outline-none"
-              />
-            </div>
           </div>
         </div>
       </div>
 
-      {/* 6. FINANCIAL SUMMARY CARDS */}
-      <div className="p-6 rounded-2xl bg-slate-900 text-white border-2 border-teal-500 shadow-xl space-y-4">
-        <h3 className="text-xs uppercase font-extrabold tracking-widest text-teal-400 border-b border-slate-800 pb-2">
-          Financial Estimation Summary
-        </h3>
+      {/* 6. FINANCIAL ESTIMATION SUMMARY */}
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-2 border-teal-500 shadow-lg space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+          <h3 className="text-xs uppercase font-extrabold tracking-widest text-teal-700 dark:text-teal-400">
+            Financial Estimation Summary — <span className="text-slate-900 dark:text-white font-black">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
+          </h3>
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            Product {activeIndex + 1} of {products.length}
+          </span>
+        </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-xs items-center">
           <div>
-            <span className="text-slate-400 block text-[11px]">Subtotal (Materials + Labor):</span>
-            <span className="text-base font-extrabold font-mono text-white mt-0.5 block">₹{subtotal.toLocaleString()}</span>
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Active Product Subtotal:</span>
+            <span className="text-base font-extrabold font-mono text-slate-900 dark:text-white mt-0.5 block">₹{(currentProduct.subtotal || 0).toLocaleString()}</span>
           </div>
 
           <div>
-            <span className="text-slate-400 block text-[11px]">Margin Amount ({marginPercent}%):</span>
-            <span className="text-base font-extrabold font-mono text-amber-400 mt-0.5 block">₹{marginAmount.toLocaleString()}</span>
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Active Margin ({currentProduct.profit_percent || 40}%):</span>
+            <span className="text-base font-extrabold font-mono text-amber-600 dark:text-amber-400 mt-0.5 block">₹{(currentProduct.profit_amount || 0).toLocaleString()}</span>
           </div>
 
           <div>
-            <span className="text-slate-400 block text-[11px]">GST Tax ({taxPercent}%):</span>
-            <span className="text-base font-extrabold font-mono text-sky-400 mt-0.5 block">₹{taxAmount.toLocaleString()}</span>
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">This Product Quoted LS:</span>
+            <span className="text-xl font-black font-mono text-teal-600 dark:text-teal-400 mt-0.5 block">₹{(currentProduct.rounded_total || 0).toLocaleString()}</span>
           </div>
 
-          <div>
-            <span className="text-slate-400 block text-[11px]">FINAL ROUNDED TOTAL:</span>
-            <span className="text-2xl font-black font-mono text-emerald-400 mt-0.5 block">₹{roundedTotal.toLocaleString()}</span>
+          <div className="col-span-2 bg-gradient-to-r from-teal-50 to-emerald-50 dark:from-slate-900 dark:to-slate-950 p-3 rounded-xl border border-teal-200 dark:border-teal-500/40 text-center shadow-sm">
+            <span className="text-teal-700 dark:text-teal-300 block text-[10px] font-bold uppercase tracking-wider">
+              ALL PRODUCTS COMBINED TOTAL ({products.length} Products):
+            </span>
+            <span className="text-2xl font-black font-mono text-emerald-700 dark:text-emerald-400 mt-0.5 block">
+              ₹{(quoteData.rounded_total || 0).toLocaleString()}
+            </span>
           </div>
         </div>
       </div>
+
+      {vaultSuccessMsg && (
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold text-center animate-fadeIn">
+          {vaultSuccessMsg}
+        </div>
+      )}
 
       {/* BOTTOM NAVIGATION */}
-      <div className="flex items-center justify-between pt-4 no-print">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 no-print">
         <button
           onClick={onPrevStep}
           className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 font-semibold text-xs transition"
@@ -781,13 +2198,25 @@ export default function Step2Manager({
           <span>Back to Designer Section (Step 1)</span>
         </button>
 
-        <button
-          onClick={handleForwardToFrontOffice}
-          className="flex items-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.02] active:scale-95"
-        >
-          <Send className="w-5 h-5" />
-          <span>Forward to Front Office for Quotation</span>
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={handleSaveToVault}
+            disabled={savingVault}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-bold text-xs shadow-sm transition active:scale-95 disabled:opacity-50"
+          >
+            <FolderArchive className="w-4 h-4 text-amber-500" />
+            <span>{savingVault ? 'Saving to Vault...' : 'Save to Vault'}</span>
+          </button>
+
+          <button
+            onClick={handleForwardToFrontOffice}
+            className="flex items-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.02] active:scale-95"
+          >
+            <Send className="w-5 h-5" />
+            <span>Forward to Front Office for Quotation</span>
+          </button>
+        </div>
+      </div>
       </div>
     </div>
   );
