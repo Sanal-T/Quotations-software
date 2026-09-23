@@ -245,6 +245,67 @@ export default function Step2Manager({
     ];
   }, [structureMaterialsList]);
 
+  // Group square pipes by profile type (e.g. Squire Pipe 1/2", Squire Pipe 3/4", Squire Pipe 1", etc.)
+  const squirePipeGroups = useMemo(() => {
+    const list = (structureMaterialsList && structureMaterialsList.length > 0)
+      ? structureMaterialsList
+      : squirePipeOptions.map(p => ({
+          id: p.id || p.name,
+          item: p.item,
+          unit: p.gauge,
+          kg: p.kg,
+          rate: p.default_rate || 0
+        }));
+
+    const groups = {};
+    list.forEach(m => {
+      const groupName = m.item || 'Squire Pipe';
+      if (!groups[groupName]) {
+        groups[groupName] = [];
+      }
+      const label = `${m.unit || m.gauge || ''}${m.kg ? ` (${m.kg} KG)` : ''}`.trim();
+      const fullName = `${groupName} - ${label}`;
+      groups[groupName].push({
+        id: m.id || `${groupName}_${m.unit}_${m.kg}`,
+        groupName,
+        label,
+        gauge: m.unit || m.gauge || '',
+        kg: m.kg,
+        fullName,
+        rate: m.rate !== undefined ? m.rate : (m.default_rate || 0)
+      });
+    });
+    return groups;
+  }, [structureMaterialsList, squirePipeOptions]);
+
+  const findSelectedSquirePipe = (name, description) => {
+    if (!name || name === 'Squire Pipe') return '';
+    const cleanName = (name || '').trim().toLowerCase();
+    const cleanDesc = (description || '').trim().toLowerCase();
+
+    // 1. Exact full name match
+    const exact = squirePipeOptions.find(p => p.name && p.name.trim().toLowerCase() === cleanName);
+    if (exact) return String(exact.id);
+
+    // 2. Exact item and description/gauge match
+    const matchItemAndGauge = squirePipeOptions.find(p => {
+      const pItem = (p.item || '').toLowerCase();
+      const pGauge = (p.gauge || '').toLowerCase();
+      return (pItem === cleanName || cleanName.includes(pItem)) &&
+             (cleanDesc && pGauge && cleanDesc.includes(pGauge));
+    });
+    if (matchItemAndGauge) return String(matchItemAndGauge.id);
+
+    // 3. Match if item name contains both profile and gauge
+    const partialMatch = squirePipeOptions.find(p => {
+      return p.name && (
+        p.name.toLowerCase().includes(cleanName) ||
+        cleanName.includes(p.name.toLowerCase())
+      );
+    });
+    return partialMatch ? String(partialMatch.id) : '';
+  };
+
   const isFrameIncluded = currentProduct.include_frame !== undefined
     ? Boolean(currentProduct.include_frame)
     : (quoteData.include_frame !== undefined ? Boolean(quoteData.include_frame) : false);
@@ -1667,6 +1728,50 @@ export default function Step2Manager({
                           placeholder="Select Squire Pipe (e.g. 1.5&quot; 16g)"
                           className="w-full text-xs font-bold"
                         />
+
+                        {/* Custom Grouped Dropdown for Squire Pipes */}
+                        <div className="mt-1 flex items-center gap-1 bg-indigo-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-indigo-500/40">
+                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">Profile:</span>
+                          <select
+                            value={findSelectedSquirePipe(item.name, item.description)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              const opt = squirePipeOptions.find(p => String(p.id) === String(val));
+                              if (opt) {
+                                const updated = [...currentFrameItems];
+                                const curr = { ...updated[idx] };
+                                curr.name = opt.name;
+                                curr.description = `${opt.gauge || ''} (${opt.kg ? `${opt.kg} KG` : ''})`.trim();
+                                curr.gauge = opt.gauge || '';
+                                curr.kg = opt.kg;
+                                if ((!curr.rate || curr.rate === 0) && opt.default_rate > 0) {
+                                  curr.rate = opt.default_rate;
+                                }
+                                if (!curr.unit) {
+                                  curr.unit = 'nos';
+                                }
+                                const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+                                const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
+                                curr.total = Number((qty * r).toFixed(2));
+                                updated[idx] = curr;
+                                updateQuoteData({ frame_items: updated });
+                              }
+                            }}
+                            className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                            title="Select Squire Pipe Profile & Gauge"
+                          >
+                            <option value="">-- Select Profile & Gauge --</option>
+                            {Object.entries(squirePipeGroups).map(([groupName, groupItems]) => (
+                              <optgroup key={groupName} label={groupName}>
+                                {groupItems.map(p => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.fullName}{p.rate > 0 ? ` (₹${p.rate})` : ''}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </div>
                       </td>
 
                       {/* SIZE / SPECS / GAUGE */}
