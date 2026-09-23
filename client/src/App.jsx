@@ -214,7 +214,7 @@ function MainAppContent() {
         let prodChanged = false;
 
         const prodFields = [
-          'material_items', 'expenses', 'images', 'frame_items',
+          'material_items', 'expenses', 'images', 'frame_items', 'include_frame',
           'profit_percent', 'profit_amount', '_lastProfitEdit',
           'design_transport_percent', 'service_charge_percent',
           'design_transport_amount', 'service_charge_amount', '_lastOverheadEdit',

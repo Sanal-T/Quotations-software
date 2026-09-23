@@ -29,7 +29,9 @@ import {
   Lock,
   Unlock,
   MoveUp,
-  MoveDown
+  MoveDown,
+  Grid,
+  Box
 } from 'lucide-react';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
@@ -203,6 +205,49 @@ export default function Step2Manager({
     const defaults = ['SQFT', 'Sq.Ft', 'nos', 'PCS', 'PC', 'Mtr', 'Meter', 'Roll', 'Sq.Mtr', 'Kg', 'pkt', 'LS', 'Ft', 'Ltr', 'Box', 'Set', 'RFT', 'Tube', 'Bottle'];
     return Array.from(new Set([...catalogUnits, ...defaults]));
   }, [materialsList]);
+
+  // Structure & Frame Materials List (55 MS Square Pipe profiles)
+  const [structureMaterialsList, setStructureMaterialsList] = useState([]);
+  useEffect(() => {
+    axios.get('/api/materials/structure')
+      .then(res => setStructureMaterialsList(res.data || []))
+      .catch(err => console.error('Error fetching structure materials in Step2:', err));
+  }, []);
+
+  const squirePipeOptions = useMemo(() => {
+    if (structureMaterialsList && structureMaterialsList.length > 0) {
+      return structureMaterialsList.map(m => ({
+        id: m.id,
+        name: `${m.item} - ${m.unit}${m.kg ? ` (${m.kg} KG)` : ''}`,
+        item: m.item,
+        gauge: m.unit,
+        kg: m.kg,
+        default_rate: m.default_rate !== undefined ? m.default_rate : (m.rate || 0),
+        unit: 'nos',
+        category: 'Square Pipe'
+      }));
+    }
+    return [
+      { name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', item: 'Squire Pipe 1/2"', gauge: '14 Gauge', kg: 5.5, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1/2" - 16 Gauge (4.0 KG)', item: 'Squire Pipe 1/2"', gauge: '16 Gauge', kg: 4.0, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', item: 'Squire Pipe 1/2"', gauge: '18 Gauge', kg: 3.2, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 3/4"', gauge: '14 Gauge', kg: 7.2, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3/4" - 16 Gauge (5.0 KG)', item: 'Squire Pipe 3/4"', gauge: '16 Gauge', kg: 5.0, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 1"', gauge: '14 Gauge', kg: 7.2, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', item: 'Squire Pipe 1"', gauge: '18 Gauge', kg: 5.5, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1.25" - 16 Gauge (7.4 KG)', item: 'Squire Pipe 1.1/4"', gauge: '16 Gauge', kg: 7.4, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1.5" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 1.5"', gauge: '16 Gauge', kg: 9.6, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 2" - 16 Gauge (12.8 KG)', item: 'Squire Pipe 2"', gauge: '16 Gauge', kg: 12.8, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 2" x 1" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 2" x 1"', gauge: '16 Gauge', kg: 9.6, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3" x 1.5" - 16 Gauge (15.4 KG)', item: 'Squire Pipe 3" X 1.5"', gauge: '16 Gauge', kg: 15.4, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 4" x 2" - 14 Gauge (24.8 KG)', item: 'Squire Pipe 4" x 2"', gauge: '14 Gauge', kg: 24.8, default_rate: 85, unit: 'nos', category: 'Square Pipe' }
+    ];
+  }, [structureMaterialsList]);
+
+  const isFrameIncluded = currentProduct.include_frame !== undefined
+    ? Boolean(currentProduct.include_frame)
+    : (quoteData.include_frame !== undefined ? Boolean(quoteData.include_frame) : false);
 
   // 1. MAIN MATERIAL ITEM HANDLERS (ADD, EDIT, DELETE)
   const handleMaterialChange = (index, field, value) => {
@@ -587,34 +632,139 @@ export default function Step2Manager({
     updateQuoteData({ expenses: entries });
   };
 
-  // 3. SUBSTRUCTURE FRAME ITEM HANDLERS (ADD, EDIT, DELETE)
+  // 2. STRUCTURE & FRAME MATERIALS HANDLERS (TOGGLE, ADD, EDIT, DELETE, REORDER)
+  const handleToggleIncludeFrame = (enabled) => {
+    if (enabled) {
+      if (currentFrameItems.length === 0) {
+        const defaultPipe = (structureMaterialsList && structureMaterialsList.length > 0)
+          ? structureMaterialsList[0]
+          : { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 85 };
+        const initialRow = {
+          id: Date.now(),
+          name: defaultPipe.item || 'Squire Pipe 1"',
+          description: `${defaultPipe.unit || defaultPipe.gauge || '16 Gauge'} (${defaultPipe.kg ? `${defaultPipe.kg} KG` : ''})`.trim(),
+          gauge: defaultPipe.unit || defaultPipe.gauge || '16 Gauge',
+          kg: defaultPipe.kg || 6.3,
+          unit: 'nos',
+          sqft: 1,
+          rate: defaultPipe.default_rate || defaultPipe.rate || 85,
+          total: (1 * (defaultPipe.default_rate || defaultPipe.rate || 85))
+        };
+        updateQuoteData({ include_frame: true, frame_items: [initialRow] });
+      } else {
+        updateQuoteData({ include_frame: true });
+      }
+    } else {
+      updateQuoteData({ include_frame: false });
+    }
+  };
+
   const handleFrameChange = (index, field, value) => {
     const updated = [...currentFrameItems];
-    const item = { ...updated[index], [field]: value };
-    const qty = parseFloat(item.sqft) || 1;
-    const rate = parseFloat(item.rate) || 0;
-    item.total = Number((qty * rate).toFixed(2));
-    updated[index] = item;
+    const currentItem = { ...updated[index], [field]: value };
+
+    if (field === 'name') {
+      const matched = squirePipeOptions.find(p => 
+        (p.name && p.name.toLowerCase() === value.toLowerCase()) || 
+        (p.item && p.item.toLowerCase() === value.toLowerCase())
+      );
+      if (matched) {
+        currentItem.name = matched.item || value;
+        currentItem.gauge = matched.gauge || currentItem.gauge || '';
+        currentItem.kg = matched.kg !== undefined ? matched.kg : currentItem.kg;
+        currentItem.description = `${matched.gauge || ''} (${matched.kg ? `${matched.kg} KG` : ''})`.trim();
+        if ((!currentItem.rate || currentItem.rate === 0) && matched.default_rate > 0) {
+          currentItem.rate = matched.default_rate;
+        }
+        if (!currentItem.unit) {
+          currentItem.unit = 'nos';
+        }
+      }
+    }
+
+    const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
+    const rate = (currentItem.rate !== '' && currentItem.rate !== undefined && currentItem.rate !== null) ? (parseFloat(currentItem.rate) || 0) : 0;
+    currentItem.total = Number((qty * rate).toFixed(2));
+    updated[index] = currentItem;
     updateQuoteData({ frame_items: updated });
   };
 
-  const handleAddFrameRow = () => {
+  const handleAddFramePipeRow = (pipeOption) => {
+    const pipe = pipeOption || (structureMaterialsList && structureMaterialsList.length > 0 ? structureMaterialsList[0] : null) || { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 85 };
     const newItem = {
       id: Date.now(),
-      name: 'ACP base ER 130 solid gray',
-      description: '144" x 48"',
-      width: 12,
-      height: 4,
-      sqft: 48,
-      unit: 'SQFT',
-      rate: 125,
-      total: 6000
+      name: pipe.item || 'Squire Pipe 1"',
+      description: `${pipe.unit || pipe.gauge || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
+      gauge: pipe.unit || pipe.gauge || '16 Gauge',
+      kg: pipe.kg || 6.3,
+      unit: 'nos',
+      sqft: 1,
+      rate: pipe.default_rate || pipe.rate || 85,
+      total: (1 * (pipe.default_rate || pipe.rate || 85))
     };
-    updateQuoteData({ frame_items: [...currentFrameItems, newItem] });
+    updateQuoteData({
+      include_frame: true,
+      frame_items: [...currentFrameItems, newItem]
+    });
+  };
+
+  const handleAddCustomFrameRow = () => {
+    const newItem = {
+      id: Date.now(),
+      name: '',
+      description: '',
+      gauge: '-',
+      kg: '',
+      unit: 'nos',
+      sqft: 1,
+      rate: 0,
+      total: 0
+    };
+    updateQuoteData({
+      include_frame: true,
+      frame_items: [...currentFrameItems, newItem]
+    });
   };
 
   const handleDeleteFrameRow = (index) => {
     const updated = currentFrameItems.filter((_, i) => i !== index);
+    updateQuoteData({ frame_items: updated });
+  };
+
+  const handleDuplicateFrameRow = (index) => {
+    const itemToCopy = currentFrameItems[index];
+    if (!itemToCopy) return;
+    const newItem = { ...itemToCopy, id: Date.now() };
+    const updated = [...currentFrameItems];
+    updated.splice(index + 1, 0, newItem);
+    updateQuoteData({ frame_items: updated });
+  };
+
+  const handleInsertFrameRowBelow = (index) => {
+    const pipe = (structureMaterialsList && structureMaterialsList.length > 0) ? structureMaterialsList[0] : { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 85 };
+    const newItem = {
+      id: Date.now(),
+      name: pipe.item || 'Squire Pipe 1"',
+      description: `${pipe.unit || pipe.gauge || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
+      gauge: pipe.unit || pipe.gauge || '16 Gauge',
+      kg: pipe.kg || 6.3,
+      unit: 'nos',
+      sqft: 1,
+      rate: pipe.default_rate || pipe.rate || 85,
+      total: (1 * (pipe.default_rate || pipe.rate || 85))
+    };
+    const updated = [...currentFrameItems];
+    updated.splice(index + 1, 0, newItem);
+    updateQuoteData({ frame_items: updated });
+  };
+
+  const handleMoveFrameRow = (index, direction) => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= currentFrameItems.length) return;
+    const updated = [...currentFrameItems];
+    const temp = updated[index];
+    updated[index] = updated[targetIndex];
+    updated[targetIndex] = temp;
     updateQuoteData({ frame_items: updated });
   };
 
@@ -1393,13 +1543,266 @@ export default function Step2Manager({
         </div>
       </div>
 
-      {/* 2. LABOUR & OTHER CHARGES TABLE (WITH ADD, EDIT, DELETE) */}
+      {/* 2. STRUCTURE & FRAME MATERIALS SECTION (WITH TOGGLE MODE & SQUIRE PIPE DROPDOWN) */}
+      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
+          <div className="flex items-center gap-3">
+            <div className={`p-2.5 rounded-xl ${isFrameIncluded ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400' : 'bg-slate-100 dark:bg-slate-700 text-slate-400'}`}>
+              <Grid className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  2. Structure & Frame Materials (MS Square Pipes & Grid)
+                </h3>
+                <span className={`px-2 py-0.5 text-[10px] font-black uppercase rounded-full ${
+                  isFrameIncluded
+                    ? 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400'
+                }`}>
+                  {isFrameIncluded ? 'Included in Quote' : 'Optional (Disabled)'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Toggle ON for signage requiring MS Square Pipe framing, truss fabrication, pole structures, or substructure support.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            {/* TOGGLE SWITCH */}
+            <button
+              type="button"
+              onClick={() => handleToggleIncludeFrame(!isFrameIncluded)}
+              className="inline-flex items-center gap-2.5 cursor-pointer select-none bg-slate-100 dark:bg-slate-900 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs hover:border-indigo-400 transition"
+              title={isFrameIncluded ? "Click to Disable Structure & Frame Materials" : "Click to Enable Structure & Frame Materials"}
+            >
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                {isFrameIncluded ? 'Structure Included' : 'Include Structure'}
+              </span>
+              <div className="relative">
+                <div className={`w-10 h-6 rounded-full transition-colors duration-200 ${isFrameIncluded ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'}`}></div>
+                <div className={`absolute left-0.5 top-0.5 bg-white w-5 h-5 rounded-full transition-transform duration-200 transform ${isFrameIncluded ? 'translate-x-4' : 'translate-x-0'} shadow-sm`}></div>
+              </div>
+            </button>
+
+            {isFrameIncluded && (
+              <>
+                <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-full border border-indigo-500/20">
+                  Structure Subtotal: ₹{(currentProduct.frame_total || 0).toLocaleString()}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => handleAddFramePipeRow()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-md shadow-indigo-600/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Squire Pipe</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleAddCustomFrameRow()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-300 dark:border-slate-600 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Custom Item</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* VIEW WHEN DISABLED */}
+        {!isFrameIncluded ? (
+          <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Structure & Frame materials are currently excluded for this work item. Toggle the switch ON above to add MS Square Pipes, truss framework, or substructure profiles.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleToggleIncludeFrame(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300 text-xs font-bold border border-indigo-200 dark:border-indigo-800 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Enable Structure & Frame Materials</span>
+            </button>
+          </div>
+        ) : (
+          /* VIEW WHEN ENABLED: STRUCTURE MATERIALS TABLE */
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th className="p-3 w-12 text-center">SL</th>
+                  <th className="p-3 min-w-[300px]">Squire Pipe / Structure Profile</th>
+                  <th className="p-3 min-w-[180px]">Size / Gauge & Weight Specs</th>
+                  <th className="p-3 w-28 text-center">Quantity</th>
+                  <th className="p-3 w-28 text-center">Unit</th>
+                  <th className="p-3 w-28 text-right">Rate (₹)</th>
+                  <th className="p-3 w-32 text-right">Amount (₹)</th>
+                  <th className="p-3 w-28 text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
+                {currentFrameItems.length === 0 ? (
+                  <tr>
+                    <td colSpan="8" className="p-6 text-center text-slate-400">
+                      No structure materials added yet. Click <span className="text-indigo-500 font-bold">"+ Add Squire Pipe"</span> above to add your first pipe section.
+                    </td>
+                  </tr>
+                ) : (
+                  currentFrameItems.map((item, idx) => (
+                    <tr key={item.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/20 transition">
+                      <td className="p-3 text-center font-mono text-slate-400">
+                        {idx + 1}
+                      </td>
+
+                      {/* SQUIRE PIPE DROPDOWN / SEARCHABLE SELECT */}
+                      <td className="p-2">
+                        <SearchableSelect
+                          options={squirePipeOptions}
+                          value={item.name}
+                          onChange={(val) => handleFrameChange(idx, 'name', val)}
+                          placeholder="Select Squire Pipe (e.g. 1.5&quot; 16g)"
+                          className="w-full text-xs font-bold"
+                        />
+                      </td>
+
+                      {/* SIZE / SPECS / GAUGE */}
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          value={item.description !== undefined ? item.description : ''}
+                          onChange={(e) => handleFrameChange(idx, 'description', e.target.value)}
+                          placeholder="e.g. 16 Gauge (9.6 KG)"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold outline-none focus:border-indigo-500 shadow-xs"
+                        />
+                      </td>
+
+                      {/* QUANTITY */}
+                      <td className="p-2 text-center">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={item.sqft !== undefined ? item.sqft : ''}
+                          onChange={(e) => handleFrameChange(idx, 'sqft', e.target.value)}
+                          placeholder="1"
+                          className="w-20 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500 shadow-xs"
+                        />
+                      </td>
+
+                      {/* UNIT */}
+                      <td className="p-2 text-center">
+                        <select
+                          value={item.unit || 'nos'}
+                          onChange={(e) => handleFrameChange(idx, 'unit', e.target.value)}
+                          className="w-24 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500"
+                        >
+                          <option value="nos">nos</option>
+                          <option value="Length (20ft)">Length (20ft)</option>
+                          <option value="Kg">Kg</option>
+                          <option value="Sq.Ft">Sq.Ft</option>
+                          <option value="Mtr">Mtr</option>
+                          <option value="PCS">PCS</option>
+                          <option value="RFT">RFT</option>
+                          <option value="Set">Set</option>
+                        </select>
+                      </td>
+
+                      {/* RATE (₹) */}
+                      <td className="p-2 text-right">
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.rate !== undefined ? item.rate : ''}
+                          onChange={(e) => handleFrameChange(idx, 'rate', e.target.value)}
+                          placeholder="Rate (₹)"
+                          className="w-24 px-2 py-1.5 rounded-lg bg-amber-50 dark:bg-slate-900 border border-amber-400 text-right font-mono text-xs font-bold text-amber-700 dark:text-amber-300 outline-none focus:border-indigo-500 shadow-xs"
+                        />
+                      </td>
+
+                      {/* AMOUNT (₹) */}
+                      <td className="p-3 text-right font-mono font-extrabold text-slate-900 dark:text-white text-sm">
+                        ₹{(parseFloat(item.total) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </td>
+
+                      {/* ACTIONS */}
+                      <td className="p-2 text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveFrameRow(idx, 'up')}
+                            disabled={idx === 0}
+                            className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 disabled:opacity-30 transition"
+                            title="Move Up"
+                          >
+                            <MoveUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveFrameRow(idx, 'down')}
+                            disabled={idx === currentFrameItems.length - 1}
+                            className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 disabled:opacity-30 transition"
+                            title="Move Down"
+                          >
+                            <MoveDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleInsertFrameRowBelow(idx)}
+                            className="p-1 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+                            title="Insert Below"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateFrameRow(idx)}
+                            className="p-1 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+                            title="Duplicate"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteFrameRow(idx)}
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
+                            title="Delete Row"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+
+                {/* TOTAL ROW */}
+                <tr className="bg-indigo-50 dark:bg-indigo-950/40 font-black text-slate-900 dark:text-indigo-200 border-t-2 border-indigo-200 dark:border-indigo-800">
+                  <td colSpan="6" className="p-3 text-right uppercase text-xs text-indigo-900 dark:text-indigo-300">
+                    TOTAL STRUCTURE & FRAME COST:
+                  </td>
+                  <td className="p-3 text-right font-mono text-base text-indigo-700 dark:text-indigo-300">
+                    ₹{(currentProduct.frame_total || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                  <td className="p-3"></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* 3. LABOUR & OTHER CHARGES TABLE (WITH ADD, EDIT, DELETE) */}
       <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Wrench className="w-5 h-5 text-amber-500" />
-              2. Labour & Other Charges Table (Add, Edit & Delete)
+              3. Labour & Other Charges Table (Add, Edit & Delete)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Add new labour charge rows, edit amounts, or remove unwanted operational charges.
@@ -2034,12 +2437,12 @@ export default function Step2Manager({
         </div>
       </div>
 
-      {/* 3. SERVICE MARGIN & PROFIT CONTROLS */}
+      {/* 4. SERVICE MARGIN & PROFIT CONTROLS */}
       <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-6">
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-700">
           <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Sliders className="w-5 h-5 text-amber-500" />
-            3. Service Charge / Margin (%) & Profit Calculation
+            4. Service Charge / Margin (%) & Profit Calculation
           </h3>
           <span className="text-xs font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-full border border-teal-500/20">
             Default Margin: 40%

@@ -141,10 +141,11 @@ export function recalculateProductTotals(source = {}) {
   } else if (typeof source.frame_items === 'string') {
     try { frameItems = JSON.parse(source.frame_items || '[]'); } catch (e) { frameItems = []; }
   }
-  const frameTotal = frameItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0);
+  const isFrameIncluded = source.include_frame !== undefined ? Boolean(source.include_frame) : (frameItems.length > 0);
+  const frameTotal = isFrameIncluded ? frameItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0) : 0;
   const frameMarginPercent = source.frame_margin_percent !== undefined ? parseFloat(source.frame_margin_percent) : 30;
-  const frameMarginAmount = Number(((frameTotal * frameMarginPercent) / 100).toFixed(2));
-  const totalFrameSection = Number((frameTotal + frameMarginAmount).toFixed(2));
+  const frameMarginAmount = isFrameIncluded ? Number(((frameTotal * frameMarginPercent) / 100).toFixed(2)) : 0;
+  const totalFrameSection = isFrameIncluded ? Number((frameTotal + frameMarginAmount).toFixed(2)) : 0;
 
   // 6. Images
   let images = source.images || {};
@@ -213,6 +214,7 @@ export function recalculateProductTotals(source = {}) {
     expenses: expenses,
     images: images,
     mockup_image: (images && images.signage) || source.mockup_image || '',
+    include_frame: isFrameIncluded,
     frame_items: frameItems,
     material_total: Number(materialTotal.toFixed(2)),
     expenses_total: Number(expensesTotal.toFixed(2)),
@@ -269,6 +271,7 @@ export function recalculateQuoteTotals(source = {}) {
         expenses: source.expenses || {},
         images: source.images || { signage: source.mockup_image || '' },
         frame_items: source.frame_items || [],
+        include_frame: source.include_frame !== undefined ? source.include_frame : (Array.isArray(source.frame_items) && source.frame_items.length > 0),
         profit_percent: source.profit_percent !== undefined ? source.profit_percent : 40,
         profit_amount: source.profit_amount,
         _lastProfitEdit: source._lastProfitEdit,
@@ -353,6 +356,7 @@ export function recalculateQuoteTotals(source = {}) {
     expenses_total: activeProduct.expenses_total,
     images: activeProduct.images,
     frame_items: activeProduct.frame_items,
+    include_frame: activeProduct.include_frame,
     frame_total: activeProduct.frame_total,
     profit_percent: activeProduct.profit_percent,
     profit_amount: activeProduct.profit_amount,

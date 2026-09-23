@@ -123,12 +123,18 @@ export default function ProductionEstimateDocument({
   }, [rawExpenses]);
 
   // Frame items
+  const isFrameIncluded = currentProd.include_frame !== undefined
+    ? Boolean(currentProd.include_frame)
+    : (Array.isArray(currentProd.frame_items) && currentProd.frame_items.length > 0);
   let currentFrameItems = [];
-  if (Array.isArray(currentProd.frame_items)) {
-    currentFrameItems = currentProd.frame_items;
-  } else if (typeof currentProd.frame_items === 'string') {
-    try { currentFrameItems = JSON.parse(currentProd.frame_items); } catch(e) { currentFrameItems = []; }
+  if (isFrameIncluded) {
+    if (Array.isArray(currentProd.frame_items)) {
+      currentFrameItems = currentProd.frame_items;
+    } else if (typeof currentProd.frame_items === 'string') {
+      try { currentFrameItems = JSON.parse(currentProd.frame_items); } catch(e) { currentFrameItems = []; }
+    }
   }
+  if (!Array.isArray(currentFrameItems)) currentFrameItems = [];
 
   const updateCurrentProd = (updatedFields) => {
     if (!updateQuoteData) return;
@@ -531,9 +537,31 @@ export default function ProductionEstimateDocument({
                     ))
                   )}
 
+                  {/* Frame Items */}
+                  {currentFrameItems.map((frame, frameIdx) => {
+                    const slNo = currentMaterials.length + frameIdx + 1;
+                    return (
+                      <tr key={`frame-${frameIdx}`} className="hover:bg-slate-50 bg-slate-50/30">
+                        <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">{slNo}</td>
+                        <td className="p-1.5 font-bold border-r border-slate-400 align-middle">
+                          {frame.name || 'Frame Support'}
+                        </td>
+                        <td className="p-1.5 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700 align-middle">
+                          {frame.description || '-'}
+                        </td>
+                        <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">
+                          {frame.unit || 'Nos'}
+                        </td>
+                        <td className="p-1.5 text-center font-mono font-bold align-middle">
+                          {frame.qty !== undefined ? frame.qty : (frame.sqft || 1)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+
                   {/* Processing & Labour Requirements (N+1, N+2, ...) */}
                   {expenseEntries.map((exp, expIdx) => {
-                    const slNo = currentMaterials.length + expIdx + 1;
+                    const slNo = currentMaterials.length + currentFrameItems.length + expIdx + 1;
                     const expQty = exp.qty !== undefined ? exp.qty : 1;
                     return (
                       <tr key={`exp-${expIdx}`} className="hover:bg-slate-50">
@@ -549,28 +577,6 @@ export default function ProductionEstimateDocument({
                         </td>
                         <td className="p-1.5 text-center font-mono font-bold align-middle">
                           {expQty}
-                        </td>
-                      </tr>
-                    );
-                  })}
-
-                  {/* Frame Items */}
-                  {currentFrameItems.map((frame, frameIdx) => {
-                    const slNo = currentMaterials.length + expenseEntries.length + frameIdx + 1;
-                    return (
-                      <tr key={`frame-${frameIdx}`} className="hover:bg-slate-50 bg-slate-50/30">
-                        <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">{slNo}</td>
-                        <td className="p-1.5 font-bold border-r border-slate-400 align-middle">
-                          {frame.name || 'Frame Support'}
-                        </td>
-                        <td className="p-1.5 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700 align-middle">
-                          {frame.description || '-'}
-                        </td>
-                        <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">
-                          {frame.unit || 'SQFT'}
-                        </td>
-                        <td className="p-1.5 text-center font-mono font-bold align-middle">
-                          {frame.sqft || 1}
                         </td>
                       </tr>
                     );

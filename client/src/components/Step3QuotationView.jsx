@@ -318,10 +318,15 @@ export default function Step3QuotationView({
 
   const mainSignageTotal = parseFloat(currentProd.main_signage_total) || (parseFloat(currentProd.pre_tax_total) || (combinedSubtotal + profitMarginAmount));
   
-  const frameTotal = parseFloat(currentProd.frame_total) || 0;
+  const isFrameIncluded = currentProd.include_frame !== undefined
+    ? Boolean(currentProd.include_frame)
+    : (Array.isArray(currentProd.frame_items) && currentProd.frame_items.length > 0);
+  const currentFrameItems = isFrameIncluded && Array.isArray(currentProd.frame_items) ? currentProd.frame_items : [];
+
+  const frameTotal = isFrameIncluded ? (parseFloat(currentProd.frame_total) || 0) : 0;
   const frameMarginPercent = currentProd.frame_margin_percent !== undefined ? (parseFloat(currentProd.frame_margin_percent) || 0) : 30;
-  const frameMarginAmount = parseFloat(currentProd.frame_margin_amount) || 0;
-  const totalFrameSection = parseFloat(currentProd.total_frame_section) || (frameTotal + frameMarginAmount);
+  const frameMarginAmount = isFrameIncluded ? (parseFloat(currentProd.frame_margin_amount) || 0) : 0;
+  const totalFrameSection = isFrameIncluded ? (parseFloat(currentProd.total_frame_section) || (frameTotal + frameMarginAmount)) : 0;
 
   const grandTotal = parseFloat(currentProd.grand_total) || (mainSignageTotal + totalFrameSection);
   const roundedTotal = parseFloat(currentProd.rounded_total) || Math.round(grandTotal);
@@ -516,6 +521,87 @@ export default function Step3QuotationView({
       service_charge_amount: newServiceAmt,
       profit_amount: newProfitAmt,
       pre_tax_total: newPreTax,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleFrameChange = (frameIdx, field, val) => {
+    const updatedFrames = currentFrameItems.map((f, i) => {
+      if (i !== frameIdx) return f;
+      const copy = { ...f, [field]: val };
+      if (field === 'amount' || field === 'total') {
+        const t = parseFloat(val) || 0;
+        const qty = parseFloat(copy.qty !== undefined ? copy.qty : copy.sqft) || 1;
+        copy.amount = t;
+        copy.total = t;
+        copy.rate = qty > 0 ? Number((t / qty).toFixed(2)) : t;
+      } else {
+        const qty = parseFloat(field === 'qty' || field === 'sqft' ? val : (copy.qty !== undefined ? copy.qty : copy.sqft)) || 0;
+        const rate = parseFloat(field === 'rate' ? val : copy.rate) || 0;
+        const tot = Number((qty * rate).toFixed(2));
+        copy.amount = tot;
+        copy.total = tot;
+      }
+      return copy;
+    });
+
+    const newFrameTotal = updatedFrames.reduce((acc, f) => acc + (parseFloat(f.amount !== undefined ? f.amount : f.total) || 0), 0);
+    const newFrameMarginAmt = Number(((newFrameTotal * frameMarginPercent) / 100).toFixed(2));
+    const newTotalFrameSec = newFrameTotal + newFrameMarginAmt;
+    const newGrand = (parseFloat(currentProd.pre_tax_total) || (materialTotal + expensesTotal + profitMarginAmount)) + (isFrameIncluded ? newTotalFrameSec : 0);
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      frame_items: updatedFrames,
+      frame_total: newFrameTotal,
+      frame_margin_amount: newFrameMarginAmt,
+      total_frame_section: newTotalFrameSec,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleAddFrameItem = () => {
+    const newFrame = {
+      name: 'Squire Pipe 1" (16 Gauge)',
+      description: 'MS Square Pipe Frame',
+      unit: 'Nos',
+      qty: 1,
+      rate: 0,
+      amount: 0,
+      total: 0
+    };
+    const updatedFrames = [...currentFrameItems, newFrame];
+    const newFrameTotal = updatedFrames.reduce((acc, f) => acc + (parseFloat(f.amount !== undefined ? f.amount : f.total) || 0), 0);
+    const newFrameMarginAmt = Number(((newFrameTotal * frameMarginPercent) / 100).toFixed(2));
+    const newTotalFrameSec = newFrameTotal + newFrameMarginAmt;
+    const newGrand = (parseFloat(currentProd.pre_tax_total) || (materialTotal + expensesTotal + profitMarginAmount)) + (isFrameIncluded ? newTotalFrameSec : 0);
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      frame_items: updatedFrames,
+      frame_total: newFrameTotal,
+      frame_margin_amount: newFrameMarginAmt,
+      total_frame_section: newTotalFrameSec,
+      grand_total: newGrand,
+      rounded_total: newRounded
+    });
+  };
+
+  const handleRemoveFrameItem = (frameIdx) => {
+    const updatedFrames = currentFrameItems.filter((_, i) => i !== frameIdx);
+    const newFrameTotal = updatedFrames.reduce((acc, f) => acc + (parseFloat(f.amount !== undefined ? f.amount : f.total) || 0), 0);
+    const newFrameMarginAmt = Number(((newFrameTotal * frameMarginPercent) / 100).toFixed(2));
+    const newTotalFrameSec = newFrameTotal + newFrameMarginAmt;
+    const newGrand = (parseFloat(currentProd.pre_tax_total) || (materialTotal + expensesTotal + profitMarginAmount)) + (isFrameIncluded ? newTotalFrameSec : 0);
+    const newRounded = Math.round(newGrand);
+
+    updateCurrentProd({
+      frame_items: updatedFrames,
+      frame_total: newFrameTotal,
+      frame_margin_amount: newFrameMarginAmt,
+      total_frame_section: newTotalFrameSec,
       grand_total: newGrand,
       rounded_total: newRounded
     });
@@ -1260,9 +1346,126 @@ export default function Step3QuotationView({
                       </tr>
                     )}
 
+                    {/* Structure & Frame Materials (when toggle is ON) */}
+                    {isFrameIncluded && currentFrameItems.map((frame, frameIdx) => {
+                      const slNo = currentMaterials.length + frameIdx + 1;
+                      const fRate = parseFloat(frame.rate) || 0;
+                      const fQty = frame.qty !== undefined ? frame.qty : (frame.sqft !== undefined ? frame.sqft : 1);
+                      const fAmt = parseFloat(frame.amount !== undefined ? frame.amount : frame.total) || (fQty * fRate);
+                      return (
+                        <tr key={`frame-${frameIdx}`} className="hover:bg-slate-50 bg-slate-50/30">
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">{slNo}</td>
+                          <td className="p-1.5 font-bold border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={frame.name || ''}
+                                onChange={(e) => handleFrameChange(frameIdx, 'name', e.target.value)}
+                                className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              frame.name || 'Frame Support'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={frame.description || '-'}
+                                onChange={(e) => handleFrameChange(frameIdx, 'description', e.target.value)}
+                                className="w-full text-center px-1 py-0.5 text-[11px] text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              frame.description || '-'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={frame.unit || 'Nos'}
+                                onChange={(e) => handleFrameChange(frameIdx, 'unit', e.target.value)}
+                                className="w-10 text-center px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              frame.unit || 'Nos'
+                            )}
+                          </td>
+                          <td className="p-1.5 text-center font-mono font-bold border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fQty}
+                                onChange={(e) => handleFrameChange(frameIdx, 'qty', e.target.value)}
+                                className="w-12 text-center px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              fQty
+                            )}
+                          </td>
+                          <td className="p-1.5 text-right font-mono border-r border-slate-400 align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fRate}
+                                onChange={(e) => handleFrameChange(frameIdx, 'rate', e.target.value)}
+                                className="w-14 text-right px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              fRate.toLocaleString()
+                            )}
+                          </td>
+                          <td className="p-1.5 text-right font-mono font-bold align-middle">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fAmt}
+                                onChange={(e) => handleFrameChange(frameIdx, 'amount', e.target.value)}
+                                className="w-16 text-right px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              fAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            )}
+                          </td>
+                          {editMode && (
+                            <td className="p-1 text-center no-print border-l border-slate-300 align-middle">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveFrameItem(frameIdx)}
+                                className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
+                                title="Remove Frame Item"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+
+                    {/* Add Frame Item Button Row (Edit Mode Only) */}
+                    {editMode && isFrameIncluded && (
+                      <tr className="no-print bg-slate-100/70">
+                        <td colSpan={8} className="p-1.5 text-left border-b border-slate-300">
+                          <button
+                            type="button"
+                            onClick={handleAddFrameItem}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 bg-slate-200 hover:bg-slate-300 rounded border border-slate-400 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Structure / Frame Item</span>
+                          </button>
+                        </td>
+                      </tr>
+                    )}
+
                     {/* Continuous Labour & Other Charges (N+1, N+2, ...) */}
                     {expenseEntries.map((exp, expIdx) => {
-                      const slNo = currentMaterials.length + expIdx + 1;
+                      const frameOffset = isFrameIncluded ? currentFrameItems.length : 0;
+                      const slNo = currentMaterials.length + frameOffset + expIdx + 1;
                       const expRate = parseFloat(exp.rate !== undefined ? exp.rate : exp.amount) || 0;
                       const expQty = exp.qty !== undefined ? exp.qty : 1;
                       const expAmt = parseFloat(exp.amount) || (expQty * expRate);
