@@ -223,25 +223,25 @@ export default function Step2Manager({
         gauge: m.unit,
         kg: m.kg,
         default_rate: m.default_rate !== undefined ? m.default_rate : (m.rate || 0),
-        unit: 'nos',
+        unit: 'Kg',
         category: 'Square Pipe'
       }));
     }
     return [
-      { name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', item: 'Squire Pipe 1/2"', gauge: '14 Gauge', kg: 5.5, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1/2" - 16 Gauge (4.0 KG)', item: 'Squire Pipe 1/2"', gauge: '16 Gauge', kg: 4.0, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', item: 'Squire Pipe 1/2"', gauge: '18 Gauge', kg: 3.2, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 3/4"', gauge: '14 Gauge', kg: 7.2, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 3/4" - 16 Gauge (5.0 KG)', item: 'Squire Pipe 3/4"', gauge: '16 Gauge', kg: 5.0, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 1"', gauge: '14 Gauge', kg: 7.2, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', item: 'Squire Pipe 1"', gauge: '18 Gauge', kg: 5.5, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1.25" - 16 Gauge (7.4 KG)', item: 'Squire Pipe 1.1/4"', gauge: '16 Gauge', kg: 7.4, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1.5" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 1.5"', gauge: '16 Gauge', kg: 9.6, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 2" - 16 Gauge (12.8 KG)', item: 'Squire Pipe 2"', gauge: '16 Gauge', kg: 12.8, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 2" x 1" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 2" x 1"', gauge: '16 Gauge', kg: 9.6, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 3" x 1.5" - 16 Gauge (15.4 KG)', item: 'Squire Pipe 3" X 1.5"', gauge: '16 Gauge', kg: 15.4, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 4" x 2" - 14 Gauge (24.8 KG)', item: 'Squire Pipe 4" x 2"', gauge: '14 Gauge', kg: 24.8, default_rate: 0, unit: 'nos', category: 'Square Pipe' }
+      { name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', item: 'Squire Pipe 1/2"', gauge: '14 Gauge', kg: 5.5, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1/2" - 16 Gauge (4.0 KG)', item: 'Squire Pipe 1/2"', gauge: '16 Gauge', kg: 4.0, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', item: 'Squire Pipe 1/2"', gauge: '18 Gauge', kg: 3.2, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 3/4"', gauge: '14 Gauge', kg: 7.2, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3/4" - 16 Gauge (5.0 KG)', item: 'Squire Pipe 3/4"', gauge: '16 Gauge', kg: 5.0, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 1"', gauge: '14 Gauge', kg: 7.2, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', item: 'Squire Pipe 1"', gauge: '18 Gauge', kg: 5.5, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1.25" - 16 Gauge (7.4 KG)', item: 'Squire Pipe 1.1/4"', gauge: '16 Gauge', kg: 7.4, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1.5" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 1.5"', gauge: '16 Gauge', kg: 9.6, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 2" - 16 Gauge (12.8 KG)', item: 'Squire Pipe 2"', gauge: '16 Gauge', kg: 12.8, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 2" x 1" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 2" x 1"', gauge: '16 Gauge', kg: 9.6, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3" x 1.5" - 16 Gauge (15.4 KG)', item: 'Squire Pipe 3" X 1.5"', gauge: '16 Gauge', kg: 15.4, default_rate: 0, unit: 'Kg', category: 'Square Pipe' },
+      { name: 'Squire Pipe 4" x 2" - 14 Gauge (24.8 KG)', item: 'Squire Pipe 4" x 2"', gauge: '14 Gauge', kg: 24.8, default_rate: 0, unit: 'Kg', category: 'Square Pipe' }
     ];
   }, [structureMaterialsList]);
 
@@ -703,7 +703,7 @@ export default function Step2Manager({
           description: '-',
           gauge: '-',
           kg: '',
-          unit: 'nos',
+          unit: 'Kg',
           sqft: 1,
           rate: '',
           total: 0
@@ -731,11 +731,12 @@ export default function Step2Manager({
         currentItem.gauge = matched.gauge || currentItem.gauge || '';
         currentItem.kg = matched.kg !== undefined ? matched.kg : currentItem.kg;
         currentItem.description = `${matched.gauge || ''} (${matched.kg ? `${matched.kg} KG` : ''})`.trim();
+        currentItem.unit = 'Kg';
+        if (matched.kg !== undefined && matched.kg !== null && matched.kg !== '') {
+          currentItem.sqft = matched.kg;
+        }
         if ((!currentItem.rate || currentItem.rate === 0) && matched.default_rate > 0) {
           currentItem.rate = matched.default_rate;
-        }
-        if (!currentItem.unit) {
-          currentItem.unit = 'nos';
         }
       } else {
         currentItem.name = value;
@@ -751,14 +752,15 @@ export default function Step2Manager({
 
   const handleAddFramePipeRow = (pipeOption) => {
     const pipe = pipeOption || null;
+    const pipeKg = pipe ? (pipe.kg !== undefined ? pipe.kg : '') : '';
     const newItem = {
       id: Date.now(),
       name: pipe ? (pipe.name || pipe.item || 'Squire Pipe') : 'Squire Pipe',
       description: pipe ? `${pipe.gauge || pipe.unit || ''} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim() : '-',
       gauge: pipe ? (pipe.gauge || pipe.unit || '-') : '-',
-      kg: pipe ? (pipe.kg || '') : '',
-      unit: pipe ? (pipe.unit || 'nos') : 'nos',
-      sqft: 1,
+      kg: pipeKg,
+      unit: 'Kg',
+      sqft: (pipe && pipeKg !== '') ? pipeKg : 1,
       rate: pipe ? (pipe.default_rate || '') : '',
       total: 0
     };
@@ -775,7 +777,7 @@ export default function Step2Manager({
       description: '',
       gauge: '-',
       kg: '',
-      unit: 'nos',
+      unit: 'Kg',
       sqft: 1,
       rate: 0,
       total: 0
@@ -801,17 +803,17 @@ export default function Step2Manager({
   };
 
   const handleInsertFrameRowBelow = (index) => {
-    const pipe = (structureMaterialsList && structureMaterialsList.length > 0) ? structureMaterialsList[0] : { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 85 };
+    const pipe = (structureMaterialsList && structureMaterialsList.length > 0) ? structureMaterialsList[0] : { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 0 };
     const newItem = {
       id: Date.now(),
-      name: pipe.item || 'Squire Pipe 1"',
+      name: pipe.item ? `${pipe.item} - ${pipe.unit || pipe.gauge || ''}${pipe.kg ? ` (${pipe.kg} KG)` : ''}` : 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
       description: `${pipe.unit || pipe.gauge || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
       gauge: pipe.unit || pipe.gauge || '16 Gauge',
       kg: pipe.kg || 6.3,
-      unit: 'nos',
-      sqft: 1,
-      rate: pipe.default_rate || pipe.rate || 85,
-      total: (1 * (pipe.default_rate || pipe.rate || 85))
+      unit: 'Kg',
+      sqft: pipe.kg || 6.3,
+      rate: pipe.default_rate || pipe.rate || '',
+      total: 0
     };
     const updated = [...currentFrameItems];
     updated.splice(index + 1, 0, newItem);
@@ -1744,11 +1746,12 @@ export default function Step2Manager({
                                 curr.description = `${opt.gauge || ''} (${opt.kg ? `${opt.kg} KG` : ''})`.trim();
                                 curr.gauge = opt.gauge || '';
                                 curr.kg = opt.kg;
+                                curr.unit = 'Kg';
+                                if (opt.kg !== undefined && opt.kg !== null && opt.kg !== '') {
+                                  curr.sqft = opt.kg;
+                                }
                                 if ((!curr.rate || curr.rate === 0) && opt.default_rate > 0) {
                                   curr.rate = opt.default_rate;
-                                }
-                                if (!curr.unit) {
-                                  curr.unit = 'nos';
                                 }
                                 const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
                                 const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
@@ -1801,13 +1804,13 @@ export default function Step2Manager({
                       {/* UNIT */}
                       <td className="p-2 text-center">
                         <select
-                          value={item.unit || 'nos'}
+                          value={item.unit || 'Kg'}
                           onChange={(e) => handleFrameChange(idx, 'unit', e.target.value)}
                           className="w-24 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500"
                         >
+                          <option value="Kg">Kg</option>
                           <option value="nos">nos</option>
                           <option value="Length (20ft)">Length (20ft)</option>
-                          <option value="Kg">Kg</option>
                           <option value="Sq.Ft">Sq.Ft</option>
                           <option value="Mtr">Mtr</option>
                           <option value="PCS">PCS</option>
