@@ -9,6 +9,7 @@ const materialsRoutes = require('./routes/materials');
 const quotesRoutes = require('./routes/quotes');
 const exportRoutes = require('./routes/export');
 const presetsRoutes = require('./routes/presets');
+const customDropdownsRoutes = require('./routes/customDropdowns');
 
 const app = express();
 const PORT = process.env.PORT || 7500;
@@ -39,6 +40,7 @@ app.use('/api/quotes', quotesRoutes);
 app.use('/api/saved-quotes', quotesRoutes);
 app.use('/api/export', exportRoutes);
 app.use('/api/presets', presetsRoutes);
+app.use('/api/custom-dropdowns', customDropdownsRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

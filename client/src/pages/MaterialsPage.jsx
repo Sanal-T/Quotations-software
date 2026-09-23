@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box } from 'lucide-react';
+import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box, Sliders, Copy, Eye, Tag, ChevronDown, Settings } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -14,6 +14,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     const raw = (tab || searchParams.get('tab') || 'catalog').toLowerCase();
     if (raw === 'custom' || raw === 'custom-materials') return 'custom';
     if (raw === 'structure' || raw === 'structure-materials' || raw === 'structure-and-frame' || raw === 'structure-frame') return 'structure';
+    if (raw === 'dropdowns' || raw === 'custom-dropdowns' || raw === 'dropdown' || raw === 'variants') return 'dropdowns';
     if (raw === 'history' || raw === 'trends' || raw === 'price-history') return 'history';
     return 'catalog';
   }, [tab, searchParams]);
@@ -24,6 +25,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       fetchCustomMaterials();
     } else if (newTab === 'structure') {
       fetchStructureMaterials();
+    } else if (newTab === 'dropdowns') {
+      fetchCustomDropdowns();
     }
   };
 
@@ -127,6 +130,182 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     } finally {
       setStructureLoading(false);
     }
+  };
+
+  // Custom Dropdowns & Variant Selectors State
+  const [customDropdowns, setCustomDropdowns] = useState([]);
+  const [dropdownsLoading, setDropdownsLoading] = useState(false);
+  const [dropdownSearchQuery, setDropdownSearchQuery] = useState('');
+  const [showDropdownModal, setShowDropdownModal] = useState(false);
+  const [editingDropdownId, setEditingDropdownId] = useState(null);
+  const [dropdownActionMsg, setDropdownActionMsg] = useState('');
+  const [dropdownForm, setDropdownForm] = useState({
+    name: '',
+    trigger_keywords: '',
+    label: 'Model:',
+    target_section: 'all',
+    badge_color: 'indigo',
+    options: []
+  });
+
+  const fetchCustomDropdowns = async () => {
+    try {
+      setDropdownsLoading(true);
+      const res = await axios.get('/api/custom-dropdowns');
+      setCustomDropdowns(res.data || []);
+    } catch (err) {
+      console.error('Fetch custom dropdowns error:', err);
+    } finally {
+      setDropdownsLoading(false);
+    }
+  };
+
+  const handleOpenCreateDropdown = () => {
+    setEditingDropdownId(null);
+    setDropdownForm({
+      name: '',
+      trigger_keywords: '',
+      label: 'Model:',
+      target_section: 'all',
+      badge_color: 'indigo',
+      options: [
+        { group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }
+      ]
+    });
+    setShowDropdownModal(true);
+  };
+
+  const handleOpenEditDropdown = (d) => {
+    setEditingDropdownId(d.id);
+    setDropdownForm({
+      name: d.name || '',
+      trigger_keywords: d.trigger_keywords || '',
+      label: d.label || 'Model:',
+      target_section: d.target_section || 'all',
+      badge_color: d.badge_color || 'indigo',
+      options: Array.isArray(d.options) && d.options.length > 0
+        ? d.options.map(opt => ({
+            group: opt.group || 'Standard Options',
+            name: opt.name || '',
+            specs: opt.specs || opt.description || '',
+            unit: opt.unit || 'nos',
+            qty: opt.qty !== undefined && opt.qty !== null ? opt.qty : 1,
+            rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
+          }))
+        : [{ group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }]
+    });
+    setShowDropdownModal(true);
+  };
+
+  const handleDuplicateDropdown = async (d) => {
+    try {
+      const duplicateData = {
+        name: `${d.name} (Copy)`,
+        trigger_keywords: d.trigger_keywords,
+        label: d.label,
+        target_section: d.target_section,
+        badge_color: d.badge_color,
+        options: d.options
+      };
+      await axios.post('/api/custom-dropdowns', duplicateData);
+      setDropdownActionMsg(`✅ Duplicated "${d.name}".`);
+      fetchCustomDropdowns();
+      setTimeout(() => setDropdownActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Duplicate dropdown error:', err);
+      alert(err.response?.data?.error || 'Failed to duplicate dropdown.');
+    }
+  };
+
+  const handleSaveDropdown = async (e) => {
+    e.preventDefault();
+    if (!dropdownForm.name.trim()) {
+      alert('Dropdown Name is required.');
+      return;
+    }
+    const validOptions = (dropdownForm.options || []).filter(o => o.name && o.name.trim());
+    if (validOptions.length === 0) {
+      alert('Please add at least one option with an item name.');
+      return;
+    }
+
+    const payload = {
+      ...dropdownForm,
+      name: dropdownForm.name.trim(),
+      trigger_keywords: dropdownForm.trigger_keywords.trim() || dropdownForm.name.trim(),
+      options: validOptions.map(o => ({
+        group: (o.group || 'Standard Options').trim(),
+        name: o.name.trim(),
+        specs: (o.specs || '').trim(),
+        unit: o.unit || 'nos',
+        qty: parseFloat(o.qty) || 1,
+        rate: o.rate !== '' ? (parseFloat(o.rate) || 0) : 0
+      }))
+    };
+
+    try {
+      if (editingDropdownId) {
+        await axios.put(`/api/custom-dropdowns/${editingDropdownId}`, payload);
+        setDropdownActionMsg(`✅ Updated custom dropdown "${payload.name}".`);
+      } else {
+        await axios.post('/api/custom-dropdowns', payload);
+        setDropdownActionMsg(`✅ Created custom dropdown "${payload.name}".`);
+      }
+      setShowDropdownModal(false);
+      fetchCustomDropdowns();
+      setTimeout(() => setDropdownActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Save dropdown error:', err);
+      alert(err.response?.data?.error || 'Failed to save custom dropdown.');
+    }
+  };
+
+  const handleDeleteDropdown = async (d) => {
+    if (!window.confirm(`Are you sure you want to delete the custom dropdown "${d.name}"?`)) return;
+    try {
+      await axios.delete(`/api/custom-dropdowns/${d.id}`);
+      setDropdownActionMsg(`✅ Deleted custom dropdown "${d.name}".`);
+      fetchCustomDropdowns();
+      setTimeout(() => setDropdownActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Delete dropdown error:', err);
+      alert('Failed to delete dropdown.');
+    }
+  };
+
+  const handleAddOptionRow = (groupName = '') => {
+    const lastGroup = groupName || (dropdownForm.options.length > 0 ? dropdownForm.options[dropdownForm.options.length - 1].group : 'Standard Options');
+    setDropdownForm(prev => ({
+      ...prev,
+      options: [
+        ...prev.options,
+        { group: lastGroup || 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }
+      ]
+    }));
+  };
+
+  const handleOptionFieldChange = (idx, field, value) => {
+    setDropdownForm(prev => {
+      const updated = [...prev.options];
+      updated[idx] = { ...updated[idx], [field]: value };
+      return { ...prev, options: updated };
+    });
+  };
+
+  const handleRemoveOptionRow = (idx) => {
+    setDropdownForm(prev => ({
+      ...prev,
+      options: prev.options.filter((_, i) => i !== idx)
+    }));
+  };
+
+  const handleDuplicateOptionRow = (idx) => {
+    setDropdownForm(prev => {
+      const updated = [...prev.options];
+      const toCopy = { ...updated[idx] };
+      updated.splice(idx + 1, 0, toCopy);
+      return { ...prev, options: updated };
+    });
   };
 
   const handleSaveCustomRate = async (materialName) => {
@@ -874,6 +1053,23 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             activeTab === 'custom' ? 'bg-amber-400 text-slate-950' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
           }`}>
             {customMaterials.length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => handleTabChange('dropdowns')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
+            activeTab === 'dropdowns'
+              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>Custom Dropdowns & Variants</span>
+          <span className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+            activeTab === 'dropdowns' ? 'bg-amber-400 text-slate-950' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+          }`}>
+            {customDropdowns.length}
           </span>
         </button>
 
@@ -1714,6 +1910,243 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         </div>
       )}
 
+      {/* TAB 4: CUSTOM DROPDOWNS & DYNAMIC VARIANT SELECTORS */}
+      {activeTab === 'dropdowns' && (
+        <div className="space-y-6">
+          {dropdownActionMsg && (
+            <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-800 dark:text-teal-200 text-xs font-bold flex items-center justify-between shadow-sm animate-fadeIn">
+              <span>{dropdownActionMsg}</span>
+              <button onClick={() => setDropdownActionMsg('')} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Top Info & Action Bar */}
+          <div className="bg-white dark:bg-slate-800/90 p-6 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <div className="p-3 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 shrink-0">
+                <Sliders className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>Custom Dropdowns & Dynamic Variant Selectors</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/30">
+                    {customDropdowns.length} Configured
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-3xl">
+                  Configure custom sub-dropdowns, models, and specifications (e.g. Power Supply models, LED Module types, Squire Pipe profiles, Acrylic grades). When a matching item is selected in Step 2, the custom dropdown appears automatically with auto-populated specs, units, quantities, and rates.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0 w-full md:w-auto">
+              <button
+                type="button"
+                onClick={handleOpenCreateDropdown}
+                className="w-full md:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Create Custom Dropdown</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Search & Filter Bar */}
+          <div className="flex items-center justify-between gap-4 bg-white dark:bg-slate-800/80 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-xs">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={dropdownSearchQuery}
+                onChange={(e) => setDropdownSearchQuery(e.target.value)}
+                placeholder="Search custom dropdowns by name, trigger keywords, or options..."
+                className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:border-indigo-500"
+              />
+            </div>
+            {dropdownSearchQuery && (
+              <button
+                onClick={() => setDropdownSearchQuery('')}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-200"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {/* Dropdowns Cards Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {customDropdowns
+              .filter(d => {
+                if (!dropdownSearchQuery.trim()) return true;
+                const q = dropdownSearchQuery.toLowerCase().trim();
+                const nameMatch = (d.name || '').toLowerCase().includes(q);
+                const kwMatch = (d.trigger_keywords || '').toLowerCase().includes(q);
+                const optMatch = (d.options || []).some(o => 
+                  (o.name || '').toLowerCase().includes(q) || 
+                  (o.specs || '').toLowerCase().includes(q) ||
+                  (o.group || '').toLowerCase().includes(q)
+                );
+                return nameMatch || kwMatch || optMatch;
+              })
+              .map((d) => {
+                const optionsList = Array.isArray(d.options) ? d.options : [];
+                const groups = Array.from(new Set(optionsList.map(o => o.group || 'General')));
+
+                // Group options by group name for the preview
+                const groupedOptions = {};
+                optionsList.forEach(o => {
+                  const grp = o.group || 'General';
+                  if (!groupedOptions[grp]) groupedOptions[grp] = [];
+                  groupedOptions[grp].push(o);
+                });
+
+                return (
+                  <div
+                    key={d.id}
+                    className="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md p-5 flex flex-col justify-between space-y-4 hover:border-indigo-400/60 transition"
+                  >
+                    <div className="space-y-3">
+                      {/* Top Row: Name, Label Badge & Action Buttons */}
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                              {d.name}
+                            </h3>
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
+                              Label: {d.label || 'Model:'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                              {optionsList.length} Options ({groups.length} Groups)
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
+                            <Tag className="w-3 h-3 text-indigo-500" />
+                            <span>Triggers when item contains:</span>
+                            <span className="font-semibold text-slate-700 dark:text-slate-300 font-mono">
+                              "{d.trigger_keywords}"
+                            </span>
+                          </p>
+                        </div>
+
+                        {/* Card Top Actions */}
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateDropdown(d)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300 transition"
+                            title="Duplicate this custom dropdown"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditDropdown(d)}
+                            className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 transition"
+                            title="Edit dropdown settings and options"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteDropdown(d)}
+                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 transition"
+                            title="Delete this custom dropdown"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Interactive Live Tester Preview */}
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                          <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
+                            <Eye className="w-3.5 h-3.5" />
+                            Live Dropdown Tester in Quotation
+                          </span>
+                          <span className="text-[10px] text-slate-400">Step 2 UI Simulation</span>
+                        </div>
+
+                        {/* The Styled Sub-Dropdown */}
+                        <div className="flex items-center gap-1.5 bg-indigo-500/10 dark:bg-slate-950/90 p-1.5 rounded-lg border border-indigo-500/30">
+                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                            {d.label || 'Model:'}
+                          </span>
+                          <select
+                            defaultValue=""
+                            className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                          >
+                            <option value="">-- Select {d.name} Option --</option>
+                            {Object.entries(groupedOptions).map(([grpName, items]) => (
+                              <optgroup key={grpName} label={grpName}>
+                                {items.map((opt, oIdx) => (
+                                  <option key={oIdx} value={opt.name}>
+                                    {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Sample Options Pill Summary */}
+                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                          {optionsList.slice(0, 4).map((opt, oIdx) => (
+                            <span
+                              key={oIdx}
+                              className="px-2 py-0.5 rounded text-[10px] font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                            >
+                              {opt.name} {opt.rate > 0 ? `• ₹${opt.rate}` : ''}
+                            </span>
+                          ))}
+                          {optionsList.length > 4 && (
+                            <span className="text-[10px] font-bold text-indigo-500">
+                              +{optionsList.length - 4} more options
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card Footer */}
+                    <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-700/60 text-[11px] text-slate-400">
+                      <span>Target: {d.target_section === 'structure' ? 'Structure & Frame' : (d.target_section === 'material' ? 'Main Materials' : 'All Sections')}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditDropdown(d)}
+                        className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>Manage Options ({optionsList.length})</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+            {customDropdowns.length === 0 && (
+              <div className="col-span-full p-12 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 space-y-3">
+                <Sliders className="w-10 h-10 mx-auto text-slate-400" />
+                <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">No Custom Dropdowns Configured</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Create sub-dropdown selectors for Power Supplies, LED modules, Squire Pipe profiles, Acrylic types, or any material variant.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleOpenCreateDropdown}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition"
+                >
+                  + Create Your First Dropdown
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* TAB 3: PRICE REVISION HISTORY & TREND ANALYTICS */}
       {activeTab === 'history' && (
         <div className="space-y-6">
@@ -2064,6 +2497,276 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition"
                 >
                   Add Profile
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL: CREATE / EDIT CUSTOM DROPDOWN */}
+      {showDropdownModal && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+          <div className="relative w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                  <Sliders className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-black text-slate-900 dark:text-white">
+                    {editingDropdownId ? 'Edit Custom Dropdown' : 'Create Custom Dropdown'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Define trigger keywords and add categorized sub-options, specifications, and default rates.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDropdownModal(false)}
+                className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Form Content */}
+            <form onSubmit={handleSaveDropdown} className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Basic Details Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Dropdown Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={dropdownForm.name}
+                    onChange={(e) => setDropdownForm({ ...dropdownForm, name: e.target.value })}
+                    placeholder="e.g. Samsung LED Modules, Acrylic Cast Sheets"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Trigger Keywords (Comma separated) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={dropdownForm.trigger_keywords}
+                    onChange={(e) => setDropdownForm({ ...dropdownForm, trigger_keywords: e.target.value })}
+                    placeholder="e.g. led, samsung, injection module"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    When item name in quote matches any keyword, this dropdown activates.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Sub-Dropdown Label
+                  </label>
+                  <input
+                    type="text"
+                    value={dropdownForm.label}
+                    onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
+                    placeholder="e.g. Model:, Profile:, Type:"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Target Quotation Section
+                  </label>
+                  <select
+                    value={dropdownForm.target_section}
+                    onChange={(e) => setDropdownForm({ ...dropdownForm, target_section: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none cursor-pointer"
+                  >
+                    <option value="all">All Sections</option>
+                    <option value="material">Main Materials Only</option>
+                    <option value="structure">Structure & Frame Only</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Badge Theme Color
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {['indigo', 'amber', 'emerald', 'cyan', 'purple', 'rose'].map(color => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => setDropdownForm({ ...dropdownForm, badge_color: color })}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition border cursor-pointer ${
+                          dropdownForm.badge_color === color
+                            ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-indigo-500 shadow-xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {color}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Options & Variants Table Builder */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <span>Dropdown Options & Variants ({dropdownForm.options.length})</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Options with the same category group will be displayed under that optgroup header.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAddOptionRow()}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add Option Row</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-sm">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                        <th className="p-2.5 w-10 text-center">#</th>
+                        <th className="p-2.5 min-w-[160px]">Category / Group (Optgroup)</th>
+                        <th className="p-2.5 min-w-[200px]">Item / Variant Name *</th>
+                        <th className="p-2.5 min-w-[150px]">Specs / Description</th>
+                        <th className="p-2.5 w-24 text-center">Unit</th>
+                        <th className="p-2.5 w-24 text-center">Default Qty / Weight</th>
+                        <th className="p-2.5 w-28 text-right">Default Rate (₹)</th>
+                        <th className="p-2.5 w-20 text-center">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+                      {dropdownForm.options.map((opt, oIdx) => (
+                        <tr key={oIdx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition">
+                          <td className="p-2 text-center text-slate-400 font-mono text-[11px]">
+                            {oIdx + 1}
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              value={opt.group}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'group', e.target.value)}
+                              placeholder="e.g. 2 Year Warranty"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:border-indigo-500"
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              required
+                              value={opt.name}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'name', e.target.value)}
+                              placeholder="e.g. Impex 100W Power Supply"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500"
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              value={opt.specs}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'specs', e.target.value)}
+                              placeholder="e.g. 100W 12V 5A"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-indigo-500"
+                            />
+                          </td>
+                          <td className="p-2 text-center">
+                            <select
+                              value={opt.unit || 'nos'}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'unit', e.target.value)}
+                              className="w-full px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500"
+                            >
+                              <option value="nos">nos</option>
+                              <option value="Kg">Kg</option>
+                              <option value="Sq.Ft">Sq.Ft</option>
+                              <option value="Mtr">Mtr</option>
+                              <option value="Length (20ft)">Length (20ft)</option>
+                              <option value="PCS">PCS</option>
+                              <option value="Roll">Roll</option>
+                              <option value="LS">LS</option>
+                              <option value="Set">Set</option>
+                            </select>
+                          </td>
+                          <td className="p-2 text-center">
+                            <input
+                              type="number"
+                              step="any"
+                              value={opt.qty !== undefined ? opt.qty : 1}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'qty', e.target.value)}
+                              placeholder="1"
+                              className="w-full px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500"
+                            />
+                          </td>
+                          <td className="p-2 text-right">
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={opt.rate !== undefined ? opt.rate : ''}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'rate', e.target.value)}
+                              placeholder="0"
+                              className="w-full px-2 py-1.5 rounded-lg bg-amber-50/60 dark:bg-slate-950 border border-amber-300/80 dark:border-slate-700 text-right font-mono text-xs font-bold text-amber-700 dark:text-amber-300 outline-none focus:border-indigo-500"
+                            />
+                          </td>
+                          <td className="p-2 text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateOptionRow(oIdx)}
+                                className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                                title="Duplicate row"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveOptionRow(oIdx)}
+                                disabled={dropdownForm.options.length <= 1}
+                                className="p-1 rounded text-slate-400 hover:text-rose-600 disabled:opacity-30 transition"
+                                title="Delete row"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Modal Action Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowDropdownModal(false)}
+                  className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+                >
+                  {editingDropdownId ? 'Update Custom Dropdown' : 'Save Custom Dropdown'}
                 </button>
               </div>
             </form>

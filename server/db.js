@@ -71,6 +71,73 @@ db.serialize(() => {
     )
   `);
 
+  // Create Custom Dropdowns & Variant Groups Table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS custom_dropdowns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      trigger_keywords TEXT NOT NULL,
+      label TEXT DEFAULT 'Model:',
+      target_section TEXT DEFAULT 'all',
+      badge_color TEXT DEFAULT 'indigo',
+      options TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `, () => {
+    // Seed default custom dropdowns if empty
+    db.get("SELECT COUNT(*) AS count FROM custom_dropdowns", (err, row) => {
+      if (err) return;
+      if (row && row.count === 0) {
+        const defaultDropdowns = [
+          {
+            name: 'Power Supplies',
+            trigger_keywords: 'power supply, impex, osram, smps, driver',
+            label: 'Model:',
+            target_section: 'all',
+            badge_color: 'amber',
+            options: JSON.stringify([
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 100W 2 Year Warranty', specs: '100W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 467 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 150W 2 Year Warranty', specs: '150W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 550 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 200W 2 Year Warranty', specs: '200W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 555 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 300W 2 Year Warranty', specs: '300W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 720 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 400W 2 Year Warranty', specs: '400W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 765 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 500W 2 Year Warranty', specs: '500W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 1105 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 600W 2 Year Warranty', specs: '600W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 1230 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 700W 2 Year Warranty', specs: '700W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 1620 },
+              { group: '1: 2 Year Warranty Impex', name: 'Impex Power Supply 800W 2 Year Warranty', specs: '800W - 2 Year Warranty', unit: 'nos', qty: 1, rate: 1620 },
+              { group: '2: 5 Year Warranty Osram', name: 'Osram Power Supply 60W 5 Year Warranty', specs: '60W - 5 Year Warranty', unit: 'nos', qty: 1, rate: 1960 },
+              { group: '2: 5 Year Warranty Osram', name: 'Osram Power Supply 150W 5 Year Warranty', specs: '150W - 5 Year Warranty', unit: 'nos', qty: 1, rate: 2970 },
+              { group: '2: 5 Year Warranty Osram', name: 'Osram Power Supply 400W 5 Year Warranty', specs: '400W - 5 Year Warranty', unit: 'nos', qty: 1, rate: 4920 }
+            ])
+          },
+          {
+            name: 'LED Injection Modules',
+            trigger_keywords: 'led module, injection module, samsung led, 3-led, led strip',
+            label: 'Type:',
+            target_section: 'all',
+            badge_color: 'cyan',
+            options: JSON.stringify([
+              { group: 'Samsung High Brightness (Cool White)', name: 'Samsung 3-LED Injection Module 1.2W Cool White', specs: '1.2W 12V IP68 6500K', unit: 'nos', qty: 1, rate: 24 },
+              { group: 'Samsung High Brightness (Cool White)', name: 'Samsung 3-LED Injection Module 1.5W Cool White', specs: '1.5W 12V IP68 7000K', unit: 'nos', qty: 1, rate: 28 },
+              { group: 'Samsung Warm & Neutral', name: 'Samsung 3-LED Injection Module 1.2W Warm White', specs: '1.2W 12V IP68 3000K', unit: 'nos', qty: 1, rate: 25 },
+              { group: 'Samsung Warm & Neutral', name: 'Samsung 3-LED Injection Module 1.2W Neutral White', specs: '1.2W 12V IP68 4000K', unit: 'nos', qty: 1, rate: 25 },
+              { group: 'RGB & Special Colors', name: 'RGB 3-LED Full Color Module 1.5W', specs: '1.5W 12V Multi-Color IP67', unit: 'nos', qty: 1, rate: 36 },
+              { group: 'RGB & Special Colors', name: 'High Power 4-LED Edge Module 2.4W', specs: '2.4W 12V Beam 15x45° Ultra Bright', unit: 'nos', qty: 1, rate: 48 }
+            ])
+          }
+        ];
+
+        const stmt = db.prepare("INSERT INTO custom_dropdowns (name, trigger_keywords, label, target_section, badge_color, options) VALUES (?, ?, ?, ?, ?, ?)");
+        defaultDropdowns.forEach(d => {
+          stmt.run(d.name, d.trigger_keywords, d.label, d.target_section, d.badge_color, d.options);
+        });
+        stmt.finalize();
+        console.log("Seeded default custom dropdown templates into database.");
+      }
+    });
+  });
+
   // Seed default materials if empty
   db.get("SELECT COUNT(*) AS count FROM materials", (err, row) => {
     if (err) return;

@@ -214,6 +214,77 @@ export default function Step2Manager({
       .catch(err => console.error('Error fetching structure materials in Step2:', err));
   }, []);
 
+  // Dynamic Custom Dropdowns & Variant Configurations (Power Supply, LED Modules, Squire Pipes, etc.)
+  const [customDropdownConfigs, setCustomDropdownConfigs] = useState([]);
+  useEffect(() => {
+    axios.get('/api/custom-dropdowns')
+      .then(res => setCustomDropdownConfigs(res.data || []))
+      .catch(err => console.error('Error fetching custom dropdown configs in Step2:', err));
+  }, []);
+
+  const matchCustomDropdown = (materialName, section = 'all') => {
+    if (!materialName || !customDropdownConfigs || customDropdownConfigs.length === 0) return null;
+    const cleanName = materialName.toLowerCase().trim();
+
+    for (const config of customDropdownConfigs) {
+      if (config.target_section && config.target_section !== 'all' && section !== 'all' && config.target_section !== section) {
+        continue;
+      }
+      const keywords = (config.trigger_keywords || config.name || '')
+        .toLowerCase()
+        .split(/[,;]+/)
+        .map(k => k.trim())
+        .filter(Boolean);
+
+      const matchedKeyword = keywords.some(k => cleanName.includes(k));
+      if (matchedKeyword) {
+        return config;
+      }
+    }
+    return null;
+  };
+
+  const getDropdownColorClass = (color = 'indigo') => {
+    switch (color) {
+      case 'amber':
+        return {
+          box: 'bg-amber-500/10 dark:bg-slate-950/80 border-amber-500/40',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
+        };
+      case 'cyan':
+        return {
+          box: 'bg-cyan-500/10 dark:bg-slate-950/80 border-cyan-500/40',
+          label: 'text-cyan-600 dark:text-cyan-400',
+          select: 'text-cyan-700 dark:text-cyan-300 focus:ring-cyan-500'
+        };
+      case 'emerald':
+        return {
+          box: 'bg-emerald-500/10 dark:bg-slate-950/80 border-emerald-500/40',
+          label: 'text-emerald-600 dark:text-emerald-400',
+          select: 'text-emerald-700 dark:text-emerald-300 focus:ring-emerald-500'
+        };
+      case 'purple':
+        return {
+          box: 'bg-purple-500/10 dark:bg-slate-950/80 border-purple-500/40',
+          label: 'text-purple-600 dark:text-purple-400',
+          select: 'text-purple-700 dark:text-purple-300 focus:ring-purple-500'
+        };
+      case 'rose':
+        return {
+          box: 'bg-rose-500/10 dark:bg-slate-950/80 border-rose-500/40',
+          label: 'text-rose-600 dark:text-rose-400',
+          select: 'text-rose-700 dark:text-rose-300 focus:ring-rose-500'
+        };
+      default:
+        return {
+          box: 'bg-indigo-500/10 dark:bg-slate-950/80 border-indigo-500/40',
+          label: 'text-indigo-600 dark:text-indigo-400',
+          select: 'text-indigo-700 dark:text-indigo-300 focus:ring-indigo-500'
+        };
+    }
+  };
+
   const squirePipeOptions = useMemo(() => {
     if (structureMaterialsList && structureMaterialsList.length > 0) {
       return structureMaterialsList.map(m => ({
@@ -1366,7 +1437,8 @@ export default function Step2Manager({
               ) : (
                 currentMaterials.map((item, idx) => {
                   const dimConfig = getUnitDimensionConfig(item.unit, item.dim_unit);
-                  const isPs = isPowerSupplyItem(item.name);
+                  const matchedCustomDropdown = matchCustomDropdown(item.name, 'material');
+                  const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
 
                   return (
@@ -1381,6 +1453,80 @@ export default function Step2Manager({
                           onChange={(val) => handleMaterialChange(idx, 'name', val)}
                           placeholder="Select Material"
                         />
+
+                        {/* Dynamic Custom Dropdown (Configured by User in Materials Master) */}
+                        {matchedCustomDropdown && (
+                          (() => {
+                            const colorStyles = getDropdownColorClass(matchedCustomDropdown.badge_color || 'indigo');
+                            const optionsList = Array.isArray(matchedCustomDropdown.options) ? matchedCustomDropdown.options : [];
+                            const groupedOptions = {};
+                            optionsList.forEach(o => {
+                              const grp = o.group || 'Standard Options';
+                              if (!groupedOptions[grp]) groupedOptions[grp] = [];
+                              groupedOptions[grp].push(o);
+                            });
+
+                            const selectedVal = (() => {
+                              const exact = optionsList.find(o => 
+                                (o.name && o.name.toLowerCase() === (item.name || '').toLowerCase()) ||
+                                (o.specs && item.description && o.specs.toLowerCase() === item.description.toLowerCase())
+                              );
+                              return exact ? exact.name : '';
+                            })();
+
+                            return (
+                              <div className={`mt-1 flex items-center gap-1 ${colorStyles.box} p-1 rounded-lg border`}>
+                                <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0`}>
+                                  {matchedCustomDropdown.label || 'Model:'}
+                                </span>
+                                <select
+                                  value={selectedVal}
+                                  onChange={(e) => {
+                                    const selName = e.target.value;
+                                    const opt = optionsList.find(o => o.name === selName);
+                                    if (opt) {
+                                      const updatedItems = [...currentMaterials];
+                                      const curr = { ...updatedItems[idx] };
+                                      curr.name = opt.name;
+                                      if (opt.specs || opt.description) {
+                                        curr.description = opt.specs || opt.description;
+                                      }
+                                      if (opt.unit) {
+                                        curr.unit = opt.unit;
+                                      }
+                                      if (opt.qty !== undefined && opt.qty !== null && opt.qty !== '') {
+                                        curr.sqft = opt.qty;
+                                      }
+                                      if (opt.rate !== undefined && opt.rate > 0) {
+                                        curr.rate = opt.rate;
+                                      }
+                                      const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+                                      const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
+                                      curr.total = Number((qty * r).toFixed(2));
+                                      updatedItems[idx] = curr;
+                                      updateQuoteData({ material_items: updatedItems });
+                                    }
+                                  }}
+                                  className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
+                                  title={`Select ${matchedCustomDropdown.name} Option`}
+                                >
+                                  <option value="">-- Select {matchedCustomDropdown.label || 'Option'} --</option>
+                                  {Object.entries(groupedOptions).map(([grpName, groupOpts]) => (
+                                    <optgroup key={grpName} label={grpName}>
+                                      {groupOpts.map((p, pIdx) => (
+                                        <option key={pIdx} value={p.name}>
+                                          {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  ))}
+                                </select>
+                              </div>
+                            );
+                          })()
+                        )}
+
+                        {/* Power Supply Fallback Dropdown */}
                         {isPs && (
                           <div className="mt-1 flex items-center gap-1 bg-amber-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-amber-500/40">
                             <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0">Model:</span>
