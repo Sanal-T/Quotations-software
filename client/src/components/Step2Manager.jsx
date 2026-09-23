@@ -228,20 +228,20 @@ export default function Step2Manager({
       }));
     }
     return [
-      { name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', item: 'Squire Pipe 1/2"', gauge: '14 Gauge', kg: 5.5, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1/2" - 16 Gauge (4.0 KG)', item: 'Squire Pipe 1/2"', gauge: '16 Gauge', kg: 4.0, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', item: 'Squire Pipe 1/2"', gauge: '18 Gauge', kg: 3.2, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 3/4"', gauge: '14 Gauge', kg: 7.2, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 3/4" - 16 Gauge (5.0 KG)', item: 'Squire Pipe 3/4"', gauge: '16 Gauge', kg: 5.0, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 1"', gauge: '14 Gauge', kg: 7.2, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', item: 'Squire Pipe 1"', gauge: '18 Gauge', kg: 5.5, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1.25" - 16 Gauge (7.4 KG)', item: 'Squire Pipe 1.1/4"', gauge: '16 Gauge', kg: 7.4, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 1.5" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 1.5"', gauge: '16 Gauge', kg: 9.6, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 2" - 16 Gauge (12.8 KG)', item: 'Squire Pipe 2"', gauge: '16 Gauge', kg: 12.8, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 2" x 1" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 2" x 1"', gauge: '16 Gauge', kg: 9.6, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 3" x 1.5" - 16 Gauge (15.4 KG)', item: 'Squire Pipe 3" X 1.5"', gauge: '16 Gauge', kg: 15.4, default_rate: 85, unit: 'nos', category: 'Square Pipe' },
-      { name: 'Squire Pipe 4" x 2" - 14 Gauge (24.8 KG)', item: 'Squire Pipe 4" x 2"', gauge: '14 Gauge', kg: 24.8, default_rate: 85, unit: 'nos', category: 'Square Pipe' }
+      { name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', item: 'Squire Pipe 1/2"', gauge: '14 Gauge', kg: 5.5, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1/2" - 16 Gauge (4.0 KG)', item: 'Squire Pipe 1/2"', gauge: '16 Gauge', kg: 4.0, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', item: 'Squire Pipe 1/2"', gauge: '18 Gauge', kg: 3.2, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 3/4"', gauge: '14 Gauge', kg: 7.2, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3/4" - 16 Gauge (5.0 KG)', item: 'Squire Pipe 3/4"', gauge: '16 Gauge', kg: 5.0, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', item: 'Squire Pipe 1"', gauge: '14 Gauge', kg: 7.2, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', item: 'Squire Pipe 1"', gauge: '18 Gauge', kg: 5.5, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1.25" - 16 Gauge (7.4 KG)', item: 'Squire Pipe 1.1/4"', gauge: '16 Gauge', kg: 7.4, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 1.5" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 1.5"', gauge: '16 Gauge', kg: 9.6, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 2" - 16 Gauge (12.8 KG)', item: 'Squire Pipe 2"', gauge: '16 Gauge', kg: 12.8, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 2" x 1" - 16 Gauge (9.6 KG)', item: 'Squire Pipe 2" x 1"', gauge: '16 Gauge', kg: 9.6, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 3" x 1.5" - 16 Gauge (15.4 KG)', item: 'Squire Pipe 3" X 1.5"', gauge: '16 Gauge', kg: 15.4, default_rate: 0, unit: 'nos', category: 'Square Pipe' },
+      { name: 'Squire Pipe 4" x 2" - 14 Gauge (24.8 KG)', item: 'Squire Pipe 4" x 2"', gauge: '14 Gauge', kg: 24.8, default_rate: 0, unit: 'nos', category: 'Square Pipe' }
     ];
   }, [structureMaterialsList]);
 
@@ -638,7 +638,7 @@ export default function Step2Manager({
       if (currentFrameItems.length === 0) {
         const defaultPipe = (squirePipeOptions && squirePipeOptions.length > 0)
           ? squirePipeOptions[0]
-          : { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 85 };
+          : { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0 };
         const initialRow = {
           id: Date.now(),
           name: defaultPipe.name || defaultPipe.item || 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
@@ -647,8 +647,8 @@ export default function Step2Manager({
           kg: defaultPipe.kg || 6.3,
           unit: 'nos',
           sqft: 1,
-          rate: defaultPipe.default_rate || defaultPipe.rate || 85,
-          total: (1 * (defaultPipe.default_rate || defaultPipe.rate || 85))
+          rate: defaultPipe.default_rate || 0,
+          total: 0
         };
         updateQuoteData({ include_frame: true, frame_items: [initialRow] });
       } else {
@@ -690,7 +690,7 @@ export default function Step2Manager({
   };
 
   const handleAddFramePipeRow = (pipeOption) => {
-    const pipe = pipeOption || (squirePipeOptions && squirePipeOptions.length > 0 ? squirePipeOptions[0] : null) || { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 85 };
+    const pipe = pipeOption || (squirePipeOptions && squirePipeOptions.length > 0 ? squirePipeOptions[0] : null) || { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0 };
     const newItem = {
       id: Date.now(),
       name: pipe.name || pipe.item || 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
@@ -699,8 +699,8 @@ export default function Step2Manager({
       kg: pipe.kg || 6.3,
       unit: 'nos',
       sqft: 1,
-      rate: pipe.default_rate || pipe.rate || 85,
-      total: (1 * (pipe.default_rate || pipe.rate || 85))
+      rate: pipe.default_rate || 0,
+      total: 0
     };
     updateQuoteData({
       include_frame: true,

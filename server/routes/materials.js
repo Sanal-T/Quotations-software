@@ -403,7 +403,12 @@ router.get('/structure', (req, res) => {
     if (err) {
       return res.status(500).json({ error: err.message });
     }
-    res.json(rows || []);
+    const formatted = (rows || []).map(r => ({
+      ...r,
+      rate: parseFloat(r.rate !== undefined ? r.rate : (r.default_rate !== undefined ? r.default_rate : 0)) || 0,
+      default_rate: parseFloat(r.default_rate !== undefined ? r.default_rate : (r.rate !== undefined ? r.rate : 0)) || 0
+    }));
+    res.json(formatted);
   });
 });
 

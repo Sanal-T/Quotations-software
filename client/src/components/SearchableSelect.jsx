@@ -248,10 +248,9 @@ export default function SearchableSelect({
                           {opt.name}
                         </div>
                         <div className="flex items-center flex-wrap gap-2 mt-0.5 text-[10px] text-slate-400">
-                          {opt.unit && <span className="font-mono text-teal-600 dark:text-teal-400">Unit: {opt.unit}</span>}
-                          {(opt.default_rate !== undefined || opt.rate !== undefined) && (
+                          {((opt.default_rate !== undefined && opt.default_rate > 0) || (opt.rate !== undefined && opt.rate > 0)) && (
                             <span className="font-mono text-slate-500 dark:text-slate-400">
-                              Rate: ₹{opt.default_rate !== undefined ? opt.default_rate : opt.rate}
+                              Rate: ₹{opt.default_rate !== undefined && opt.default_rate > 0 ? opt.default_rate : opt.rate}
                             </span>
                           )}
                           {opt.is_custom && (
