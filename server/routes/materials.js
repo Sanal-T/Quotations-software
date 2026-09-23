@@ -396,6 +396,85 @@ router.delete('/:id', (req, res) => {
   });
 });
 
+// STRUCTURE & FRAME MATERIALS ENDPOINTS
+// GET all structure materials
+router.get('/structure', (req, res) => {
+  db.all("SELECT * FROM structure_materials ORDER BY CASE WHEN sl_no IS NULL THEN 999999 ELSE sl_no END ASC, id ASC", [], (err, rows) => {
+    if (err) {
+      return res.status(500).json({ error: err.message });
+    }
+    res.json(rows || []);
+  });
+});
+
+// POST add new structure material
+router.post('/structure', (req, res) => {
+  const { sl_no, item, unit, kg, rate } = req.body;
+  if (!item || !unit) {
+    return res.status(400).json({ error: 'Item description and Unit/Gauge are required.' });
+  }
+
+  const query = `INSERT INTO structure_materials (sl_no, item, unit, kg, rate) VALUES (?, ?, ?, ?, ?)`;
+  db.run(query, [
+    sl_no ? parseInt(sl_no) : null,
+    item.trim(),
+    unit.trim(),
+    kg !== undefined && kg !== '' ? parseFloat(kg) : null,
+    rate !== undefined && rate !== '' ? parseFloat(rate) : 0
+  ], function(err) {
+    if (err) {
+      return res.status(500).json({ error: err.message });
+    }
+    res.json({
+      id: this.lastID,
+      sl_no: sl_no ? parseInt(sl_no) : null,
+      item: item.trim(),
+      unit: unit.trim(),
+      kg: kg !== undefined && kg !== '' ? parseFloat(kg) : null,
+      rate: rate !== undefined && rate !== '' ? parseFloat(rate) : 0
+    });
+  });
+});
+
+// PUT update structure material
+router.put('/structure/:id', (req, res) => {
+  const { id } = req.params;
+  const { sl_no, item, unit, kg, rate } = req.body;
+
+  db.get("SELECT * FROM structure_materials WHERE id = ?", [id], (err, existing) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!existing) return res.status(404).json({ error: 'Structure material not found.' });
+
+    const updatedSlNo = sl_no !== undefined ? (sl_no ? parseInt(sl_no) : null) : existing.sl_no;
+    const updatedItem = item !== undefined ? item.trim() : existing.item;
+    const updatedUnit = unit !== undefined ? unit.trim() : existing.unit;
+    const updatedKg = kg !== undefined ? (kg !== '' && kg !== null ? parseFloat(kg) : null) : existing.kg;
+    const updatedRate = rate !== undefined ? (rate !== '' && rate !== null ? parseFloat(rate) : 0) : existing.rate;
+
+    const query = `UPDATE structure_materials SET sl_no = ?, item = ?, unit = ?, kg = ?, rate = ? WHERE id = ?`;
+    db.run(query, [updatedSlNo, updatedItem, updatedUnit, updatedKg, updatedRate, id], function(updateErr) {
+      if (updateErr) return res.status(500).json({ error: updateErr.message });
+      res.json({
+        id: parseInt(id),
+        sl_no: updatedSlNo,
+        item: updatedItem,
+        unit: updatedUnit,
+        kg: updatedKg,
+        rate: updatedRate
+      });
+    });
+  });
+});
+
+// DELETE structure material
+router.delete('/structure/:id', (req, res) => {
+  const { id } = req.params;
+  db.run("DELETE FROM structure_materials WHERE id = ?", [id], function(err) {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json({ message: 'Structure material deleted successfully.' });
+  });
+});
+
 // Tally Prime Live XML HTTP Sync & Rate Batch Import Endpoint
 const { performTallySync, getTallySyncStatus } = require('../services/tallySyncService');
 

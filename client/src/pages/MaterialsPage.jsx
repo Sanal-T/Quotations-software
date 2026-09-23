@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles } from 'lucide-react';
+import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -13,6 +13,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const activeTab = useMemo(() => {
     const raw = (tab || searchParams.get('tab') || 'catalog').toLowerCase();
     if (raw === 'custom' || raw === 'custom-materials') return 'custom';
+    if (raw === 'structure' || raw === 'structure-materials' || raw === 'structure-and-frame' || raw === 'structure-frame') return 'structure';
     if (raw === 'history' || raw === 'trends' || raw === 'price-history') return 'history';
     return 'catalog';
   }, [tab, searchParams]);
@@ -21,6 +22,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     navigate(`/materials/${newTab}`);
     if (newTab === 'custom') {
       fetchCustomMaterials();
+    } else if (newTab === 'structure') {
+      fetchStructureMaterials();
     }
   };
 
@@ -70,6 +73,17 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [expandedPresetsName, setExpandedPresetsName] = useState(null);
   const [customActionMsg, setCustomActionMsg] = useState('');
 
+  // Structure & Frame Materials State (Square Pipes & Frame Profiles)
+  const [structureMaterials, setStructureMaterials] = useState([]);
+  const [structureLoading, setStructureLoading] = useState(false);
+  const [structureSearchQuery, setStructureSearchQuery] = useState('');
+  const [structureGaugeFilter, setStructureGaugeFilter] = useState('ALL');
+  const [editingStructureId, setEditingStructureId] = useState(null);
+  const [structureEditForm, setStructureEditForm] = useState({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
+  const [showAddStructureModal, setShowAddStructureModal] = useState(false);
+  const [newStructureForm, setNewStructureForm] = useState({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
+  const [structureActionMsg, setStructureActionMsg] = useState('');
+
   const fetchMaterials = async () => {
     try {
       setLoading(true);
@@ -100,6 +114,18 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       console.error('Fetch custom materials error:', err);
     } finally {
       setCustomLoading(false);
+    }
+  };
+
+  const fetchStructureMaterials = async () => {
+    try {
+      setStructureLoading(true);
+      const res = await axios.get('/api/materials/structure');
+      setStructureMaterials(res.data || []);
+    } catch (err) {
+      console.error('Fetch structure materials error:', err);
+    } finally {
+      setStructureLoading(false);
     }
   };
 
@@ -215,7 +241,85 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     fetchMaterials();
     fetchRateHistory();
     fetchCustomMaterials();
+    fetchStructureMaterials();
   }, []);
+
+  const handleAddStructureMaterial = async (e) => {
+    e.preventDefault();
+    if (!newStructureForm.item.trim()) {
+      alert('Item specification is required.');
+      return;
+    }
+    try {
+      const res = await axios.post('/api/materials/structure', newStructureForm);
+      setStructureActionMsg(`✅ Added "${newStructureForm.item}" to Structure & Frame Materials.`);
+      setShowAddStructureModal(false);
+      setNewStructureForm({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
+      fetchStructureMaterials();
+      setTimeout(() => setStructureActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Add structure material error:', err);
+      alert(err.response?.data?.error || 'Failed to add structure material.');
+    }
+  };
+
+  const handleStartEditStructure = (item) => {
+    setEditingStructureId(item.id);
+    setStructureEditForm({
+      sl_no: item.sl_no !== null && item.sl_no !== undefined ? item.sl_no : '',
+      item: item.item || '',
+      unit: item.unit || '14 Gauge',
+      kg: item.kg !== null && item.kg !== undefined ? item.kg : '',
+      rate: item.rate !== null && item.rate !== undefined ? item.rate : ''
+    });
+  };
+
+  const handleSaveStructureEdit = async (id) => {
+    try {
+      await axios.put(`/api/materials/structure/${id}`, structureEditForm);
+      setStructureActionMsg(`✅ Updated structure material.`);
+      setEditingStructureId(null);
+      fetchStructureMaterials();
+      setTimeout(() => setStructureActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Update structure material error:', err);
+      alert('Failed to update structure material.');
+    }
+  };
+
+  const handleDeleteStructureMaterial = async (item) => {
+    if (!window.confirm(`Delete "${item.item}" (${item.unit})?`)) return;
+    try {
+      await axios.delete(`/api/materials/structure/${item.id}`);
+      setStructureActionMsg(`✅ Deleted "${item.item}".`);
+      fetchStructureMaterials();
+      setTimeout(() => setStructureActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Delete structure material error:', err);
+      alert('Failed to delete structure material.');
+    }
+  };
+
+  const handleExportStructureCSV = () => {
+    if (structureMaterials.length === 0) return;
+    let csv = 'Sl. No,Item,Unit / Gauge,KG (Weight),Rate (INR)\n';
+    structureMaterials.forEach(m => {
+      const sl = m.sl_no || '';
+      const item = `"${(m.item || '').replace(/"/g, '""')}"`;
+      const unit = `"${(m.unit || '').replace(/"/g, '""')}"`;
+      const kg = m.kg !== null && m.kg !== undefined ? m.kg : '';
+      const rate = m.rate || 0;
+      csv += `${sl},${item},${unit},${kg},${rate}\n`;
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Structure_and_Frame_Materials_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   // Tally Prime Live Sync Request
   const handleSyncTally = async () => {
@@ -558,6 +662,34 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     });
   }, [customMaterials, customSelectedUnit, customFilterMaster, customSearchQuery]);
 
+  const filteredStructureMaterials = useMemo(() => {
+    return structureMaterials.filter(item => {
+      if (structureGaugeFilter !== 'ALL') {
+        const itemGauge = (item.unit || '').toLowerCase();
+        const targetGauge = structureGaugeFilter.toLowerCase();
+        if (!itemGauge.includes(targetGauge) && itemGauge !== targetGauge) {
+          return false;
+        }
+      }
+
+      if (!structureSearchQuery || !structureSearchQuery.trim()) return true;
+
+      const q = structureSearchQuery.toLowerCase().trim();
+      const nameMatch = (item.item || '').toLowerCase().includes(q);
+      const unitMatch = (item.unit || '').toLowerCase().includes(q);
+      const kgMatch = String(item.kg !== null && item.kg !== undefined ? item.kg : '').includes(q);
+      const slMatch = String(item.sl_no !== null && item.sl_no !== undefined ? item.sl_no : '').includes(q);
+
+      return nameMatch || unitMatch || kgMatch || slMatch;
+    });
+  }, [structureMaterials, structureGaugeFilter, structureSearchQuery]);
+
+  // Structure Material KPIs
+  const totalStructureItems = structureMaterials.length;
+  const gauge14Count = structureMaterials.filter(m => (m.unit || '').includes('14')).length;
+  const gauge16Count = structureMaterials.filter(m => (m.unit || '').includes('16')).length;
+  const gauge18Count = structureMaterials.filter(m => (m.unit || '').includes('18')).length;
+
   // KPI Statistics for History Tab
   const totalRevisions = rateHistory.length;
   const priceIncreases = rateHistory.filter(h => h.rate_diff > 0).length;
@@ -709,6 +841,23 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         >
           <Database className="w-4 h-4" />
           <span>Master Materials Catalog ({materials.length})</span>
+        </button>
+
+        <button
+          onClick={() => handleTabChange('structure')}
+          className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
+            activeTab === 'structure'
+              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Grid className="w-4 h-4" />
+          <span>Structure & Frame Materials</span>
+          <span className={`px-2 py-0.5 rounded-full font-black text-[10px] ${
+            activeTab === 'structure' ? 'bg-amber-400 text-slate-950' : 'bg-slate-300 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+          }`}>
+            {structureMaterials.length}
+          </span>
         </button>
 
         <button
@@ -919,7 +1068,331 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         </div>
       )}
 
-      {/* TAB 2: CUSTOM MATERIALS FROM PRESETS */}
+      {/* TAB 2: STRUCTURE & FRAME MATERIALS (Square Pipes & Frame Profiles) */}
+      {activeTab === 'structure' && (
+        <div className="space-y-6 animate-fadeIn">
+          {/* Informational Banner */}
+          <div className="bg-gradient-to-r from-teal-500/10 via-indigo-500/10 to-blue-500/10 dark:from-teal-500/20 dark:via-indigo-500/20 dark:to-blue-500/20 p-5 rounded-3xl border border-teal-500/20 dark:border-teal-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-center gap-3.5">
+              <div className="p-3 bg-teal-500/20 rounded-2xl text-teal-600 dark:text-teal-400">
+                <Grid className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>Structure & Frame Materials</span>
+                  <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30">
+                    MS Square Pipes & Profiles
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Complete specifications of MS Square Pipes, Gauge thicknesses (14G, 16G, 18G), and unit weights (KG) for structure fabrication & truss framework.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+              <button
+                onClick={() => setShowAddStructureModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Profile</span>
+              </button>
+
+              <button
+                onClick={handleExportStructureCSV}
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                title="Export Structure Materials to CSV/Excel"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Export CSV</span>
+              </button>
+
+              <button
+                onClick={fetchStructureMaterials}
+                disabled={structureLoading}
+                className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${structureLoading ? 'animate-spin' : ''}`} />
+                <span>{structureLoading ? 'Refreshing...' : 'Refresh'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Feedback Message */}
+          {structureActionMsg && (
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between shadow-sm">
+              <span>{structureActionMsg}</span>
+              <button onClick={() => setStructureActionMsg('')} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* KPI Summary Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+                <Box className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-slate-900 dark:text-white">
+                  {totalStructureItems}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  Total Pipe Profiles
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                <Grid className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-indigo-600 dark:text-indigo-400">
+                  {gauge14Count}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  14 Gauge (Heavy)
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                <Grid className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-blue-600 dark:text-blue-400">
+                  {gauge16Count}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  16 Gauge (Standard)
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                <Grid className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-xl font-black font-mono text-emerald-600 dark:text-emerald-400">
+                  {gauge18Count}
+                </div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                  18 Gauge (Light)
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Search and Gauge Filters */}
+          <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="relative w-full sm:w-96">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <input
+                type="text"
+                value={structureSearchQuery}
+                onChange={(e) => setStructureSearchQuery(e.target.value)}
+                placeholder="Search pipe size, e.g. 1/2, 2x1, 14 Gauge, 8.4 kg..."
+                className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
+              {[
+                { label: `All (${totalStructureItems})`, value: 'ALL' },
+                { label: `14 Gauge (${gauge14Count})`, value: '14 Gauge' },
+                { label: `16 Gauge (${gauge16Count})`, value: '16 Gauge' },
+                { label: `18 Gauge (${gauge18Count})`, value: '18 Gauge' }
+              ].map(g => (
+                <button
+                  key={g.value}
+                  onClick={() => setStructureGaugeFilter(g.value)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    structureGaugeFilter === g.value
+                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow'
+                      : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Structure Materials Data Table (Exact Excel Format) */}
+          <div className="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="p-3.5 w-16 text-center">SI. No</th>
+                    <th className="p-3.5">Item (Pipe Specification)</th>
+                    <th className="p-3.5 w-36 text-center">Unit / Gauge</th>
+                    <th className="p-3.5 w-32 text-right">KG (Weight)</th>
+                    <th className="p-3.5 w-32 text-right">Rate (₹)</th>
+                    <th className="p-3.5 w-28 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
+                  {filteredStructureMaterials.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        {structureLoading ? 'Loading structure materials...' : 'No structure materials found.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredStructureMaterials.map((item, idx) => {
+                      const isEditing = editingStructureId === item.id;
+                      const gaugeStr = (item.unit || '').toLowerCase();
+                      const is14G = gaugeStr.includes('14');
+                      const is16G = gaugeStr.includes('16');
+                      const is18G = gaugeStr.includes('18');
+
+                      const gaugeBadgeStyle = is14G
+                        ? 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                        : is16G
+                        ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                        : is18G
+                        ? 'bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800'
+                        : 'bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+
+                      if (isEditing) {
+                        return (
+                          <tr key={item.id} className="bg-amber-500/5 dark:bg-amber-500/10">
+                            <td className="p-2 text-center">
+                              <input
+                                type="number"
+                                value={structureEditForm.sl_no}
+                                onChange={(e) => setStructureEditForm({ ...structureEditForm, sl_no: e.target.value })}
+                                className="w-12 px-1.5 py-1 text-center font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
+                              />
+                            </td>
+                            <td className="p-2">
+                              <input
+                                type="text"
+                                value={structureEditForm.item}
+                                onChange={(e) => setStructureEditForm({ ...structureEditForm, item: e.target.value })}
+                                className="w-full px-2 py-1 font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
+                              />
+                            </td>
+                            <td className="p-2 text-center">
+                              <select
+                                value={structureEditForm.unit}
+                                onChange={(e) => setStructureEditForm({ ...structureEditForm, unit: e.target.value })}
+                                className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none font-bold"
+                              >
+                                <option value="14 Gauge">14 Gauge</option>
+                                <option value="16 Gauge">16 Gauge</option>
+                                <option value="18 Gauge">18 Gauge</option>
+                                <option value="12 Gauge">12 Gauge</option>
+                                <option value="20 Gauge">20 Gauge</option>
+                                <option value="PCS">PCS</option>
+                                <option value="Kg">Kg</option>
+                              </select>
+                            </td>
+                            <td className="p-2 text-right">
+                              <input
+                                type="number"
+                                step="0.1"
+                                value={structureEditForm.kg}
+                                onChange={(e) => setStructureEditForm({ ...structureEditForm, kg: e.target.value })}
+                                placeholder="KG"
+                                className="w-20 px-2 py-1 text-right font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
+                              />
+                            </td>
+                            <td className="p-2 text-right">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={structureEditForm.rate}
+                                onChange={(e) => setStructureEditForm({ ...structureEditForm, rate: e.target.value })}
+                                placeholder="Rate"
+                                className="w-20 px-2 py-1 text-right font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none text-amber-600"
+                              />
+                            </td>
+                            <td className="p-2 text-center">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  onClick={() => handleSaveStructureEdit(item.id)}
+                                  className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                                  title="Save Changes"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => setEditingStructureId(null)}
+                                  className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-300 transition"
+                                  title="Cancel"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
+                          <td className="p-3.5 text-center font-mono text-[11px] text-slate-400">
+                            {item.sl_no || idx + 1}
+                          </td>
+                          <td className="p-3.5">
+                            <div className="font-bold text-slate-900 dark:text-white text-sm">
+                              {item.item}
+                            </div>
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono border ${gaugeBadgeStyle}`}>
+                              {item.unit}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-right font-mono font-bold">
+                            {item.kg !== null && item.kg !== undefined && item.kg !== '' ? (
+                              <span className="text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+                                {item.kg} KG
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 text-right font-mono font-bold text-amber-600 dark:text-amber-400">
+                            {item.rate && item.rate > 0 ? `₹${parseFloat(item.rate).toLocaleString()}` : '-'}
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <div className="flex items-center justify-center gap-2">
+                              <button
+                                onClick={() => handleStartEditStructure(item)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition"
+                                title="Edit Profile"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteStructureMaterial(item)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition"
+                                title="Delete Profile"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: CUSTOM MATERIALS FROM PRESETS */}
       {activeTab === 'custom' && (
         <div className="space-y-6 animate-fadeIn">
           {/* Informational Banner */}
@@ -1465,6 +1938,135 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 Cancel
               </button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Add Structure Material Modal */}
+      {showAddStructureModal && createPortal(
+        <div
+          className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddStructureModal(false);
+          }}
+        >
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 relative space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowAddStructureModal(false)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+                <Grid className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                  Add Structure Material Profile
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  New MS Square Pipe section & weight specification
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAddStructureMaterial} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Sl. No
+                </label>
+                <input
+                  type="number"
+                  value={newStructureForm.sl_no}
+                  onChange={(e) => setNewStructureForm({ ...newStructureForm, sl_no: e.target.value })}
+                  placeholder={String(structureMaterials.length + 1)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Item / Pipe Specification *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newStructureForm.item}
+                  onChange={(e) => setNewStructureForm({ ...newStructureForm, item: e.target.value })}
+                  placeholder='e.g. Squire Pipe 2" x 2"'
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Unit / Gauge *
+                  </label>
+                  <select
+                    value={newStructureForm.unit}
+                    onChange={(e) => setNewStructureForm({ ...newStructureForm, unit: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                  >
+                    <option value="14 Gauge">14 Gauge</option>
+                    <option value="16 Gauge">16 Gauge</option>
+                    <option value="18 Gauge">18 Gauge</option>
+                    <option value="12 Gauge">12 Gauge</option>
+                    <option value="20 Gauge">20 Gauge</option>
+                    <option value="PCS">PCS</option>
+                    <option value="Kg">Kg</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    KG (Weight)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={newStructureForm.kg}
+                    onChange={(e) => setNewStructureForm({ ...newStructureForm, kg: e.target.value })}
+                    placeholder="e.g. 14.5"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold focus:border-teal-500 outline-none text-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Default Rate (₹) (Optional)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={newStructureForm.rate}
+                  onChange={(e) => setNewStructureForm({ ...newStructureForm, rate: e.target.value })}
+                  placeholder="e.g. 85"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold focus:border-teal-500 outline-none text-amber-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddStructureModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition"
+                >
+                  Add Profile
+                </button>
+              </div>
+            </form>
           </div>
         </div>,
         document.body

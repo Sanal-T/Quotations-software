@@ -58,6 +58,19 @@ db.serialize(() => {
     )
   `);
 
+  // Create Structure & Frame Materials Table
+  db.run(`
+    CREATE TABLE IF NOT EXISTS structure_materials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sl_no INTEGER,
+      item TEXT NOT NULL,
+      unit TEXT NOT NULL,
+      kg REAL,
+      rate REAL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
   // Seed default materials if empty
   db.get("SELECT COUNT(*) AS count FROM materials", (err, row) => {
     if (err) return;
