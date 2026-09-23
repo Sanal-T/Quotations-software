@@ -1948,7 +1948,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 className="w-full md:w-auto flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-md shadow-indigo-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Create Custom Dropdown</span>
+                <span>Create Custom Dropdown</span>
               </button>
             </div>
           </div>
@@ -2508,9 +2508,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       {/* MODAL: CREATE / EDIT CUSTOM DROPDOWN */}
       {showDropdownModal && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-fadeIn overflow-y-auto">
-          <div className="relative w-full max-w-4xl max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+          <div className="relative w-full max-w-6xl max-h-[92vh] flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
             {/* Modal Header */}
-            <div className="flex items-center justify-between p-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+            <div className="flex items-center justify-between px-7 py-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
                   <Sliders className="w-5 h-5" />
@@ -2527,16 +2527,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               <button
                 type="button"
                 onClick={() => setShowDropdownModal(false)}
-                className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 transition"
+                className="p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Modal Form Content */}
-            <form onSubmit={handleSaveDropdown} className="flex-1 overflow-y-auto p-6 space-y-6">
+            <form onSubmit={handleSaveDropdown} className="flex-1 overflow-y-auto p-7 space-y-6">
               {/* Basic Details Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Dropdown Name *
@@ -2546,8 +2546,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     required
                     value={dropdownForm.name}
                     onChange={(e) => setDropdownForm({ ...dropdownForm, name: e.target.value })}
-                    placeholder="e.g. Samsung LED Modules, Acrylic Cast Sheets"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                    placeholder="e.g. Samsung LED Modules, Acrylic Cast Sheets, Squire Pipes"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
                 </div>
 
@@ -2561,9 +2561,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     value={dropdownForm.trigger_keywords}
                     onChange={(e) => setDropdownForm({ ...dropdownForm, trigger_keywords: e.target.value })}
                     placeholder="e.g. led, samsung, injection module"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
-                  <p className="text-[10px] text-slate-400 mt-1">
+                  <p className="text-[10.5px] text-slate-400 mt-1">
                     When item name in quote matches any keyword, this dropdown activates.
                   </p>
                 </div>
@@ -2577,7 +2577,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     value={dropdownForm.label}
                     onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
                     placeholder="e.g. Model:, Profile:, Type:"
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
                 </div>
 
@@ -2588,7 +2588,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   <select
                     value={dropdownForm.target_section}
                     onChange={(e) => setDropdownForm({ ...dropdownForm, target_section: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none cursor-pointer"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none cursor-pointer"
                   >
                     <option value="all">All Sections</option>
                     <option value="material">Main Materials Only</option>
@@ -2623,7 +2623,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <span>Dropdown Options & Variants ({dropdownForm.options.length})</span>
                     </h3>
                     <p className="text-[11px] text-slate-400">
@@ -2633,10 +2633,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   <button
                     type="button"
                     onClick={() => handleAddOptionRow()}
-                    className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center gap-1 cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>+ Add Option Row</span>
+                    <span>Add Option Row</span>
                   </button>
                 </div>
 
@@ -2644,23 +2644,23 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
-                        <th className="p-2.5 w-10 text-center">#</th>
-                        <th className="p-2.5 min-w-[160px]">Category / Group (Optgroup)</th>
-                        <th className="p-2.5 min-w-[200px]">Item / Variant Name *</th>
-                        <th className="p-2.5 min-w-[150px]">Specs / Description</th>
-                        <th className="p-2.5 w-24 text-center">Unit</th>
-                        <th className="p-2.5 w-24 text-center">Default Qty / Weight</th>
-                        <th className="p-2.5 w-28 text-right">Default Rate (₹)</th>
-                        <th className="p-2.5 w-20 text-center">Actions</th>
+                        <th className="p-3 w-10 text-center">#</th>
+                        <th className="p-3 min-w-[180px]">Category / Group (Optgroup)</th>
+                        <th className="p-3 min-w-[220px]">Item / Variant Name *</th>
+                        <th className="p-3 min-w-[180px]">Specs / Description</th>
+                        <th className="p-3 w-28 text-center">Unit</th>
+                        <th className="p-3 w-28 text-center">Default Qty / Weight</th>
+                        <th className="p-3 w-32 text-right">Default Rate (₹)</th>
+                        <th className="p-3 w-20 text-center">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                       {dropdownForm.options.map((opt, oIdx) => (
                         <tr key={oIdx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition">
-                          <td className="p-2 text-center text-slate-400 font-mono text-[11px]">
+                          <td className="p-2.5 text-center text-slate-400 font-mono text-[11px]">
                             {oIdx + 1}
                           </td>
-                          <td className="p-2">
+                          <td className="p-2.5">
                             <input
                               type="text"
                               value={opt.group}
@@ -2669,7 +2669,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:border-indigo-500"
                             />
                           </td>
-                          <td className="p-2">
+                          <td className="p-2.5">
                             <input
                               type="text"
                               required
@@ -2679,7 +2679,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500"
                             />
                           </td>
-                          <td className="p-2">
+                          <td className="p-2.5">
                             <input
                               type="text"
                               value={opt.specs}
@@ -2688,11 +2688,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-indigo-500"
                             />
                           </td>
-                          <td className="p-2 text-center">
+                          <td className="p-2.5 text-center">
                             <select
                               value={opt.unit || 'nos'}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'unit', e.target.value)}
-                              className="w-full px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500"
+                              className="w-24 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500"
                             >
                               <option value="nos">nos</option>
                               <option value="Kg">Kg</option>
@@ -2705,27 +2705,27 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               <option value="Set">Set</option>
                             </select>
                           </td>
-                          <td className="p-2 text-center">
+                          <td className="p-2.5 text-center">
                             <input
                               type="number"
                               step="any"
                               value={opt.qty !== undefined ? opt.qty : 1}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'qty', e.target.value)}
                               placeholder="1"
-                              className="w-full px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500"
+                              className="w-20 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500"
                             />
                           </td>
-                          <td className="p-2 text-right">
+                          <td className="p-2.5 text-right">
                             <input
                               type="number"
                               step="0.01"
                               value={opt.rate !== undefined ? opt.rate : ''}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'rate', e.target.value)}
                               placeholder="0"
-                              className="w-full px-2 py-1.5 rounded-lg bg-amber-50/60 dark:bg-slate-950 border border-amber-300/80 dark:border-slate-700 text-right font-mono text-xs font-bold text-amber-700 dark:text-amber-300 outline-none focus:border-indigo-500"
+                              className="w-24 px-2 py-1.5 rounded-lg bg-amber-50/60 dark:bg-slate-950 border border-amber-300/80 dark:border-slate-700 text-right font-mono text-xs font-bold text-amber-700 dark:text-amber-300 outline-none focus:border-indigo-500"
                             />
                           </td>
-                          <td className="p-2 text-center">
+                          <td className="p-2.5 text-center">
                             <div className="flex items-center justify-center gap-1">
                               <button
                                 type="button"
