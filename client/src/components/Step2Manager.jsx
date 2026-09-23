@@ -636,18 +636,15 @@ export default function Step2Manager({
   const handleToggleIncludeFrame = (enabled) => {
     if (enabled) {
       if (currentFrameItems.length === 0) {
-        const defaultPipe = (squirePipeOptions && squirePipeOptions.length > 0)
-          ? squirePipeOptions[0]
-          : { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0 };
         const initialRow = {
           id: Date.now(),
-          name: defaultPipe.name || defaultPipe.item || 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
-          description: `${defaultPipe.gauge || defaultPipe.unit || '16 Gauge'} (${defaultPipe.kg ? `${defaultPipe.kg} KG` : ''})`.trim(),
-          gauge: defaultPipe.gauge || defaultPipe.unit || '16 Gauge',
-          kg: defaultPipe.kg || 6.3,
+          name: 'Squire Pipe',
+          description: '-',
+          gauge: '-',
+          kg: '',
           unit: 'nos',
           sqft: 1,
-          rate: defaultPipe.default_rate || 0,
+          rate: '',
           total: 0
         };
         updateQuoteData({ include_frame: true, frame_items: [initialRow] });
@@ -679,6 +676,8 @@ export default function Step2Manager({
         if (!currentItem.unit) {
           currentItem.unit = 'nos';
         }
+      } else {
+        currentItem.name = value;
       }
     }
 
@@ -690,16 +689,16 @@ export default function Step2Manager({
   };
 
   const handleAddFramePipeRow = (pipeOption) => {
-    const pipe = pipeOption || (squirePipeOptions && squirePipeOptions.length > 0 ? squirePipeOptions[0] : null) || { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 0 };
+    const pipe = pipeOption || null;
     const newItem = {
       id: Date.now(),
-      name: pipe.name || pipe.item || 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
-      description: `${pipe.gauge || pipe.unit || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
-      gauge: pipe.gauge || pipe.unit || '16 Gauge',
-      kg: pipe.kg || 6.3,
-      unit: 'nos',
+      name: pipe ? (pipe.name || pipe.item || 'Squire Pipe') : 'Squire Pipe',
+      description: pipe ? `${pipe.gauge || pipe.unit || ''} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim() : '-',
+      gauge: pipe ? (pipe.gauge || pipe.unit || '-') : '-',
+      kg: pipe ? (pipe.kg || '') : '',
+      unit: pipe ? (pipe.unit || 'nos') : 'nos',
       sqft: 1,
-      rate: pipe.default_rate || 0,
+      rate: pipe ? (pipe.default_rate || '') : '',
       total: 0
     };
     updateQuoteData({
