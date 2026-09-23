@@ -636,14 +636,14 @@ export default function Step2Manager({
   const handleToggleIncludeFrame = (enabled) => {
     if (enabled) {
       if (currentFrameItems.length === 0) {
-        const defaultPipe = (structureMaterialsList && structureMaterialsList.length > 0)
-          ? structureMaterialsList[0]
-          : { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 85 };
+        const defaultPipe = (squirePipeOptions && squirePipeOptions.length > 0)
+          ? squirePipeOptions[0]
+          : { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 85 };
         const initialRow = {
           id: Date.now(),
-          name: defaultPipe.item || 'Squire Pipe 1"',
-          description: `${defaultPipe.unit || defaultPipe.gauge || '16 Gauge'} (${defaultPipe.kg ? `${defaultPipe.kg} KG` : ''})`.trim(),
-          gauge: defaultPipe.unit || defaultPipe.gauge || '16 Gauge',
+          name: defaultPipe.name || defaultPipe.item || 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
+          description: `${defaultPipe.gauge || defaultPipe.unit || '16 Gauge'} (${defaultPipe.kg ? `${defaultPipe.kg} KG` : ''})`.trim(),
+          gauge: defaultPipe.gauge || defaultPipe.unit || '16 Gauge',
           kg: defaultPipe.kg || 6.3,
           unit: 'nos',
           sqft: 1,
@@ -669,7 +669,7 @@ export default function Step2Manager({
         (p.item && p.item.toLowerCase() === value.toLowerCase())
       );
       if (matched) {
-        currentItem.name = matched.item || value;
+        currentItem.name = matched.name || matched.item || value;
         currentItem.gauge = matched.gauge || currentItem.gauge || '';
         currentItem.kg = matched.kg !== undefined ? matched.kg : currentItem.kg;
         currentItem.description = `${matched.gauge || ''} (${matched.kg ? `${matched.kg} KG` : ''})`.trim();
@@ -690,12 +690,12 @@ export default function Step2Manager({
   };
 
   const handleAddFramePipeRow = (pipeOption) => {
-    const pipe = pipeOption || (structureMaterialsList && structureMaterialsList.length > 0 ? structureMaterialsList[0] : null) || { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 85 };
+    const pipe = pipeOption || (squirePipeOptions && squirePipeOptions.length > 0 ? squirePipeOptions[0] : null) || { name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', item: 'Squire Pipe 1"', gauge: '16 Gauge', kg: 6.3, default_rate: 85 };
     const newItem = {
       id: Date.now(),
-      name: pipe.item || 'Squire Pipe 1"',
-      description: `${pipe.unit || pipe.gauge || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
-      gauge: pipe.unit || pipe.gauge || '16 Gauge',
+      name: pipe.name || pipe.item || 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
+      description: `${pipe.gauge || pipe.unit || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
+      gauge: pipe.gauge || pipe.unit || '16 Gauge',
       kg: pipe.kg || 6.3,
       unit: 'nos',
       sqft: 1,
@@ -1631,7 +1631,7 @@ export default function Step2Manager({
           </div>
         ) : (
           /* VIEW WHEN ENABLED: STRUCTURE MATERIALS TABLE */
-          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          <div className="overflow-x-auto min-h-[380px] pb-44 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60 shadow-sm">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

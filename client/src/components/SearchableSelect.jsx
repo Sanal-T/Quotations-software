@@ -34,7 +34,7 @@ export default function SearchableSelect({
   useEffect(() => {
     if (isOpen) {
       setSearchTerm(value || '');
-      const curIdx = options.findIndex(o => o.name === value);
+      const curIdx = options.findIndex(o => o.name === value || o.item === value);
       setSelectedIndex(curIdx >= 0 ? curIdx : 0);
       setTimeout(() => {
         if (searchInputRef.current) {
@@ -149,7 +149,7 @@ export default function SearchableSelect({
     }
   };
 
-  const selectedItem = options.find(o => o.name === value);
+  const selectedItem = options.find(o => o.name === value || o.item === value);
 
   return (
     <div className={`relative w-full ${className}`} ref={containerRef}>
