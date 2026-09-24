@@ -637,6 +637,66 @@ export default function Step2Manager({
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
   };
 
+  const handleAddLedRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('led') || kw.includes('module') || kw.includes('injection') || kw.includes('strip');
+    });
+
+    const firstOpt = matchedConfig?.options?.[0];
+    const defaultName = firstOpt?.name || 'Samsung 3-LED 1.2W Cool White';
+    const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 24;
+    const defaultUnit = firstOpt?.unit || 'NOS';
+    const defaultSpecs = firstOpt?.specs || '';
+    const defaultQty = firstOpt?.qty || 1;
+
+    const newItem = {
+      id: Date.now(),
+      name: defaultName,
+      description: defaultSpecs,
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: defaultQty,
+      unit: defaultUnit,
+      rate: defaultRate,
+      total: Number((defaultQty * defaultRate).toFixed(2)),
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+  };
+
+  const handleAddVinylRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('vinyl') || kw.includes('print') || kw.includes('radium') || kw.includes('film');
+    });
+
+    const firstOpt = matchedConfig?.options?.[0];
+    const defaultName = firstOpt?.name || 'Eco solvent + lamination';
+    const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 41;
+    const defaultUnit = firstOpt?.unit || 'SQFT';
+    const defaultSpecs = firstOpt?.specs || '';
+    const defaultQty = firstOpt?.qty || 1;
+
+    const newItem = {
+      id: Date.now(),
+      name: defaultName,
+      description: defaultSpecs,
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: defaultQty,
+      unit: defaultUnit,
+      rate: defaultRate,
+      total: Number((defaultQty * defaultRate).toFixed(2)),
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+  };
+
   const handleTableLastField = () => {
     shouldFocusNewRowRef.current = true;
     handleAddMaterialRow();
@@ -1512,8 +1572,28 @@ export default function Step2Manager({
 
             <button
               type="button"
+              onClick={handleAddLedRow}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border border-cyan-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+              title="Quick Add LED Module / Strip with custom dropdown"
+            >
+              <Plus className="w-4 h-4 text-cyan-500" />
+              <span>LED</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddVinylRow}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+              title="Quick Add Vinyl Print / Substrate with custom dropdown"
+            >
+              <Plus className="w-4 h-4 text-rose-500" />
+              <span>Vinyl</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleAddPowerSupplyRow}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
               title="Add Power Supply with warranty & wattage options"
             >
               <Plus className="w-4 h-4 text-amber-500" />
@@ -1522,7 +1602,7 @@ export default function Step2Manager({
 
             <button
               onClick={handleAddMaterialRow}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition hover:scale-[1.02] active:scale-95"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add Material Item</span>
