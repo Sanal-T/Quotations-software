@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box, Sliders, Copy, Eye, Tag, ChevronDown, Settings } from 'lucide-react';
+import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box, Sliders, Copy, Eye, Tag, ChevronDown, Settings, RotateCcw, RotateCw } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
@@ -371,7 +371,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         target_material_category: d.target_material_category || 'All Categories',
         options: d.options
       };
-      await axios.post('/api/custom-dropdowns', duplicateData);
+      const res = await axios.post('/api/custom-dropdowns', duplicateData);
+      setPast(prev => [...prev, { type: 'DUPLICATE_DROPDOWN', item: res.data || duplicateData, createdId: res.data?.id }]);
+      setFuture([]);
       setDropdownActionMsg(`✅ Duplicated "${d.name}".`);
       fetchCustomDropdowns();
       setTimeout(() => setDropdownActionMsg(''), 5000);
@@ -417,10 +419,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     try {
       if (editingDropdownId) {
-        await axios.put(`/api/custom-dropdowns/${editingDropdownId}`, payload);
+        const oldD = customDropdowns.find(d => d.id === editingDropdownId);
+        const res = await axios.put(`/api/custom-dropdowns/${editingDropdownId}`, payload);
+        setPast(prev => [...prev, { type: 'EDIT_DROPDOWN', id: editingDropdownId, oldDropdown: oldD, newDropdown: payload }]);
+        setFuture([]);
         setDropdownActionMsg(`✅ Updated custom dropdown "${payload.name}".`);
       } else {
-        await axios.post('/api/custom-dropdowns', payload);
+        const res = await axios.post('/api/custom-dropdowns', payload);
+        setPast(prev => [...prev, { type: 'CREATE_DROPDOWN', item: res.data || payload, createdId: res.data?.id }]);
+        setFuture([]);
         setDropdownActionMsg(`✅ Created custom dropdown "${payload.name}".`);
       }
       setShowDropdownModal(false);
@@ -577,6 +584,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     if (!window.confirm(`Are you sure you want to delete the custom dropdown "${d.name}"?`)) return;
     try {
       await axios.delete(`/api/custom-dropdowns/${d.id}`);
+      setPast(prev => [...prev, { type: 'DELETE_DROPDOWN', item: d }]);
+      setFuture([]);
       setDropdownActionMsg(`✅ Deleted custom dropdown "${d.name}".`);
       fetchCustomDropdowns();
       setTimeout(() => setDropdownActionMsg(''), 5000);
@@ -797,6 +806,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     }
     try {
       const res = await axios.post('/api/materials/structure', newStructureForm);
+      setPast(prev => [...prev, { type: 'ADD_STRUCTURE', item: res.data || newStructureForm }]);
+      setFuture([]);
       setStructureActionMsg(`✅ Added "${newStructureForm.item}" to Structure & Frame Materials.`);
       setShowAddStructureModal(false);
       setNewStructureForm({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
@@ -815,7 +826,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       return;
     }
     try {
-      await axios.post('/api/materials/structure', inlineStructureForm);
+      const res = await axios.post('/api/materials/structure', inlineStructureForm);
+      setPast(prev => [...prev, { type: 'ADD_STRUCTURE', item: res.data || inlineStructureForm }]);
+      setFuture([]);
       setStructureActionMsg(`✅ Added "${inlineStructureForm.item}" to Structure & Frame Materials.`);
       setInlineStructureForm({ item: '', unit: '14 Gauge', kg: '', rate: '' });
       fetchStructureMaterials();
@@ -833,7 +846,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       return;
     }
     try {
-      await axios.post('/api/materials/custom', inlineCustomForm);
+      const res = await axios.post('/api/materials/custom', inlineCustomForm);
+      setPast(prev => [...prev, { type: 'ADD_CUSTOM_MATERIAL', item: res.data || inlineCustomForm }]);
+      setFuture([]);
       setCustomActionMsg(`✅ Added "${inlineCustomForm.name}" to Custom Materials.`);
       setInlineCustomForm({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
       fetchCustomMaterials();
@@ -851,7 +866,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       return;
     }
     try {
-      await axios.post('/api/materials/custom', newCustomModalForm);
+      const res = await axios.post('/api/materials/custom', newCustomModalForm);
+      setPast(prev => [...prev, { type: 'ADD_CUSTOM_MATERIAL', item: res.data || newCustomModalForm }]);
+      setFuture([]);
       setCustomActionMsg(`✅ Added "${newCustomModalForm.name}" to Custom Materials.`);
       setShowAddCustomModal(false);
       setNewCustomModalForm({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
@@ -867,6 +884,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     if (!window.confirm(`Delete custom material "${item.name}"?`)) return;
     try {
       await axios.delete('/api/materials/custom', { data: { name: item.name, id: item.id } });
+      setPast(prev => [...prev, { type: 'DELETE_CUSTOM_MATERIAL', item }]);
+      setFuture([]);
       setCustomActionMsg(`✅ Deleted "${item.name}".`);
       fetchCustomMaterials();
       setTimeout(() => setCustomActionMsg(''), 5000);
@@ -889,7 +908,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
   const handleSaveStructureEdit = async (id) => {
     try {
-      await axios.put(`/api/materials/structure/${id}`, structureEditForm);
+      const existing = structureMaterials.find(m => m.id === id);
+      const res = await axios.put(`/api/materials/structure/${id}`, structureEditForm);
+      setPast(prev => [...prev, { type: 'EDIT_STRUCTURE', id, oldItem: existing, newItem: res.data || structureEditForm }]);
+      setFuture([]);
       setStructureActionMsg(`✅ Updated structure material.`);
       setEditingStructureId(null);
       fetchStructureMaterials();
@@ -904,6 +926,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     if (!window.confirm(`Delete "${item.item}" (${item.unit})?`)) return;
     try {
       await axios.delete(`/api/materials/structure/${item.id}`);
+      setPast(prev => [...prev, { type: 'DELETE_STRUCTURE', item }]);
+      setFuture([]);
       setStructureActionMsg(`✅ Deleted "${item.item}".`);
       fetchStructureMaterials();
       setTimeout(() => setStructureActionMsg(''), 5000);
@@ -1044,8 +1068,32 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         });
         setCustomActionMsg(`↩️ Reverted rate for "${action.item.name}" to ₹${action.oldRate}`);
       } else if (action.type === 'DELETE') {
-        await axios.post('/api/materials', action.item);
+        const res = await axios.post('/api/materials', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
         setCustomActionMsg(`↩️ Restored "${action.item.name}"`);
+      } else if (action.type === 'ADD_STRUCTURE') {
+        if (action.item.id) {
+          await axios.delete(`/api/materials/structure/${action.item.id}`);
+        } else {
+          const sRes = await axios.get('/api/materials/structure');
+          const found = (sRes.data || []).find(s => s.item === action.item.item && s.unit === action.item.unit);
+          if (found) await axios.delete(`/api/materials/structure/${found.id}`);
+        }
+        setCustomActionMsg(`↩️ Reverted: Deleted structure profile "${action.item.item}"`);
+      } else if (action.type === 'EDIT_STRUCTURE') {
+        await axios.put(`/api/materials/structure/${action.id}`, action.oldItem);
+        setCustomActionMsg(`↩️ Reverted changes to "${action.oldItem.item}"`);
+      } else if (action.type === 'DELETE_STRUCTURE') {
+        const res = await axios.post('/api/materials/structure', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
+        setCustomActionMsg(`↩️ Restored structure profile "${action.item.item}"`);
+      } else if (action.type === 'ADD_CUSTOM_MATERIAL') {
+        await axios.delete('/api/materials/custom', { data: { name: action.item.name, id: action.item.id } });
+        setCustomActionMsg(`↩️ Reverted: Deleted custom material "${action.item.name}"`);
+      } else if (action.type === 'DELETE_CUSTOM_MATERIAL') {
+        const res = await axios.post('/api/materials/custom', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
+        setCustomActionMsg(`↩️ Restored custom material "${action.item.name}"`);
       } else if (action.type === 'EDIT_CUSTOM_RATE') {
         await axios.put('/api/materials/custom/rate', {
           materialName: action.materialName,
@@ -1069,6 +1117,22 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           category: action.masterItem.category
         });
         setCustomActionMsg(`↩️ Restored "${action.item.name}" to Master Catalog`);
+      } else if (action.type === 'CREATE_DROPDOWN' || action.type === 'DUPLICATE_DROPDOWN') {
+        if (action.createdId) {
+          await axios.delete(`/api/custom-dropdowns/${action.createdId}`);
+        } else {
+          const dRes = await axios.get('/api/custom-dropdowns');
+          const found = (dRes.data || []).find(d => d.name === action.item.name);
+          if (found) await axios.delete(`/api/custom-dropdowns/${found.id}`);
+        }
+        setCustomActionMsg(`↩️ Reverted: Deleted dropdown "${action.item.name}"`);
+      } else if (action.type === 'EDIT_DROPDOWN') {
+        await axios.put(`/api/custom-dropdowns/${action.id}`, action.oldDropdown);
+        setCustomActionMsg(`↩️ Reverted changes to dropdown "${action.oldDropdown.name}"`);
+      } else if (action.type === 'DELETE_DROPDOWN') {
+        const res = await axios.post('/api/custom-dropdowns', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
+        setCustomActionMsg(`↩️ Restored dropdown "${action.item.name}"`);
       }
 
       setPast(newPast);
@@ -1076,6 +1140,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       fetchMaterials();
       fetchRateHistory();
       fetchCustomMaterials();
+      fetchStructureMaterials();
+      fetchCustomDropdowns();
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Undo error:', err);
@@ -1089,7 +1155,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     try {
       if (action.type === 'ADD') {
-        await axios.post('/api/materials', action.item);
+        const res = await axios.post('/api/materials', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
         setCustomActionMsg(`↪️ Redone: Re-added "${action.item.name}"`);
       } else if (action.type === 'EDIT_RATE') {
         await axios.put(`/api/materials/${action.item.id}`, {
@@ -1102,6 +1169,23 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       } else if (action.type === 'DELETE') {
         await axios.delete(`/api/materials/${action.item.id}`);
         setCustomActionMsg(`↪️ Redone: Deleted "${action.item.name}"`);
+      } else if (action.type === 'ADD_STRUCTURE') {
+        const res = await axios.post('/api/materials/structure', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
+        setCustomActionMsg(`↪️ Redone: Re-added structure profile "${action.item.item}"`);
+      } else if (action.type === 'EDIT_STRUCTURE') {
+        await axios.put(`/api/materials/structure/${action.id}`, action.newItem);
+        setCustomActionMsg(`↪️ Redone: Updated structure profile "${action.newItem.item}"`);
+      } else if (action.type === 'DELETE_STRUCTURE') {
+        await axios.delete(`/api/materials/structure/${action.item.id}`);
+        setCustomActionMsg(`↪️ Redone: Deleted structure profile "${action.item.item}"`);
+      } else if (action.type === 'ADD_CUSTOM_MATERIAL') {
+        const res = await axios.post('/api/materials/custom', action.item);
+        if (res.data?.id) action.item.id = res.data.id;
+        setCustomActionMsg(`↪️ Redone: Re-added custom material "${action.item.name}"`);
+      } else if (action.type === 'DELETE_CUSTOM_MATERIAL') {
+        await axios.delete('/api/materials/custom', { data: { name: action.item.name, id: action.item.id } });
+        setCustomActionMsg(`↪️ Redone: Deleted custom material "${action.item.name}"`);
       } else if (action.type === 'EDIT_CUSTOM_RATE') {
         await axios.put('/api/materials/custom/rate', {
           materialName: action.materialName,
@@ -1123,6 +1207,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           master_id: action.masterItem.id
         });
         setCustomActionMsg(`↪️ Redone: Changed "${action.item.name}" into Preset Only`);
+      } else if (action.type === 'CREATE_DROPDOWN' || action.type === 'DUPLICATE_DROPDOWN') {
+        const res = await axios.post('/api/custom-dropdowns', action.item);
+        if (res.data?.id) action.createdId = res.data.id;
+        setCustomActionMsg(`↪️ Redone: Re-created dropdown "${action.item.name}"`);
+      } else if (action.type === 'EDIT_DROPDOWN') {
+        await axios.put(`/api/custom-dropdowns/${action.id}`, action.newDropdown);
+        setCustomActionMsg(`↪️ Redone: Updated dropdown "${action.newDropdown.name}"`);
+      } else if (action.type === 'DELETE_DROPDOWN') {
+        await axios.delete(`/api/custom-dropdowns/${action.item.id}`);
+        setCustomActionMsg(`↪️ Redone: Deleted dropdown "${action.item.name}"`);
       }
 
       setFuture(newFuture);
@@ -1130,6 +1224,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       fetchMaterials();
       fetchRateHistory();
       fetchCustomMaterials();
+      fetchStructureMaterials();
+      fetchCustomDropdowns();
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Redo error:', err);
@@ -1401,7 +1497,41 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Undo / Redo Toolbar */}
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={undo}
+              disabled={past.length === 0}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-teal-400 shadow-xs cursor-pointer active:scale-95"
+              title="Undo last materials action (Ctrl+Z)"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Undo</span>
+              {past.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono font-black">
+                  {past.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={redo}
+              disabled={future.length === 0}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-teal-400 shadow-xs cursor-pointer active:scale-95"
+              title="Redo action (Ctrl+Y)"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>Redo</span>
+              {future.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono font-black">
+                  {future.length}
+                </span>
+              )}
+            </button>
+          </div>
+
           <button
             onClick={handleSyncTally}
             disabled={tallySyncing}
