@@ -682,7 +682,7 @@ async function generatePresetExcelTemplate() {
 
   const sampleTabularRows = [
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', '3mm Acrylic Sheet (Cast)', 'Sq.Ft', 180],
-    [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', 'Samsung LED Modules 1.2W', 'Nos', 35],
+    [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', 'LED Strip White 14000 K - 9W', 'Mtr', 65],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', 'Impex Power Supply 100W 2 Year Warranty', 'Nos', 467],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Labour', 'CNC Cutting Charge', 'Sq.Ft', 15],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Labour', 'Labour Charge Below 12"', 'Job', 250],

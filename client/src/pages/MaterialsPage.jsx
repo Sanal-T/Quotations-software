@@ -190,11 +190,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       targetSection = 'material';
       badgeColor = 'amber';
       targetCat = 'LED & Power';
-    } else if (clean.includes('led') || clean.includes('module') || clean.includes('injection')) {
-      keywords = 'led module, injection module, samsung led, 3-led, led strip, led';
+    } else if (clean.includes('led') || clean.includes('module') || clean.includes('strip')) {
+      keywords = 'led strip, led module, 14000k, 12000k, 3200k, led';
       label = 'Select:';
-      tier1 = 'Color / Series:';
-      tier2 = 'Wattage / Beam:';
+      tier1 = 'Series / Color:';
+      tier2 = 'Specs / Wattage:';
       mode = 'cascading';
       targetSection = 'material';
       badgeColor = 'cyan';
@@ -267,13 +267,17 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         { group: '5 Year Warranty Osram', name: 'Osram Power Supply 60W', specs: '60W 12V 5A', unit: 'nos', qty: 1, rate: 1960 },
         { group: '5 Year Warranty Osram', name: 'Osram Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 2970 }
       ];
-    } else if (templateType === 'led_modules') {
-      name = 'Samsung & Injection LED Modules';
+    } else if (templateType === 'led_modules' || templateType === 'led_strips') {
+      name = 'LED Strips';
       sampleOptions = [
-        { group: 'Samsung High Bright (6500K)', name: 'Samsung 3-LED 1.2W Cool White', specs: '1.2W 12V IP68 6500K', unit: 'nos', qty: 1, rate: 24 },
-        { group: 'Samsung High Bright (6500K)', name: 'Samsung 3-LED 1.5W Cool White', specs: '1.5W 12V IP68 7000K', unit: 'nos', qty: 1, rate: 28 },
-        { group: 'Samsung Warm White (3000K)', name: 'Samsung 3-LED 1.2W Warm White', specs: '1.2W 12V IP68 3000K', unit: 'nos', qty: 1, rate: 25 },
-        { group: 'RGB Multi-Color', name: 'RGB 3-LED Full Color Module 1.5W', specs: '1.5W 12V Multi-Color IP67', unit: 'nos', qty: 1, rate: 36 }
+        { group: 'White Series', name: 'LED Strip White 14000 K - 9W', specs: '14000K - 9W', unit: 'MTR', qty: 1, rate: 65 },
+        { group: 'White Series', name: 'LED Strip White 12000 K - 10.08 W', specs: '12000K - 10.08W', unit: 'MTR', qty: 1, rate: 65 },
+        { group: 'Warm Series', name: 'LED Strip Warm 3200K - 5.48 W', specs: '3200K - 5.48W', unit: 'MTR', qty: 1, rate: 65 },
+        { group: 'Dual Series', name: 'LED Strip White & Warm', specs: 'White & Warm', unit: '5 MTR', qty: 1, rate: 280 },
+        { group: 'Color Series', name: 'LED Strip Red 5.4W', specs: 'Red 5.4W', unit: 'MTR', qty: 1, rate: 75 },
+        { group: 'Color Series', name: 'LED Strip Green 5.4 W', specs: 'Green 5.4W', unit: 'MTR', qty: 1, rate: 75 },
+        { group: 'Color Series', name: 'LED Strip Blue 6.48 W', specs: 'Blue 6.48W', unit: 'MTR', qty: 1, rate: 75 },
+        { group: 'Color Series', name: 'LED Strip Yellow 6.48 W', specs: 'Yellow 6.48W', unit: 'MTR', qty: 1, rate: 75 }
       ];
     } else if (templateType === 'acrylic_sheets') {
       name = 'Cast & Extruded Acrylic Sheets';

@@ -296,15 +296,15 @@ export default function Step1Designer({
   const handleAddLedRow = () => {
     const newItem = {
       id: Date.now(),
-      name: 'Samsung 3-LED 1.2W Cool White',
-      description: '1.2W 12V IP67 Cool White',
+      name: 'LED Strip White 14000 K - 9W',
+      description: '9W 12V 14000K',
       width: '',
       height: '',
       dim_unit: 'in',
       sqft: 1,
-      unit: 'nos',
-      rate: 24,
-      total: 24
+      unit: 'MTR',
+      rate: 65,
+      total: 65
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);

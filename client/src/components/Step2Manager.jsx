@@ -693,9 +693,9 @@ export default function Step2Manager({
     });
 
     const firstOpt = matchedConfig?.options?.[0];
-    const defaultName = firstOpt?.name || 'Samsung 3-LED 1.2W Cool White';
-    const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 24;
-    const defaultUnit = firstOpt?.unit || 'NOS';
+    const defaultName = firstOpt?.name || 'LED Strip White 14000 K - 9W';
+    const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 65;
+    const defaultUnit = firstOpt?.unit || 'MTR';
     const defaultSpecs = firstOpt?.specs || '';
     const defaultQty = firstOpt?.qty || 1;
 

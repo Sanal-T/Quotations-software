@@ -134,18 +134,20 @@ db.serialize(() => {
             ])
           },
           {
-            name: 'LED Injection Modules',
-            trigger_keywords: 'led module, injection module, samsung led, 3-led, led strip',
-            label: 'Type:',
+            name: 'LED Strips',
+            trigger_keywords: 'led strip, led strip warm, led strip white, strip light, strip, led',
+            label: 'Select:',
             target_section: 'all',
             badge_color: 'cyan',
             options: JSON.stringify([
-              { group: 'Samsung High Brightness (Cool White)', name: 'Samsung 3-LED Injection Module 1.2W Cool White', specs: '1.2W 12V IP68 6500K', unit: 'nos', qty: 1, rate: 24 },
-              { group: 'Samsung High Brightness (Cool White)', name: 'Samsung 3-LED Injection Module 1.5W Cool White', specs: '1.5W 12V IP68 7000K', unit: 'nos', qty: 1, rate: 28 },
-              { group: 'Samsung Warm & Neutral', name: 'Samsung 3-LED Injection Module 1.2W Warm White', specs: '1.2W 12V IP68 3000K', unit: 'nos', qty: 1, rate: 25 },
-              { group: 'Samsung Warm & Neutral', name: 'Samsung 3-LED Injection Module 1.2W Neutral White', specs: '1.2W 12V IP68 4000K', unit: 'nos', qty: 1, rate: 25 },
-              { group: 'RGB & Special Colors', name: 'RGB 3-LED Full Color Module 1.5W', specs: '1.5W 12V Multi-Color IP67', unit: 'nos', qty: 1, rate: 36 },
-              { group: 'RGB & Special Colors', name: 'High Power 4-LED Edge Module 2.4W', specs: '2.4W 12V Beam 15x45° Ultra Bright', unit: 'nos', qty: 1, rate: 48 }
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip White 14000 K - 9W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 65 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip White 12000 K - 10.08 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 65 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Warm 3200K - 5.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 65 },
+              { group: 'LED Rolls (5 Mtr)', name: 'LED Strip White & Warm', specs: '5 mtr', unit: '5 mtr', qty: 1, rate: 280 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Red 5.4W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Green 5.4 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Blue 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Yellow 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 }
             ])
           }
         ];
