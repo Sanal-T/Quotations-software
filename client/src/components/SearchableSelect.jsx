@@ -169,7 +169,7 @@ export default function SearchableSelect({
         <span className="truncate flex-1">
           {value ? (
             <span className="font-bold text-slate-900 dark:text-white">
-              {value} {selectedItem?.unit ? <span className="text-[10px] text-teal-600 dark:text-teal-400 font-normal">({selectedItem.unit})</span> : ''}
+              {value}
             </span>
           ) : (
             <span className="text-slate-400/80 dark:text-slate-500 italic text-xs font-normal tracking-wide opacity-70">
