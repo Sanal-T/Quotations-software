@@ -76,8 +76,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [expandedPresetsName, setExpandedPresetsName] = useState(null);
   const [customActionMsg, setCustomActionMsg] = useState('');
   const [inlineCustomForm, setInlineCustomForm] = useState({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
-  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
-  const [newCustomModalForm, setNewCustomModalForm] = useState({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
 
   // Structure & Frame Materials State (Square Pipes & Frame Profiles)
   const [structureMaterials, setStructureMaterials] = useState([]);
@@ -86,8 +84,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [structureGaugeFilter, setStructureGaugeFilter] = useState('ALL');
   const [editingStructureId, setEditingStructureId] = useState(null);
   const [structureEditForm, setStructureEditForm] = useState({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
-  const [showAddStructureModal, setShowAddStructureModal] = useState(false);
-  const [newStructureForm, setNewStructureForm] = useState({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
   const [inlineStructureForm, setInlineStructureForm] = useState({ item: '', unit: '14 Gauge', kg: '', rate: '' });
   const [structureActionMsg, setStructureActionMsg] = useState('');
 
@@ -798,27 +794,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     fetchStructureMaterials();
   }, []);
 
-  const handleAddStructureMaterial = async (e) => {
-    e.preventDefault();
-    if (!newStructureForm.item.trim()) {
-      alert('Item specification is required.');
-      return;
-    }
-    try {
-      const res = await axios.post('/api/materials/structure', newStructureForm);
-      setPast(prev => [...prev, { type: 'ADD_STRUCTURE', item: res.data || newStructureForm }]);
-      setFuture([]);
-      setStructureActionMsg(`✅ Added "${newStructureForm.item}" to Structure & Frame Materials.`);
-      setShowAddStructureModal(false);
-      setNewStructureForm({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
-      fetchStructureMaterials();
-      setTimeout(() => setStructureActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Add structure material error:', err);
-      alert(err.response?.data?.error || 'Failed to add structure material.');
-    }
-  };
-
   const handleInlineAddStructure = async (e) => {
     e.preventDefault();
     if (!inlineStructureForm.item.trim()) {
@@ -855,27 +830,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Add custom material error:', err);
-      alert(err.response?.data?.error || 'Failed to add custom material.');
-    }
-  };
-
-  const handleAddCustomModal = async (e) => {
-    e.preventDefault();
-    if (!newCustomModalForm.name.trim()) {
-      alert('Custom material name is required.');
-      return;
-    }
-    try {
-      const res = await axios.post('/api/materials/custom', newCustomModalForm);
-      setPast(prev => [...prev, { type: 'ADD_CUSTOM_MATERIAL', item: res.data || newCustomModalForm }]);
-      setFuture([]);
-      setCustomActionMsg(`✅ Added "${newCustomModalForm.name}" to Custom Materials.`);
-      setShowAddCustomModal(false);
-      setNewCustomModalForm({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
-      fetchCustomMaterials();
-      setTimeout(() => setCustomActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Add custom material modal error:', err);
       alert(err.response?.data?.error || 'Failed to add custom material.');
     }
   };
@@ -1852,14 +1806,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
               <button
-                onClick={() => setShowAddStructureModal(true)}
-                className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Profile</span>
-              </button>
-
-              <button
                 onClick={handleExportStructureCSV}
                 className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition cursor-pointer"
                 title="Export Structure Materials to CSV/Excel"
@@ -2245,15 +2191,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowAddCustomModal(true)}
-                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-md shadow-amber-500/20 flex items-center gap-1.5 transition cursor-pointer hover:scale-[1.02] active:scale-95"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Custom Material</span>
-              </button>
-
               <button
                 onClick={fetchCustomMaterials}
                 disabled={customLoading}
@@ -3099,230 +3036,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         document.body
       )}
 
-      {/* Add Structure Material Modal */}
-      {showAddStructureModal && createPortal(
-        <div
-          className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowAddStructureModal(false);
-          }}
-        >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 relative space-y-4">
-            <button
-              type="button"
-              onClick={() => setShowAddStructureModal(false)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
 
-            <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="p-3 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
-                <Grid className="w-6 h-6" />
-              </div>
-              <div>
-                <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                  Add Structure Material Profile
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  New MS Square Pipe section & weight specification
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleAddStructureMaterial} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Sl. No
-                </label>
-                <input
-                  type="number"
-                  value={newStructureForm.sl_no}
-                  onChange={(e) => setNewStructureForm({ ...newStructureForm, sl_no: e.target.value })}
-                  placeholder={String(structureMaterials.length + 1)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold focus:border-teal-500 outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Item / Pipe Specification *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newStructureForm.item}
-                  onChange={(e) => setNewStructureForm({ ...newStructureForm, item: e.target.value })}
-                  placeholder='e.g. Squire Pipe 2" x 2"'
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Unit / Gauge *
-                  </label>
-                  <select
-                    value={newStructureForm.unit}
-                    onChange={(e) => setNewStructureForm({ ...newStructureForm, unit: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
-                  >
-                    <option value="14 Gauge">14 Gauge</option>
-                    <option value="16 Gauge">16 Gauge</option>
-                    <option value="18 Gauge">18 Gauge</option>
-                    <option value="12 Gauge">12 Gauge</option>
-                    <option value="20 Gauge">20 Gauge</option>
-                    <option value="PCS">PCS</option>
-                    <option value="Kg">Kg</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    KG (Weight)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={newStructureForm.kg}
-                    onChange={(e) => setNewStructureForm({ ...newStructureForm, kg: e.target.value })}
-                    placeholder="e.g. 14.5"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold focus:border-teal-500 outline-none text-emerald-600"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Default Rate (₹) (Optional)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={newStructureForm.rate}
-                  onChange={(e) => setNewStructureForm({ ...newStructureForm, rate: e.target.value })}
-                  placeholder="e.g. 85"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold focus:border-teal-500 outline-none text-amber-600"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowAddStructureModal(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition"
-                >
-                  Add Profile
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Add Custom Material Modal */}
-      {showAddCustomModal && createPortal(
-        <div
-          className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowAddCustomModal(false);
-          }}
-        >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 relative space-y-4">
-            <button
-              type="button"
-              onClick={() => setShowAddCustomModal(false)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="p-3 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                <Layers className="w-6 h-6" />
-              </div>
-              <div>
-                <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                  Add Custom Material
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  New custom material specification & default rate
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleAddCustomModal} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Material Title / Specification Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newCustomModalForm.name}
-                  onChange={(e) => setNewCustomModalForm({ ...newCustomModalForm, name: e.target.value })}
-                  placeholder="e.g. 3M Reflective Vinyl Sheet"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Unit Specification *
-                </label>
-                <select
-                  value={newCustomModalForm.unit}
-                  onChange={(e) => setNewCustomModalForm({ ...newCustomModalForm, unit: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
-                >
-                  {standardUnitOptions.map(u => (
-                    <option key={u} value={u}>{u}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Default Preset Rate (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={newCustomModalForm.rate}
-                  onChange={(e) => setNewCustomModalForm({ ...newCustomModalForm, rate: e.target.value })}
-                  placeholder="e.g. 150"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-amber-500 outline-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowAddCustomModal(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 transition cursor-pointer hover:scale-[1.02] active:scale-95"
-                >
-                  Add Custom Material
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
 
       {/* MODAL: CREATE / EDIT CUSTOM DROPDOWN */}
       {showDropdownModal && createPortal(
