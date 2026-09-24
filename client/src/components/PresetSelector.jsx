@@ -49,15 +49,6 @@ export default function PresetSelector({ quoteData, updateQuoteData, mode = 'des
       return;
     }
 
-    if (
-      (quoteData.material_items && quoteData.material_items.length > 0) ||
-      (quoteData.frame_items && quoteData.frame_items.length > 0)
-    ) {
-      if (!window.confirm(`Load preset "${preset.title}"? This will populate the work description and material items.`)) {
-        return;
-      }
-    }
-
     const updatedData = {};
 
     // 1. Pre-populate Material Items (Sanitize Non-Area units & extract dimensions)
