@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Plus, Copy, Trash2, Edit2, Check, X, Box, Layers } from 'lucide-react';
 import { createDefaultProduct } from '../utils/productUtils';
 
@@ -8,6 +8,7 @@ export default function ProductTabs({
   showAmounts = false,
   readOnly = false
 }) {
+  const tabsContainerRef = useRef(null);
   const products = Array.isArray(quoteData.products) && quoteData.products.length > 0
     ? quoteData.products
     : [{ id: 'prod_1', title: '', rounded_total: quoteData.rounded_total || 0 }];
@@ -18,6 +19,19 @@ export default function ProductTabs({
 
   const [editingIndex, setEditingIndex] = useState(null);
   const [editTitle, setEditTitle] = useState('');
+
+  const scrollToTab = (index) => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        if (!tabsContainerRef.current) return;
+        const tabs = tabsContainerRef.current.querySelectorAll('[data-product-tab="true"]');
+        const target = typeof index === 'number' ? tabs[index] : tabs[tabs.length - 1];
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
+      }, 60);
+    });
+  };
 
   const handleSelectTab = (idx) => {
     if (idx === activeIndex) return;
@@ -61,6 +75,7 @@ export default function ProductTabs({
       products: [...products, newProduct],
       activeProductIndex: products.length
     });
+    scrollToTab(products.length);
   };
 
   const handleDuplicateProduct = (idx, e) => {
@@ -78,6 +93,7 @@ export default function ProductTabs({
       products: updated,
       activeProductIndex: idx + 1
     });
+    scrollToTab(idx + 1);
   };
 
   const handleDeleteProduct = (idx, e) => {
@@ -148,7 +164,7 @@ export default function ProductTabs({
       </div>
 
       {/* Tabs List */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 no-scrollbar">
+      <div ref={tabsContainerRef} className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 no-scrollbar">
         {products.map((prod, idx) => {
           const isActive = idx === activeIndex;
           const isRenaming = editingIndex === idx;
@@ -156,6 +172,7 @@ export default function ProductTabs({
           return (
             <div
               key={prod.id || idx}
+              data-product-tab="true"
               onClick={() => handleSelectTab(idx)}
               className={`group relative flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer border whitespace-nowrap select-none ${
                 isActive

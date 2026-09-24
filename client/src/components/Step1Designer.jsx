@@ -222,6 +222,42 @@ export default function Step1Designer({
     updateQuoteData({ material_items: updatedItems });
   };
 
+  const scrollToRowElement = (selectorOrIndex, andFocus = false) => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        let targetEl = null;
+        if (typeof selectorOrIndex === 'string') {
+          const matching = document.querySelectorAll(selectorOrIndex);
+          if (matching && matching.length > 0) {
+            targetEl = matching[matching.length - 1];
+          }
+        } else if (typeof selectorOrIndex === 'number') {
+          const matching = document.querySelectorAll('tbody tr[data-material-row="true"]');
+          if (matching && matching[selectorOrIndex]) {
+            targetEl = matching[selectorOrIndex];
+          }
+        }
+        if (targetEl) {
+          const rect = targetEl.getBoundingClientRect();
+          const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+          const isComfortable = rect.top >= 130 && rect.bottom <= (viewportHeight - 140);
+          if (!isComfortable) {
+            const targetTop = Math.max(160, Math.min(viewportHeight * 0.55, viewportHeight - 200));
+            const scrollOffset = rect.top - targetTop;
+            window.scrollBy({
+              top: scrollOffset,
+              behavior: 'smooth'
+            });
+          }
+          if (andFocus) {
+            const trigger = targetEl.querySelector('button[data-enter-nav="true"]') || targetEl.querySelector('input, select');
+            trigger?.focus({ preventScroll: true });
+          }
+        }
+      }, 60);
+    });
+  };
+
   // Add row to Main Material Grid
   const handleAddRow = () => {
     const newItem = {
@@ -237,6 +273,7 @@ export default function Step1Designer({
       total: 0
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', true);
   };
 
   const handleAddPowerSupplyRow = () => {
@@ -254,29 +291,46 @@ export default function Step1Designer({
       total: 0
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddLedRow = () => {
+    const newItem = {
+      id: Date.now(),
+      name: 'Samsung 3-LED 1.2W Cool White',
+      description: '1.2W 12V IP67 Cool White',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 1,
+      unit: 'nos',
+      rate: 24,
+      total: 24
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddVinylRow = () => {
+    const newItem = {
+      id: Date.now(),
+      name: 'Eco solvent + lamination',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 1,
+      unit: 'SQFT',
+      rate: 41,
+      total: 41
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
   const handleTableLastField = () => {
-    shouldFocusNewRowRef.current = true;
     handleAddRow();
   };
-
-  useEffect(() => {
-    if (shouldFocusNewRowRef.current) {
-      shouldFocusNewRowRef.current = false;
-      setTimeout(() => {
-        const rows = containerRef.current?.querySelectorAll('tbody tr');
-        if (rows && rows.length > 0) {
-          const lastRow = rows[rows.length - 1];
-          const trigger = lastRow?.querySelector('button[data-enter-nav="true"]');
-          if (trigger) {
-            trigger.focus();
-            trigger.click();
-          }
-        }
-      }, 50);
-    }
-  }, [currentMaterials.length]);
 
   const handleDeleteRow = (index) => {
     const updatedItems = currentMaterials.filter((_, i) => i !== index);
@@ -290,6 +344,7 @@ export default function Step1Designer({
     const updatedItems = [...currentMaterials];
     updatedItems.splice(index + 1, 0, newItem);
     updateQuoteData({ material_items: updatedItems });
+    scrollToRowElement(index + 1, false);
   };
 
   const handleInsertRowBelow = (index) => {
@@ -308,6 +363,7 @@ export default function Step1Designer({
     const updatedItems = [...currentMaterials];
     updatedItems.splice(index + 1, 0, newItem);
     updateQuoteData({ material_items: updatedItems });
+    scrollToRowElement(index + 1, true);
   };
 
   const handleMoveRow = (index, direction) => {
@@ -927,6 +983,24 @@ export default function Step1Designer({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleAddLedRow}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
+              title="Quick Add LED Module"
+            >
+              <Plus className="w-4 h-4 text-cyan-500" />
+              <span>LED</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAddVinylRow}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
+              title="Quick Add Vinyl Print / Substrate"
+            >
+              <Plus className="w-4 h-4 text-rose-500" />
+              <span>Vinyl</span>
+            </button>
+            <button
+              type="button"
               onClick={handleAddPowerSupplyRow}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
               title="Add Power Supply with warranty & wattage options"
@@ -945,7 +1019,7 @@ export default function Step1Designer({
         </div>
 
         {/* Material Table */}
-        <div className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
+        <div ref={containerRef} className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 dark:bg-slate-950/80 text-slate-700 dark:text-slate-300 uppercase tracking-wider font-semibold border-b border-slate-200 dark:border-slate-700/80">
@@ -978,7 +1052,7 @@ export default function Step1Designer({
               {currentMaterials.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="p-8 text-center text-slate-400">
-                    No items added yet. Click <span className="text-teal-600 dark:text-teal-400 font-semibold">"Add Item Row"</span> or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
+                    No items added yet. Click <span className="text-teal-600 dark:text-teal-400 font-semibold">"Add Item Row"</span>, <span className="text-cyan-600 dark:text-cyan-400 font-semibold">"+ LED"</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">"+ Vinyl"</span>, or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
                   </td>
                 </tr>
               ) : (
@@ -988,7 +1062,7 @@ export default function Step1Designer({
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
 
                   return (
-                    <tr key={item.id || idx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition group">
+                    <tr key={item.id || idx} data-material-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition group">
                       <td className="p-2 align-top text-center text-slate-500 font-mono">
                         <div className="h-[34px] flex items-center justify-center font-bold text-xs">{idx + 1}</div>
                       </td>

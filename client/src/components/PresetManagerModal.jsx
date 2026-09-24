@@ -234,6 +234,48 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
     }));
   };
 
+  const handleAddLed = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'Samsung 3-LED 1.2W Cool White',
+          description: '1.2W 12V IP67 Cool White',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 1,
+          unit: 'nos',
+          rate: 24,
+          total: 24
+        }
+      ]
+    }));
+  };
+
+  const handleAddVinyl = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'Eco solvent + lamination',
+          description: '',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 1,
+          unit: 'Sq.Ft',
+          rate: 41,
+          total: 41
+        }
+      ]
+    }));
+  };
+
   const handleDeleteMaterial = (idx) => {
     setFormData(prev => ({
       ...prev,
@@ -522,6 +564,24 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                     <span>Default Material Items ({formData.material_items.length})</span>
                   </h4>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAddLed}
+                      className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-cyan-500/30"
+                      title="Quick add LED Module"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>LED</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddVinyl}
+                      className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-rose-500/30"
+                      title="Quick add Vinyl Print / Substrate"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Vinyl</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handleAddPowerSupply}

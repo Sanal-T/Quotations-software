@@ -604,35 +604,39 @@ export default function Step2Manager({
     updateQuoteData({ material_items: updatedItems });
   };
 
-  const scrollToLastMaterialRow = (andFocus = false) => {
+  const scrollToRowElement = (selectorOrIndex, andFocus = false) => {
     requestAnimationFrame(() => {
       setTimeout(() => {
-        const materialRows = containerRef.current?.querySelectorAll('tbody tr[data-material-row="true"]');
-        if (materialRows && materialRows.length > 0) {
-          const newRow = materialRows[materialRows.length - 1];
-          if (newRow) {
-            const rect = newRow.getBoundingClientRect();
-            const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-            
-            // Check if the row is already comfortably in view
-            const isComfortable = rect.top >= 130 && rect.bottom <= (viewportHeight - 140);
-            
-            if (!isComfortable) {
-              const targetTop = Math.max(160, Math.min(viewportHeight * 0.60, viewportHeight - 200));
-              const scrollOffset = rect.top - targetTop;
-              window.scrollBy({
-                top: scrollOffset,
-                behavior: 'smooth'
-              });
-            }
-
-            if (andFocus) {
-              const trigger = newRow.querySelector('button[data-enter-nav="true"]') || newRow.querySelector('input, select');
-              trigger?.focus({ preventScroll: true });
-            }
+        let targetEl = null;
+        if (typeof selectorOrIndex === 'string') {
+          const matching = document.querySelectorAll(selectorOrIndex);
+          if (matching && matching.length > 0) {
+            targetEl = matching[matching.length - 1];
+          }
+        } else if (typeof selectorOrIndex === 'number') {
+          const matching = document.querySelectorAll('tbody tr[data-material-row="true"]');
+          if (matching && matching[selectorOrIndex]) {
+            targetEl = matching[selectorOrIndex];
           }
         }
-      }, 50);
+        if (targetEl) {
+          const rect = targetEl.getBoundingClientRect();
+          const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+          const isComfortable = rect.top >= 130 && rect.bottom <= (viewportHeight - 140);
+          if (!isComfortable) {
+            const targetTop = Math.max(160, Math.min(viewportHeight * 0.55, viewportHeight - 200));
+            const scrollOffset = rect.top - targetTop;
+            window.scrollBy({
+              top: scrollOffset,
+              behavior: 'smooth'
+            });
+          }
+          if (andFocus) {
+            const trigger = targetEl.querySelector('button[data-enter-nav="true"]') || targetEl.querySelector('input, select');
+            trigger?.focus({ preventScroll: true });
+          }
+        }
+      }, 60);
     });
   };
 
@@ -650,7 +654,7 @@ export default function Step2Manager({
       total: 0
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
-    scrollToLastMaterialRow(true);
+    scrollToRowElement('tbody tr[data-material-row="true"]', true);
   };
 
   const handleAddPowerSupplyRow = () => {
@@ -668,7 +672,7 @@ export default function Step2Manager({
       total: 0
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
-    scrollToLastMaterialRow(false);
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
   const handleAddLedRow = () => {
@@ -699,7 +703,7 @@ export default function Step2Manager({
       custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
-    scrollToLastMaterialRow(false);
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
   const handleAddVinylRow = () => {
@@ -730,29 +734,12 @@ export default function Step2Manager({
       custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
-    scrollToLastMaterialRow(false);
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
   const handleTableLastField = () => {
     handleAddMaterialRow();
   };
-
-  useEffect(() => {
-    if (shouldFocusNewRowRef.current) {
-      shouldFocusNewRowRef.current = false;
-      setTimeout(() => {
-        const rows = containerRef.current?.querySelectorAll('tbody tr');
-        if (rows && rows.length > 0) {
-          const lastRow = rows[rows.length - 1];
-          const trigger = lastRow?.querySelector('button[data-enter-nav="true"]');
-          if (trigger) {
-            trigger.focus();
-            trigger.click();
-          }
-        }
-      }, 50);
-    }
-  }, [currentMaterials.length]);
 
   const handleDeleteMaterialRow = (index) => {
     const updated = currentMaterials.filter((_, i) => i !== index);
@@ -766,6 +753,7 @@ export default function Step2Manager({
     const updated = [...currentMaterials];
     updated.splice(index + 1, 0, newItem);
     updateQuoteData({ material_items: updated });
+    scrollToRowElement(index + 1, false);
   };
 
   const handleInsertMaterialRowBelow = (index) => {
@@ -784,6 +772,7 @@ export default function Step2Manager({
     const updated = [...currentMaterials];
     updated.splice(index + 1, 0, newItem);
     updateQuoteData({ material_items: updated });
+    scrollToRowElement(index + 1, true);
   };
 
   const handleMoveMaterialRow = (index, direction) => {
@@ -939,6 +928,7 @@ export default function Step2Manager({
     setNewLaborRate('');
     setNewLaborAmount('');
     setShowAddLaborInput(false);
+    scrollToRowElement('tbody tr[data-labor-row="true"]', false);
   };
 
   const handleDeleteLaborRow = (key) => {
@@ -972,6 +962,7 @@ export default function Step2Manager({
     const entries = expenseEntries.map(e => ({ ...e }));
     entries.splice(index + 1, 0, newRow);
     updateQuoteData({ expenses: entries });
+    scrollToRowElement('tbody tr[data-labor-row="true"]', false);
   };
 
   const handleDuplicateLaborRow = (index) => {
@@ -981,6 +972,7 @@ export default function Step2Manager({
     const newRow = { ...itemToCopy, key: `charge_${Date.now()}` };
     entries.splice(index + 1, 0, newRow);
     updateQuoteData({ expenses: entries });
+    scrollToRowElement('tbody tr[data-labor-row="true"]', false);
   };
 
   const handleMoveLaborRow = (index, direction) => {
@@ -1068,6 +1060,7 @@ export default function Step2Manager({
       include_frame: true,
       frame_items: [...currentFrameItems, newItem]
     });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', false);
   };
 
   const handleAddCustomFrameRow = () => {
@@ -1086,6 +1079,7 @@ export default function Step2Manager({
       include_frame: true,
       frame_items: [...currentFrameItems, newItem]
     });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', true);
   };
 
   const handleDeleteFrameRow = (index) => {
@@ -1100,6 +1094,7 @@ export default function Step2Manager({
     const updated = [...currentFrameItems];
     updated.splice(index + 1, 0, newItem);
     updateQuoteData({ frame_items: updated });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', false);
   };
 
   const handleInsertFrameRowBelow = (index) => {
@@ -1118,6 +1113,7 @@ export default function Step2Manager({
     const updated = [...currentFrameItems];
     updated.splice(index + 1, 0, newItem);
     updateQuoteData({ frame_items: updated });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', false);
   };
 
   const handleMoveFrameRow = (index, direction) => {
@@ -2042,7 +2038,7 @@ export default function Step2Manager({
                   </tr>
                 ) : (
                   currentFrameItems.map((item, idx) => (
-                    <tr key={item.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/20 transition">
+                    <tr key={item.id || idx} data-frame-row="true" className="hover:bg-slate-50 dark:hover:bg-slate-700/20 transition">
                       <td className="p-3 text-center font-mono text-slate-400">
                         {idx + 1}
                       </td>
@@ -2472,7 +2468,7 @@ export default function Step2Manager({
                   );
 
                   return (
-                    <tr key={item.key || idx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
+                    <tr key={item.key || idx} data-labor-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
                       <td className="p-2.5 text-center font-mono text-slate-500">{idx + 1}</td>
                       
                       {/* Column 2: LABOUR & CHARGE TYPE */}

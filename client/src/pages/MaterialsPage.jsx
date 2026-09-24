@@ -586,6 +586,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     setShowMaterialPickerModal(false);
     setMaterialPickerSelectedKeys([]);
     setMaterialPickerSearch('');
+    scrollToOptionRow();
   };
 
   useEffect(() => {
@@ -666,6 +667,22 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     }
   };
 
+  const scrollToOptionRow = (index) => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const rows = document.querySelectorAll('tr[data-option-row="true"]');
+        if (rows && rows.length > 0) {
+          const target = (typeof index === 'number' && rows[index]) ? rows[index] : rows[rows.length - 1];
+          if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            const firstInput = target.querySelector('input');
+            firstInput?.focus({ preventScroll: true });
+          }
+        }
+      }, 60);
+    });
+  };
+
   const handleAddOptionRow = (groupName = '') => {
     const lastGroup = groupName || (dropdownForm.options.length > 0 ? dropdownForm.options[dropdownForm.options.length - 1].group : '');
     setDropdownForm(prev => ({
@@ -675,6 +692,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         { group: lastGroup || '', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
       ]
     }));
+    scrollToOptionRow();
   };
 
   const handleOptionFieldChange = (idx, field, value) => {
@@ -699,6 +717,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       updated.splice(idx + 1, 0, toCopy);
       return { ...prev, options: updated };
     });
+    scrollToOptionRow(idx + 1);
   };
 
   const handleSaveCustomRate = async (materialName) => {
@@ -3377,7 +3396,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                       {dropdownForm.options.map((opt, oIdx) => (
-                        <tr key={oIdx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition">
+                        <tr key={oIdx} data-option-row="true" className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40 transition">
                           <td className="p-2.5 text-center text-slate-400 font-mono text-[11px]">
                             {oIdx + 1}
                           </td>
