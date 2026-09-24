@@ -326,7 +326,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       tier2_label: 'Pipe Size / Model:',
       target_material_category: 'All Categories',
       options: [
-        { group: 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
+        { group: '', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
       ]
     });
     setShowDropdownModal(true);
@@ -339,8 +339,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       ? d.options.map(opt => {
           const rawSpec = opt.specs || opt.description || '';
           const cleanSpecs = (rawSpec.startsWith('Used in') || rawSpec.startsWith('Category:')) ? '' : rawSpec;
+          const rawGroup = opt.group || '';
+          const cleanGroup = (rawGroup === 'Standard Options' || rawGroup === 'Custom Preset') ? '' : rawGroup;
           return {
-            group: opt.group || 'Standard Options',
+            group: cleanGroup,
             name: opt.name || '',
             specs: cleanSpecs,
             unit: normalizeUnit(opt.unit || 'SQFT'),
@@ -348,7 +350,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
           };
         })
-      : [{ group: 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }];
+      : [{ group: '', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }];
 
     setDropdownForm({
       name: d.name || '',
@@ -416,7 +418,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       tier2_label: (dropdownForm.tier2_label || 'Pipe Size / Model:').trim(),
       target_material_category: dropdownForm.target_material_category || 'All Categories',
       options: validOptions.map(o => ({
-        group: (o.group || 'Standard Options').trim(),
+        group: (o.group || '').trim(),
         name: o.name.trim(),
         specs: (o.specs || '').trim(),
         unit: normalizeUnit(o.unit || 'SQFT'),
@@ -452,7 +454,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [materialPickerSearch, setMaterialPickerSearch] = useState('');
   const [materialPickerSourceFilter, setMaterialPickerSourceFilter] = useState('ALL'); // 'ALL' | 'MASTER' | 'STRUCTURE' | 'CUSTOM'
   const [materialPickerSelectedKeys, setMaterialPickerSelectedKeys] = useState([]);
-  const [materialPickerGroupingMode, setMaterialPickerGroupingMode] = useState('CATEGORY'); // 'CATEGORY' | 'DROPDOWN_NAME' | 'CUSTOM'
+  const [materialPickerGroupingMode, setMaterialPickerGroupingMode] = useState('NONE'); // 'NONE' | 'CATEGORY' | 'DROPDOWN_NAME' | 'CUSTOM'
   const [materialPickerCustomGroup, setMaterialPickerCustomGroup] = useState('');
 
   const allAvailableMaterials = useMemo(() => {
@@ -554,11 +556,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     if (selectedItems.length === 0) return;
 
     const newRows = selectedItems.map(item => {
-      let groupName = 'Standard Options';
+      let groupName = '';
       if (materialPickerGroupingMode === 'CATEGORY') {
-        groupName = item.category || 'Standard Options';
+        groupName = item.category || '';
       } else if (materialPickerGroupingMode === 'DROPDOWN_NAME') {
-        groupName = dropdownForm.name.trim() || 'Standard Options';
+        groupName = dropdownForm.name.trim() || '';
       } else if (materialPickerGroupingMode === 'CUSTOM' && materialPickerCustomGroup.trim()) {
         groupName = materialPickerCustomGroup.trim();
       }
@@ -665,12 +667,12 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   };
 
   const handleAddOptionRow = (groupName = '') => {
-    const lastGroup = groupName || (dropdownForm.options.length > 0 ? dropdownForm.options[dropdownForm.options.length - 1].group : 'Standard Options');
+    const lastGroup = groupName || (dropdownForm.options.length > 0 ? dropdownForm.options[dropdownForm.options.length - 1].group : '');
     setDropdownForm(prev => ({
       ...prev,
       options: [
         ...prev.options,
-        { group: lastGroup || 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
+        { group: lastGroup || '', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
       ]
     }));
   };
@@ -3399,9 +3401,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 handleOptionFieldChange(oIdx, 'name', val);
                                 const matched = allAvailableMaterials.find(m => m.name.toLowerCase() === val.toLowerCase());
                                 if (matched) {
-                                  if (!opt.group || opt.group === 'Standard Options') {
-                                    handleOptionFieldChange(oIdx, 'group', matched.category || 'Standard Options');
-                                  }
                                   if (!opt.specs && matched.specs) {
                                     handleOptionFieldChange(oIdx, 'specs', matched.specs);
                                   }
@@ -3714,6 +3713,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   onChange={(e) => setMaterialPickerGroupingMode(e.target.value)}
                   className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer"
                 >
+                  <option value="NONE">Leave Blank (No Sub-Section)</option>
                   <option value="CATEGORY">Use Material's Category</option>
                   <option value="DROPDOWN_NAME">Use Dropdown Name</option>
                   <option value="CUSTOM">Custom Group Name...</option>

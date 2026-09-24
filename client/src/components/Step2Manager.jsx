@@ -341,12 +341,17 @@ export default function Step2Manager({
       (o.specs && item.description && o.specs.toLowerCase() === item.description.toLowerCase())
     );
 
-    // Group options by their Sub-Section / Optgroup Header (e.g. Squire Pipe 1/2", Squire Pipe 3/4", etc.)
+    // Group options by their Sub-Section / Optgroup Header (if specified)
     const groupedOptions = {};
+    const ungroupedOptions = [];
     optionsList.forEach(o => {
-      const grp = o.group || 'Standard Options';
-      if (!groupedOptions[grp]) groupedOptions[grp] = [];
-      groupedOptions[grp].push(o);
+      const grp = (o.group || '').trim();
+      if (grp && grp !== 'Standard Options' && grp !== 'Custom Preset') {
+        if (!groupedOptions[grp]) groupedOptions[grp] = [];
+        groupedOptions[grp].push(o);
+      } else {
+        ungroupedOptions.push(o);
+      }
     });
 
     return (
@@ -365,6 +370,11 @@ export default function Step2Manager({
           title={`Select ${matchedDropdown.name} Option`}
         >
           <option value="">-- Select {matchedDropdown.label || 'Option'} --</option>
+          {ungroupedOptions.map((p, pIdx) => (
+            <option key={`ungrouped-${pIdx}`} value={p.name}>
+              {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+            </option>
+          ))}
           {Object.entries(groupedOptions).map(([grpName, groupOpts]) => (
             <optgroup key={grpName} label={grpName}>
               {groupOpts.map((p, pIdx) => (

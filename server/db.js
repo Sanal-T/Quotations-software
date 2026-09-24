@@ -564,6 +564,10 @@ db.serialize(() => {
               updated.unit = norm;
             }
           }
+          if (o && (o.group === 'Custom Preset' || o.group === 'Standard Options')) {
+            changed = true;
+            updated.group = '';
+          }
           if (o && o.specs && (o.specs.startsWith('Used in') || o.specs.startsWith('Category:'))) {
             changed = true;
             updated.specs = '';
