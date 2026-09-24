@@ -149,6 +149,21 @@ db.serialize(() => {
               { group: 'LED Strip (Per Metre)', name: 'LED Strip Blue 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 64 },
               { group: 'LED Strip (Per Metre)', name: 'LED Strip Yellow 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 64 }
             ])
+          },
+          {
+            name: 'LED Modules',
+            trigger_keywords: 'led module, led modules, injection module, 4 lens module, led with pcb, double side board, neon led, lens module',
+            label: 'Select:',
+            target_section: 'material',
+            badge_color: 'emerald',
+            options: JSON.stringify([
+              { group: 'LED Modules (Standard)', name: 'LED Module 1.5 W', specs: '1.5 W', unit: 'NOS', qty: 1, rate: 11 },
+              { group: 'LED Modules (Standard)', name: 'LED Module 1.8 W', specs: '1.8 W', unit: 'NOS', qty: 1, rate: 13 },
+              { group: 'Neon & Specialty LED', name: 'Neon LED 10 W/Mtr', specs: '10 W/Mtr', unit: 'MTR', qty: 1, rate: 110 },
+              { group: 'Neon & Specialty LED', name: 'LED Double Side Board 1mtr 18w', specs: '1mtr 18w', unit: 'NOS', qty: 1, rate: 275 },
+              { group: 'Specialty Modules', name: '4 Lens module 1 SQFEET 1 6 INCH THICK 3W', specs: '3W (1 Sqft 16" Thick)', unit: 'NOS', qty: 1, rate: 38 },
+              { group: 'Specialty Modules', name: 'LED with PCB 1 mtr DC S/S 12 modl 18W', specs: '18W (1mtr DC S/S 12 modl)', unit: 'NOS', qty: 1, rate: 55 }
+            ])
           }
         ];
 

@@ -720,10 +720,11 @@ export default function Step2Manager({
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
-  const handleAddLedRow = () => {
+  const handleAddLedStripRow = () => {
     const matchedConfig = (customDropdownConfigs || []).find(c => {
-      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
-      return kw.includes('led') || kw.includes('module') || kw.includes('injection') || kw.includes('strip');
+      const name = (c.name || '').toLowerCase();
+      const kw = (c.trigger_keywords || '').toLowerCase();
+      return name.includes('strip') || kw.includes('led strip');
     });
 
     const firstOpt = matchedConfig?.options?.[0];
@@ -750,6 +751,40 @@ export default function Step2Manager({
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
+
+  const handleAddLedModuleRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const name = (c.name || '').toLowerCase();
+      const kw = (c.trigger_keywords || '').toLowerCase();
+      return name.includes('module') || kw.includes('led module');
+    });
+
+    const firstOpt = matchedConfig?.options?.[0];
+    const defaultName = firstOpt?.name || 'LED Module 1.5 W';
+    const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 11;
+    const defaultUnit = firstOpt?.unit || 'NOS';
+    const defaultSpecs = firstOpt?.specs || '';
+    const defaultQty = firstOpt?.qty || 1;
+
+    const newItem = {
+      id: Date.now(),
+      name: defaultName,
+      description: defaultSpecs,
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: defaultQty,
+      unit: defaultUnit,
+      rate: defaultRate,
+      total: Number((defaultQty * defaultRate).toFixed(2)),
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddLedRow = handleAddLedStripRow;
 
   const handleAddVinylRow = () => {
     const matchedConfig = (customDropdownConfigs || []).find(c => {
@@ -1648,12 +1683,22 @@ export default function Step2Manager({
 
             <button
               type="button"
-              onClick={handleAddLedRow}
+              onClick={handleAddLedStripRow}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border border-cyan-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
-              title="Quick Add LED Module / Strip with custom dropdown"
+              title="Quick Add LED Strip with custom dropdown"
             >
               <Plus className="w-4 h-4 text-cyan-500" />
-              <span>LED</span>
+              <span>LED Strip</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddLedModuleRow}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+              title="Quick Add LED Module with custom dropdown"
+            >
+              <Plus className="w-4 h-4 text-emerald-500" />
+              <span>LED Module</span>
             </button>
 
             <button

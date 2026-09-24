@@ -267,7 +267,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         { group: '5 Year Warranty Osram', name: 'Osram Power Supply 60W', specs: '60W 12V 5A', unit: 'nos', qty: 1, rate: 1960 },
         { group: '5 Year Warranty Osram', name: 'Osram Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 2970 }
       ];
-    } else if (templateType === 'led_modules' || templateType === 'led_strips') {
+    } else if (templateType === 'led_strips') {
       name = 'LED Strips';
       sampleOptions = [
         { group: 'White Series', name: 'LED Strip White 14000 K - 9W', specs: '14000K - 9W', unit: 'MTR', qty: 1, rate: 55 },
@@ -278,6 +278,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         { group: 'Color Series', name: 'LED Strip Green 5.4 W', specs: 'Green 5.4W', unit: 'MTR', qty: 1, rate: 64 },
         { group: 'Color Series', name: 'LED Strip Blue 6.48 W', specs: 'Blue 6.48W', unit: 'MTR', qty: 1, rate: 64 },
         { group: 'Color Series', name: 'LED Strip Yellow 6.48 W', specs: 'Yellow 6.48W', unit: 'MTR', qty: 1, rate: 64 }
+      ];
+    } else if (templateType === 'led_modules') {
+      name = 'LED Modules';
+      sampleOptions = [
+        { group: 'LED Modules (Standard)', name: 'LED Module 1.5 W', specs: '1.5 W', unit: 'NOS', qty: 1, rate: 11 },
+        { group: 'LED Modules (Standard)', name: 'LED Module 1.8 W', specs: '1.8 W', unit: 'NOS', qty: 1, rate: 13 },
+        { group: 'Neon & Specialty LED', name: 'Neon LED 10 W/Mtr', specs: '10 W/Mtr', unit: 'MTR', qty: 1, rate: 110 },
+        { group: 'Neon & Specialty LED', name: 'LED Double Side Board 1mtr 18w', specs: '1mtr 18w', unit: 'NOS', qty: 1, rate: 275 },
+        { group: 'Specialty Modules', name: '4 Lens module 1 SQFEET 1 6 INCH THICK 3W', specs: '3W (1 Sqft 16" Thick)', unit: 'NOS', qty: 1, rate: 38 },
+        { group: 'Specialty Modules', name: 'LED with PCB 1 mtr DC S/S 12 modl 18W', specs: '18W (1mtr DC S/S 12 modl)', unit: 'NOS', qty: 1, rate: 55 }
       ];
     } else if (templateType === 'acrylic_sheets') {
       name = 'Cast & Extruded Acrylic Sheets';

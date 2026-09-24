@@ -293,7 +293,7 @@ export default function Step1Designer({
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
-  const handleAddLedRow = () => {
+  const handleAddLedStripRow = () => {
     const newItem = {
       id: Date.now(),
       name: 'LED Strip White 14000 K - 9W',
@@ -309,6 +309,25 @@ export default function Step1Designer({
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
+
+  const handleAddLedModuleRow = () => {
+    const newItem = {
+      id: Date.now(),
+      name: 'LED Module 1.5 W',
+      description: '1.5W 12V Standard',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 1,
+      unit: 'NOS',
+      rate: 11,
+      total: 11
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddLedRow = handleAddLedStripRow;
 
   const handleAddVinylRow = () => {
     const newItem = {
@@ -982,12 +1001,21 @@ export default function Step1Designer({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleAddLedRow}
+              onClick={handleAddLedStripRow}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
-              title="Quick Add LED Module"
+              title="Quick Add LED Strip"
             >
               <Plus className="w-4 h-4 text-cyan-500" />
-              <span>LED</span>
+              <span>LED Strip</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAddLedModuleRow}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
+              title="Quick Add LED Module"
+            >
+              <Plus className="w-4 h-4 text-emerald-500" />
+              <span>LED Module</span>
             </button>
             <button
               type="button"

@@ -234,7 +234,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
     }));
   };
 
-  const handleAddLed = () => {
+  const handleAddLedStrip = () => {
     setFormData(prev => ({
       ...prev,
       material_items: [
@@ -254,6 +254,29 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
       ]
     }));
   };
+
+  const handleAddLedModule = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'LED Module 1.5 W',
+          description: '1.5W 12V Standard',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 1,
+          unit: 'NOS',
+          rate: 11,
+          total: 11
+        }
+      ]
+    }));
+  };
+
+  const handleAddLed = handleAddLedStrip;
 
   const handleAddVinyl = () => {
     setFormData(prev => ({
@@ -566,12 +589,21 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleAddLed}
+                      onClick={handleAddLedStrip}
                       className="px-2.5 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-cyan-500/30"
+                      title="Quick add LED Strip"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>LED Strip</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddLedModule}
+                      className="px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-emerald-500/30"
                       title="Quick add LED Module"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>LED</span>
+                      <span>LED Module</span>
                     </button>
                     <button
                       type="button"
