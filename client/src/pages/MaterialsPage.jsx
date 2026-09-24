@@ -151,7 +151,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [dropdownForm, setDropdownForm] = useState({
     name: '',
     trigger_keywords: '',
-    label: 'Model:',
+    label: 'Select:',
     target_section: 'all',
     badge_color: 'indigo',
     dropdown_mode: 'cascading', // 'single' | 'cascading'
@@ -164,7 +164,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const autoDetectDropdownSettings = (rawName, category = '') => {
     const clean = (rawName || '').toLowerCase().trim();
     let keywords = clean;
-    let label = 'Model:';
+    let label = 'Select:';
     let tier1 = 'Group / Series:';
     let tier2 = 'Model / Size:';
     let mode = 'cascading';
@@ -174,7 +174,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     if (clean.includes('pipe') || clean.includes('squire') || clean.includes('square') || clean.includes('frame')) {
       keywords = 'squire pipe, square pipe, ms pipe, pipe, ms square pipe, structure, frame';
-      label = 'Pipe Size / Gauge:';
+      label = 'Select:';
       tier1 = 'Gauge / Series:';
       tier2 = 'Pipe Size / Profile:';
       mode = 'cascading';
@@ -183,7 +183,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       targetCat = 'Structure & Frame';
     } else if (clean.includes('power') || clean.includes('supply') || clean.includes('smps') || clean.includes('driver')) {
       keywords = 'power supply, smps, driver, adapter, impex, mean well, osram';
-      label = 'Power Supply Model:';
+      label = 'Select:';
       tier1 = 'Brand / Warranty:';
       tier2 = 'Wattage / Spec:';
       mode = 'cascading';
@@ -192,7 +192,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       targetCat = 'LED & Power';
     } else if (clean.includes('led') || clean.includes('module') || clean.includes('injection')) {
       keywords = 'led module, injection module, samsung led, 3-led, led strip, led';
-      label = 'LED Module Type:';
+      label = 'Select:';
       tier1 = 'Color / Series:';
       tier2 = 'Wattage / Beam:';
       mode = 'cascading';
@@ -201,7 +201,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       targetCat = 'LED & Power';
     } else if (clean.includes('acrylic') || clean.includes('sheet') || clean.includes('cast')) {
       keywords = 'acrylic, cast acrylic, plexiglass, sheet, 3mm acrylic, 2mm acrylic';
-      label = 'Thickness / Color:';
+      label = 'Select:';
       tier1 = 'Grade / Type:';
       tier2 = 'Thickness & Color:';
       mode = 'cascading';
@@ -210,7 +210,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       targetCat = 'Sheet & Substrate';
     } else if (clean.includes('acp') || clean.includes('cladding') || clean.includes('panel')) {
       keywords = 'acp, acp sheet, aludecor, eurobond, cladding panel';
-      label = 'ACP Grade / Color:';
+      label = 'Select:';
       tier1 = 'Grade / Core:';
       tier2 = 'Color / Finish:';
       mode = 'single';
@@ -219,7 +219,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       targetCat = 'Sheet & Substrate';
     } else if (clean.includes('vinyl') || clean.includes('film') || clean.includes('radium')) {
       keywords = 'vinyl, radium, 3m vinyl, avery, cast vinyl';
-      label = 'Vinyl Series / Color:';
+      label = 'Select:';
       tier1 = 'Brand / Series:';
       tier2 = 'Color / Finish:';
       mode = 'single';
@@ -318,7 +318,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     setDropdownForm({
       name: '',
       trigger_keywords: '',
-      label: 'Model:',
+      label: 'Select:',
       target_section: 'all',
       badge_color: 'indigo',
       dropdown_mode: 'cascading',
@@ -355,7 +355,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     setDropdownForm({
       name: d.name || '',
       trigger_keywords: d.trigger_keywords || '',
-      label: d.label || 'Model:',
+      label: d.label || 'Select:',
       target_section: d.target_section || 'all',
       badge_color: d.badge_color || 'indigo',
       dropdown_mode: d.dropdown_mode || 'cascading',

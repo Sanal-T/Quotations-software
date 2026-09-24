@@ -1075,7 +1075,7 @@ export default function Step1Designer({
                         />
                         {isPs && (
                           <div className="mt-1 flex items-center gap-1 bg-amber-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-amber-500/40">
-                            <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0">Model:</span>
+                            <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0">Select:</span>
                             <select
                               value={matchedPs?.id || ''}
                               onChange={(e) => {
@@ -1099,7 +1099,7 @@ export default function Step1Designer({
                               className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-amber-700 dark:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
                               title="Select Power Supply Model"
                             >
-                              <option value="" disabled>-- Select Model --</option>
+                              <option value="" disabled>-- Select Option --</option>
                               <optgroup label="1: 2 Year Warranty Impex">
                                 {IMPEX_POWER_SUPPLIES.map(p => (
                                   <option key={p.id} value={p.id}>{p.name} (₹{p.rate})</option>
