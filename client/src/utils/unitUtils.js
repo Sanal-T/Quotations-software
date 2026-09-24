@@ -8,39 +8,40 @@
 // - Count / Bulk (nos, PC, Roll, pkt, Kg, Ltr, LS, Km): Direct quantity
 
 export const STANDARD_UNITS = [
-  'Sq.Ft',
-  'Mtr',
-  'Sq.Mtr',
-  'Ft',
-  'Sq.In',
-  'nos',
-  'PC',
-  'Roll',
-  'pkt',
-  'Kg',
-  'Ltr',
-  'LS',
-  'Km',
-  'Box',
-  'Set'
+  'SQFT',
+  'MTR',
+  'SQ.MTR',
+  'FT',
+  'RFT',
+  'SQ.IN',
+  'NOS',
+  'PCS',
+  'ROLL',
+  'PKT',
+  'KG',
+  'LTR',
+  'L.S',
+  'KM',
+  'BOX',
+  'SET'
 ];
 
 export function isAreaUnit(unit = '') {
   if (!unit) return true;
-  const u = unit.toString().toLowerCase().trim();
+  const u = unit.toString().toLowerCase().trim().replace(/[\s._-]/g, '');
   return (
-    u === 'sqft' || u === 'sq.ft' || u === 'sq.ft.' || u === 'sqft.' ||
-    u === 'sqmtr' || u === 'sq.mtr' || u === 'sq.mtr.' || u === 'sqm' || u === 'sq.m' || u === 'sq.m.' ||
-    u === 'sqin' || u === 'sq.in' || u === 'sq.in.'
+    u === 'sqft' || u === 'sqf' || u === 'sft' || u === 'sqfeet' || u === 'squarefeet' ||
+    u === 'sqmtr' || u === 'sqm' || u === 'squaremeter' ||
+    u === 'sqin' || u === 'squareinch' || u.includes('sq')
   );
 }
 
 export function isLinearUnit(unit = '') {
   if (!unit) return false;
-  const u = unit.toString().toLowerCase().trim();
+  const u = unit.toString().toLowerCase().trim().replace(/[\s._-]/g, '');
   return (
-    u === 'mtr' || u === 'meter' || u === 'meters' || u === 'rmtr' || u === 'r.mtr' ||
-    u === 'ft' || u === 'feet' || u === 'rft' || u === 'r.ft'
+    u === 'mtr' || u === 'meter' || u === 'meters' || u === 'rmtr' ||
+    u === 'ft' || u === 'feet' || u === 'rft' || u === 'runningfeet'
   );
 }
 
@@ -49,25 +50,31 @@ export function isDimensionApplicable(unit = '') {
 }
 
 export function normalizeUnit(unit = '') {
-  if (!unit) return 'Sq.Ft';
+  if (!unit) return 'SQFT';
   const u = unit.toString().trim();
-  const lower = u.toLowerCase();
-  if (lower === 'sqft' || lower === 'sq.ft' || lower === 'sq.ft.' || lower === 'sqft.') return 'Sq.Ft';
-  if (lower === 'sqmtr' || lower === 'sq.mtr' || lower === 'sq.mtr.' || lower === 'sqm' || lower === 'sq.m' || lower === 'sq.m.') return 'Sq.Mtr';
-  if (lower === 'sqin' || lower === 'sq.in' || lower === 'sq.in.') return 'Sq.In';
-  if (lower === 'mtr' || lower === 'meter' || lower === 'meters' || lower === 'rmtr') return 'Mtr';
-  if (lower === 'ft' || lower === 'feet' || lower === 'rft') return 'Ft';
-  if (lower === 'nos' || lower === 'no' || lower === 'no.') return 'nos';
-  if (lower === 'roll' || lower === 'rolls') return 'Roll';
-  if (lower === 'pkt' || lower === 'packet') return 'pkt';
-  if (lower === 'ls') return 'LS';
-  if (lower === 'kg' || lower === 'kgs') return 'Kg';
-  if (lower === 'ltr' || lower === 'liter' || lower === 'litre') return 'Ltr';
-  if (lower === 'pc' || lower === 'pcs') return 'PC';
-  if (lower === 'km') return 'Km';
-  if (lower === 'box') return 'Box';
-  if (lower === 'set') return 'Set';
-  return u;
+  const clean = u.toLowerCase().replace(/[\s._-]/g, '');
+  if (['sqft', 'sqf', 'sft', 'sqfeet', 'sqfoot', 'squarefeet', 'squarefoot', 'sqft.'].includes(clean)) return 'SQFT';
+  if (['sqmtr', 'sqm', 'squaremeter', 'squaremetre', 'sq.mtr', 'sq.mtr.'].includes(clean)) return 'SQ.MTR';
+  if (['sqin', 'sq.in', 'squareinch', 'squareinches'].includes(clean)) return 'SQ.IN';
+  if (['mtr', 'meter', 'metre', 'meters', 'metres', 'm'].includes(clean)) return 'MTR';
+  if (['rft', 'runningfeet', 'rfeet', 'runningft', 'runningfoot'].includes(clean)) return 'RFT';
+  if (['ft', 'feet', 'foot'].includes(clean)) return 'FT';
+  if (['nos', 'no', 'num', 'numbers', 'number'].includes(clean)) return 'NOS';
+  if (['roll', 'rolls'].includes(clean)) return 'ROLL';
+  if (['pkt', 'pkts', 'packet', 'packets'].includes(clean)) return 'PKT';
+  if (['ls', 'lumpsum', 'lump', 'l.s'].includes(clean)) return 'L.S';
+  if (['kg', 'kgs', 'kilogram', 'kilograms'].includes(clean)) return 'KG';
+  if (['ltr', 'ltrs', 'liter', 'liters', 'litre', 'litres'].includes(clean)) return 'LTR';
+  if (['pc', 'pcs', 'piece', 'pieces'].includes(clean)) return 'PCS';
+  if (['km', 'kilometer', 'kilometre'].includes(clean)) return 'KM';
+  if (['box', 'boxes'].includes(clean)) return 'BOX';
+  if (['set', 'sets'].includes(clean)) return 'SET';
+  if (['mm', 'millimeter', 'millimeters'].includes(clean)) return 'MM';
+  if (['inch', 'inches', 'in'].includes(clean)) return 'INCH';
+  if (clean.includes('gauge')) {
+    return u.charAt(0).toUpperCase() + u.slice(1);
+  }
+  return u.toUpperCase();
 }
 
 export const DIMENSION_UNITS = [
@@ -78,10 +85,10 @@ export const DIMENSION_UNITS = [
   { id: 'cm', label: 'cm', symbol: 'cm', name: 'Centimetres' }
 ];
 
-export function getDefaultDimUnit(unit = 'Sq.Ft') {
+export function getDefaultDimUnit(unit = 'SQFT') {
   const norm = normalizeUnit(unit);
-  if (norm === 'Mtr' || norm === 'Sq.Mtr') return 'm';
-  if (norm === 'Ft') return 'ft';
+  if (norm === 'MTR' || norm === 'SQ.MTR' || norm === 'Mtr' || norm === 'Sq.Mtr') return 'm';
+  if (norm === 'FT' || norm === 'RFT' || norm === 'Ft') return 'ft';
   return 'in';
 }
 
@@ -161,8 +168,8 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
     if (w > 0 && h <= 0) return Number(w.toFixed(2));
     if (h > 0 && w <= 0) return Number(h.toFixed(2));
 
-    // Target: Sq.Ft
-    if (norm === 'Sq.Ft') {
+    // Target: SQFT / Sq.Ft
+    if (norm === 'SQFT' || norm === 'Sq.Ft') {
       if (effectiveDimUnit === 'in') {
         // (W_in × H_in) ÷ 144
         return Number(((w * h) / 144).toFixed(2));
@@ -185,8 +192,8 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
       }
     }
 
-    // Target: Sq.Mtr
-    if (norm === 'Sq.Mtr') {
+    // Target: SQ.MTR / Sq.Mtr
+    if (norm === 'SQ.MTR' || norm === 'Sq.Mtr') {
       if (effectiveDimUnit === 'm') {
         // W_m × H_m
         return Number((w * h).toFixed(3));
@@ -209,8 +216,8 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
       }
     }
 
-    // Target: Sq.In
-    if (norm === 'Sq.In') {
+    // Target: SQ.IN / Sq.In
+    if (norm === 'SQ.IN' || norm === 'Sq.In') {
       if (effectiveDimUnit === 'in') {
         return Number((w * h).toFixed(2));
       }
@@ -229,14 +236,14 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
     }
   }
 
-  // 3. LINEAR UNITS (Mtr, Ft)
+  // 3. LINEAR UNITS (MTR, FT, RFT)
   if (isLinearUnit(norm)) {
     const isBoth = (w > 0 && h > 0);
     // Perimeter if both W & H given: 2 * (w + h). Single length if only one given: w or h.
     const rawSum = isBoth ? (2 * (w + h)) : (w > 0 ? w : h);
 
-    // Target: Mtr
-    if (norm === 'Mtr') {
+    // Target: MTR / Mtr
+    if (norm === 'MTR' || norm === 'Mtr') {
       if (effectiveDimUnit === 'm') {
         return Number(rawSum.toFixed(2));
       }
@@ -256,8 +263,8 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
       }
     }
 
-    // Target: Ft
-    if (norm === 'Ft') {
+    // Target: FT / RFT / Ft
+    if (norm === 'FT' || norm === 'RFT' || norm === 'Ft') {
       if (effectiveDimUnit === 'ft') {
         return Number(rawSum.toFixed(2));
       }

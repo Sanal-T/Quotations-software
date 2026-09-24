@@ -477,6 +477,77 @@ db.serialize(() => {
       }
     });
   });
+
+  // Unit Standardization Migration: Standardize all unit strings across tables
+  const { normalizeUnit } = require('./utils/unitNormalizer');
+  
+  db.all("SELECT id, unit FROM materials", [], (err, rows) => {
+    if (!err && Array.isArray(rows)) {
+      const updateStmt = db.prepare("UPDATE materials SET unit = ? WHERE id = ?");
+      rows.forEach(r => {
+        const norm = normalizeUnit(r.unit);
+        if (norm !== r.unit) {
+          updateStmt.run(norm, r.id);
+        }
+      });
+      updateStmt.finalize();
+    }
+  });
+
+  db.all("SELECT id, unit FROM custom_materials", [], (err, rows) => {
+    if (!err && Array.isArray(rows)) {
+      const updateStmt = db.prepare("UPDATE custom_materials SET unit = ? WHERE id = ?");
+      rows.forEach(r => {
+        const norm = normalizeUnit(r.unit);
+        if (norm !== r.unit) {
+          updateStmt.run(norm, r.id);
+        }
+      });
+      updateStmt.finalize();
+    }
+  });
+
+  db.all("SELECT id, material_items, frame_items FROM presets", [], (err, rows) => {
+    if (!err && Array.isArray(rows)) {
+      const updateStmt = db.prepare("UPDATE presets SET material_items = ?, frame_items = ? WHERE id = ?");
+      rows.forEach(r => {
+        let matChanged = false;
+        let frameChanged = false;
+        let mats = [];
+        let frames = [];
+        try { mats = JSON.parse(r.material_items || '[]'); } catch(e){}
+        try { frames = JSON.parse(r.frame_items || '[]'); } catch(e){}
+        
+        mats = mats.map(m => {
+          if (m && m.unit) {
+            const norm = normalizeUnit(m.unit);
+            if (norm !== m.unit) {
+              matChanged = true;
+              return { ...m, unit: norm };
+            }
+          }
+          return m;
+        });
+
+        frames = frames.map(f => {
+          if (f && f.unit) {
+            const norm = normalizeUnit(f.unit);
+            if (norm !== f.unit) {
+              frameChanged = true;
+              return { ...f, unit: norm };
+            }
+          }
+          return f;
+        });
+
+        if (matChanged || frameChanged) {
+          updateStmt.run(JSON.stringify(mats), JSON.stringify(frames), r.id);
+        }
+      });
+      updateStmt.finalize();
+    }
+  });
 });
 
 module.exports = db;
+

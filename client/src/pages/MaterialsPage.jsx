@@ -1,13 +1,21 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box, Sliders, Copy, Eye, Tag, ChevronDown, Settings, RotateCcw, RotateCw } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { normalizeUnit, STANDARD_UNITS } from '../utils/unitUtils';
 
 export default function MaterialsPage({ onUpdateUndoState }) {
   const navigate = useNavigate();
   const { tab } = useParams();
   const [searchParams] = useSearchParams();
+
+  // Search Input Refs for auto-focus on clear button click
+  const masterSearchInputRef = useRef(null);
+  const structureSearchInputRef = useRef(null);
+  const customSearchInputRef = useRef(null);
+  const dropdownSearchInputRef = useRef(null);
+  const materialPickerSearchInputRef = useRef(null);
 
   // URL-driven active tab: /materials/:tab or /materials?tab=...
   const activeTab = useMemo(() => {
@@ -457,7 +465,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         rawItem: s.item || 'Squire Pipe',
         gauge: s.unit || '14 Gauge',
         category: s.item || 'Squire Pipe',
-        unit: 'Kg',
+        unit: 'KG',
         rate: s.rate !== undefined && s.rate !== null ? s.rate : 0,
         qty: s.kg ? parseFloat(s.kg) : 7.2,
         specs: `${s.unit || '14 Gauge'} (${s.kg ? `${s.kg} KG` : '7.2 KG'})`,
@@ -474,7 +482,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         id: m.id,
         name: m.name || '',
         category: m.category || 'General',
-        unit: m.unit || 'nos',
+        unit: normalizeUnit(m.unit),
         rate: m.default_rate !== undefined && m.default_rate !== null ? m.default_rate : (m.rate || 0),
         qty: 1,
         specs: m.category ? `Category: ${m.category}` : '',
@@ -492,7 +500,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           id: c.name,
           name: c.name || '',
           category: c.category || 'Custom Preset',
-          unit: c.unit || 'nos',
+          unit: normalizeUnit(c.unit),
           rate: c.rate !== undefined && c.rate !== null ? c.rate : 0,
           qty: 1,
           specs: c.presets ? `Used in ${c.presets.length} presets` : '',
@@ -573,6 +581,14 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     setMaterialPickerSelectedKeys([]);
     setMaterialPickerSearch('');
   };
+
+  useEffect(() => {
+    if (showMaterialPickerModal) {
+      setTimeout(() => {
+        materialPickerSearchInputRef.current?.focus();
+      }, 60);
+    }
+  }, [showMaterialPickerModal]);
 
 
 
@@ -781,9 +797,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
   const standardUnitOptions = useMemo(() => {
     const defaults = [
-      'SQFT', 'Sq.Ft', 'nos', 'PCS', 'PC', 'Mtr', 'Meter', 'Roll', 'Sq.Mtr', 'Kg', 'pkt', 'LS', 'Ft', 'Ltr', 'Box', 'Set', 'RFT', 'Tube', 'Bottle', 'Sheet', 'Can', 'Pack', 'Job', 'Pair'
+      'SQFT', 'MTR', 'SQ.MTR', 'FT', 'RFT', 'NOS', 'PCS', 'KG', 'LTR', 'L.S', 'ROLL', 'PKT', 'SET', 'BOX', 'INCH', 'MM'
     ];
-    const catalogUnits = (materials || []).map(m => m.unit).filter(Boolean);
+    const catalogUnits = (materials || []).map(m => normalizeUnit(m.unit)).filter(Boolean);
     return Array.from(new Set([...defaults, ...catalogUnits]));
   }, [materials]);
 
@@ -792,7 +808,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     fetchRateHistory();
     fetchCustomMaterials();
     fetchStructureMaterials();
+    fetchCustomDropdowns();
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'catalog') fetchMaterials();
+    else if (activeTab === 'custom') fetchCustomMaterials();
+    else if (activeTab === 'structure') fetchStructureMaterials();
+    else if (activeTab === 'dropdowns') fetchCustomDropdowns();
+    else if (activeTab === 'history') fetchRateHistory();
+  }, [activeTab]);
 
   const handleInlineAddStructure = async (e) => {
     e.preventDefault();
@@ -1308,9 +1333,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     return queryTokens.every(token => name.includes(token));
   });
 
+  const customAvailableUnits = useMemo(() => {
+    const units = (customMaterials || []).map(m => normalizeUnit(m.unit)).filter(Boolean);
+    return Array.from(new Set(units)).sort();
+  }, [customMaterials]);
+
   const filteredCustomMaterials = useMemo(() => {
-    return customMaterials.filter(item => {
-      if (customSelectedUnit !== 'ALL' && item.unit !== customSelectedUnit) return false;
+    return (customMaterials || []).filter(item => {
+      const itemUnit = normalizeUnit(item.unit);
+      if (customSelectedUnit !== 'ALL' && itemUnit !== normalizeUnit(customSelectedUnit)) return false;
       if (customFilterMaster === 'IN_MASTER' && !item.is_in_master) return false;
       if (customFilterMaster === 'NOT_IN_MASTER' && item.is_in_master) return false;
 
@@ -1318,7 +1349,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
       const q = customSearchQuery.toLowerCase().trim();
       const nameMatch = (item.name || '').toLowerCase().includes(q);
-      const unitMatch = (item.unit || '').toLowerCase().includes(q);
+      const unitMatch = itemUnit.toLowerCase().includes(q);
       const presetMatch = (item.presets || []).some(p => (p.title || '').toLowerCase().includes(q) || String(p.id).includes(q));
 
       return nameMatch || unitMatch || presetMatch;
@@ -1672,14 +1703,27 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           {/* Filter & Search Bar */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="relative w-full sm:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                ref={masterSearchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search material catalog..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs outline-none focus:border-teal-500"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs outline-none focus:border-teal-500"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    masterSearchInputRef.current?.focus();
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-2 sm:pb-0">
@@ -1967,14 +2011,27 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           {/* Search and Gauge Filters */}
           <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="relative w-full sm:w-96">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                ref={structureSearchInputRef}
                 type="text"
                 value={structureSearchQuery}
                 onChange={(e) => setStructureSearchQuery(e.target.value)}
                 placeholder="Search pipe size, e.g. 1/2, 2x1, 14 Gauge, 8.4 kg..."
-                className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
               />
+              {structureSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStructureSearchQuery('');
+                    structureSearchInputRef.current?.focus();
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
@@ -2328,14 +2385,27 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           {/* Search and Filters Bar */}
           <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="relative w-full sm:w-96">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                ref={customSearchInputRef}
                 type="text"
                 value={customSearchQuery}
                 onChange={(e) => setCustomSearchQuery(e.target.value)}
                 placeholder="Search custom material, spec, or preset title..."
-                className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
               />
+              {customSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomSearchQuery('');
+                    customSearchInputRef.current?.focus();
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
@@ -2345,7 +2415,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
               >
                 <option value="ALL">All Units</option>
-                {Array.from(new Set(customMaterials.map(m => m.unit).filter(Boolean))).map(u => (
+                {customAvailableUnits.map(u => (
                   <option key={u} value={u}>{u}</option>
                 ))}
               </select>
@@ -2411,7 +2481,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
                           <td className="p-3.5">
                             <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-mono font-bold text-slate-700 dark:text-slate-300 text-[11px]">
-                              {item.unit}
+                              {normalizeUnit(item.unit)}
                             </span>
                           </td>
 
@@ -2613,21 +2683,26 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             <div className="relative flex-1">
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
+                ref={dropdownSearchInputRef}
                 type="text"
                 value={dropdownSearchQuery}
                 onChange={(e) => setDropdownSearchQuery(e.target.value)}
                 placeholder="Search custom dropdowns by name, trigger keywords, or options..."
-                className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:border-indigo-500"
+                className="w-full pl-9 pr-9 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none focus:border-indigo-500"
               />
+              {dropdownSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDropdownSearchQuery('');
+                    dropdownSearchInputRef.current?.focus();
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-            {dropdownSearchQuery && (
-              <button
-                onClick={() => setDropdownSearchQuery('')}
-                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold hover:bg-slate-200"
-              >
-                Clear
-              </button>
-            )}
           </div>
 
           {/* Dropdowns Cards Grid */}
@@ -3475,6 +3550,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
+                    ref={materialPickerSearchInputRef}
                     type="text"
                     value={materialPickerSearch}
                     onChange={(e) => setMaterialPickerSearch(e.target.value)}
@@ -3484,7 +3560,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   {materialPickerSearch && (
                     <button
                       type="button"
-                      onClick={() => setMaterialPickerSearch('')}
+                      onClick={() => {
+                        setMaterialPickerSearch('');
+                        materialPickerSearchInputRef.current?.focus();
+                      }}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />

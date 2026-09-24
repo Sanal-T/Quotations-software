@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { normalizeUnit } = require('../utils/unitNormalizer');
 
 // Get all materials (Master Catalog + All Custom Materials from Presets & Quotations)
 router.get('/', (req, res) => {
@@ -12,7 +13,11 @@ router.get('/', (req, res) => {
     }
 
     if (masterOnly) {
-      return res.json(masterRows || []);
+      const formattedMaster = (masterRows || []).map(m => ({
+        ...m,
+        unit: normalizeUnit(m.unit)
+      }));
+      return res.json(formattedMaster);
     }
 
     const masterMap = new Map();
@@ -20,11 +25,12 @@ router.get('/', (req, res) => {
 
     (masterRows || []).forEach(m => {
       const key = (m.name || '').trim().toLowerCase();
-      masterMap.set(key, m);
+      const normUnit = normalizeUnit(m.unit);
+      masterMap.set(key, { ...m, unit: normUnit });
       resultList.push({
         id: m.id,
         name: m.name.trim(),
-        unit: m.unit || 'SQFT',
+        unit: normUnit,
         default_rate: parseFloat(m.default_rate) || 0,
         rate: parseFloat(m.default_rate) || 0,
         category: m.category || 'General',
@@ -50,7 +56,7 @@ router.get('/', (req, res) => {
                 id: `custom_direct_${cm.id}`,
                 custom_id: cm.id,
                 name: rawName,
-                unit: cm.unit || 'SQFT',
+                unit: normalizeUnit(cm.unit),
                 default_rate: parseFloat(cm.rate) || 0,
                 rate: parseFloat(cm.rate) || 0,
                 category: cm.category || 'Custom / Preset',
@@ -79,7 +85,7 @@ router.get('/', (req, res) => {
                 if (masterMap.has(key)) return;
 
                 const rate = parseFloat(it.rate) || 0;
-                const unit = (it.unit || 'SQFT').trim();
+                const unit = normalizeUnit(it.unit);
 
                 if (!customMap.has(key)) {
                   customMap.set(key, {
@@ -98,7 +104,7 @@ router.get('/', (req, res) => {
                     existing.default_rate = rate;
                     existing.rate = rate;
                   }
-                  if ((!existing.unit || existing.unit.toLowerCase() === 'sqft') && unit) {
+                  if ((!existing.unit || existing.unit === 'SQFT') && unit) {
                     existing.unit = unit;
                   }
                 }
@@ -166,7 +172,7 @@ router.get('/custom', (req, res) => {
 
         const masterMap = new Map();
         (masterRows || []).forEach(m => {
-          masterMap.set((m.name || '').trim().toLowerCase(), m);
+          masterMap.set((m.name || '').trim().toLowerCase(), { ...m, unit: normalizeUnit(m.unit) });
         });
 
         const customMap = new Map();
@@ -181,7 +187,7 @@ router.get('/custom', (req, res) => {
           customMap.set(key, {
             id: cm.id,
             name: rawName,
-            unit: cm.unit || 'SQFT',
+            unit: normalizeUnit(cm.unit),
             rate: parseFloat(cm.rate) || 0,
             presets: [],
             preset_count: 0,
@@ -207,7 +213,7 @@ router.get('/custom', (req, res) => {
             if (!rawName) return;
             const key = rawName.toLowerCase();
             const rate = parseFloat(m.rate) || 0;
-            const unit = m.unit || 'SQFT';
+            const unit = normalizeUnit(m.unit);
 
             if (!customMap.has(key)) {
               const masterMatch = masterMap.get(key);
@@ -233,6 +239,9 @@ router.get('/custom', (req, res) => {
               if ((!existing.rate || existing.rate === 0) && rate > 0) {
                 existing.rate = rate;
               }
+              if ((!existing.unit || existing.unit === 'SQFT') && unit) {
+                existing.unit = unit;
+              }
             }
           });
         });
@@ -256,7 +265,7 @@ router.post('/custom', (req, res) => {
   }
 
   const matName = name.trim();
-  const matUnit = (unit || 'SQFT').trim();
+  const matUnit = normalizeUnit(unit);
   const matRate = rate !== undefined && rate !== '' ? parseFloat(rate) : 0;
   const matCat = (category || 'Custom / Preset').trim();
 
@@ -367,13 +376,14 @@ router.post('/custom/add-to-master', (req, res) => {
   const { name, unit, default_rate, category } = req.body;
   if (!name) return res.status(400).json({ error: 'Material name is required.' });
 
+  const matUnit = normalizeUnit(unit);
   const query = `INSERT INTO materials (name, unit, default_rate, category) VALUES (?, ?, ?, ?)`;
-  db.run(query, [name.trim(), unit || 'SQFT', parseFloat(default_rate) || 0, category || 'General'], function(err) {
+  db.run(query, [name.trim(), matUnit, parseFloat(default_rate) || 0, category || 'General'], function(err) {
     if (err) {
       if (err.message.includes('UNIQUE constraint failed')) {
         db.run(
           "UPDATE materials SET default_rate = ?, unit = ? WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))",
-          [parseFloat(default_rate) || 0, unit || 'SQFT', name.trim()],
+          [parseFloat(default_rate) || 0, matUnit, name.trim()],
           (uErr) => {
             if (uErr) return res.status(500).json({ error: uErr.message });
             return res.json({ success: true, message: `Updated "${name}" in Master Catalog with rate ₹${default_rate}.` });
@@ -675,7 +685,7 @@ router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) 
             historyStmt.run(existing.id, existing.name, oldRate, item.rate, diff, pct, '📁 Excel Import');
           }
         } else {
-          const unit = item.unit || 'SQFT';
+          const unit = normalizeUnit(item.unit);
           insertStmt.run(item.name, unit, item.rate, 'General', function() {
             if (this.changes > 0) updatedCount++;
             historyStmt.run(this.lastID, item.name, 0, item.rate, item.rate, 100, '📁 Excel Import (New)');
