@@ -3209,7 +3209,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         badge_color: prev.badge_color === 'indigo' ? auto.badgeColor : prev.badge_color
                       }));
                     }}
-                    placeholder="e.g. MS Squire Pipes & Profiles, Power Supplies, Samsung LED Modules"
+                    placeholder=""
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
                 </div>
@@ -3222,7 +3222,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     type="text"
                     value={dropdownForm.label}
                     onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
-                    placeholder="e.g. Profile:, Model:, Option:"
+                    placeholder=""
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
                 </div>
@@ -3303,7 +3303,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                       type="text"
                       value={dropdownForm.trigger_keywords}
                       onChange={(e) => setDropdownForm({ ...dropdownForm, trigger_keywords: e.target.value })}
-                      placeholder="e.g. squire pipe, square pipe, ms pipe, pipe"
+                      placeholder=""
                       className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none font-mono"
                     />
                     <p className="text-[10.5px] text-slate-400 mt-1">
@@ -3386,7 +3386,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               type="text"
                               value={opt.group}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'group', e.target.value)}
-                              placeholder="e.g. 2 Year Warranty"
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none focus:border-indigo-500"
                             />
                           </td>
@@ -3415,7 +3414,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                   }
                                 }
                               }}
-                              placeholder="e.g. Impex 100W Power Supply or pick..."
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500"
                             />
                           </td>
@@ -3424,7 +3422,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               type="text"
                               value={opt.specs}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'specs', e.target.value)}
-                              placeholder="e.g. 100W 12V 5A"
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-indigo-500"
                             />
                           </td>
@@ -3458,7 +3455,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               step="any"
                               value={opt.qty !== undefined ? opt.qty : 1}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'qty', e.target.value)}
-                              placeholder="1"
                               className="w-20 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500"
                             />
                           </td>
@@ -3468,7 +3464,6 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               step="0.01"
                               value={opt.rate !== undefined ? opt.rate : ''}
                               onChange={(e) => handleOptionFieldChange(oIdx, 'rate', e.target.value)}
-                              placeholder="0"
                               className="w-24 px-2 py-1.5 rounded-lg bg-amber-50/60 dark:bg-slate-950 border border-amber-300/80 dark:border-slate-700 text-right font-mono text-xs font-bold text-amber-700 dark:text-amber-300 outline-none focus:border-indigo-500"
                             />
                           </td>
@@ -3723,7 +3718,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     type="text"
                     value={materialPickerCustomGroup}
                     onChange={(e) => setMaterialPickerCustomGroup(e.target.value)}
-                    placeholder="Enter Group Name (e.g. Standard)"
+                    placeholder=""
                     className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-indigo-500"
                   />
                 )}
