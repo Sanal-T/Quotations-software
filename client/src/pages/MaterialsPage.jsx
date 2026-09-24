@@ -139,14 +139,289 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [showDropdownModal, setShowDropdownModal] = useState(false);
   const [editingDropdownId, setEditingDropdownId] = useState(null);
   const [dropdownActionMsg, setDropdownActionMsg] = useState('');
+  const [showAdvancedRules, setShowAdvancedRules] = useState(false);
   const [dropdownForm, setDropdownForm] = useState({
     name: '',
     trigger_keywords: '',
     label: 'Model:',
     target_section: 'all',
     badge_color: 'indigo',
+    dropdown_mode: 'cascading', // 'single' | 'cascading'
+    tier1_label: 'Gauge / Series:',
+    tier2_label: 'Pipe Size / Model:',
+    target_material_category: 'All Categories',
     options: []
   });
+
+  const autoDetectDropdownSettings = (rawName, category = '') => {
+    const clean = (rawName || '').toLowerCase().trim();
+    let keywords = clean;
+    let label = 'Model:';
+    let tier1 = 'Group / Series:';
+    let tier2 = 'Model / Size:';
+    let mode = 'cascading';
+    let targetSection = 'all';
+    let badgeColor = 'indigo';
+    let targetCat = category || 'All Categories';
+
+    if (clean.includes('pipe') || clean.includes('squire') || clean.includes('square') || clean.includes('frame')) {
+      keywords = 'squire pipe, square pipe, ms pipe, pipe, ms square pipe, structure, frame';
+      label = 'Pipe Size / Gauge:';
+      tier1 = 'Gauge / Series:';
+      tier2 = 'Pipe Size / Profile:';
+      mode = 'cascading';
+      targetSection = 'all';
+      badgeColor = 'amber';
+      targetCat = 'Structure & Frame';
+    } else if (clean.includes('power') || clean.includes('supply') || clean.includes('smps') || clean.includes('driver')) {
+      keywords = 'power supply, smps, driver, adapter, impex, mean well, osram';
+      label = 'Power Supply Model:';
+      tier1 = 'Brand / Warranty:';
+      tier2 = 'Wattage / Spec:';
+      mode = 'cascading';
+      targetSection = 'material';
+      badgeColor = 'amber';
+      targetCat = 'LED & Power';
+    } else if (clean.includes('led') || clean.includes('module') || clean.includes('injection')) {
+      keywords = 'led module, injection module, samsung led, 3-led, led strip, led';
+      label = 'LED Module Type:';
+      tier1 = 'Color / Series:';
+      tier2 = 'Wattage / Beam:';
+      mode = 'cascading';
+      targetSection = 'material';
+      badgeColor = 'cyan';
+      targetCat = 'LED & Power';
+    } else if (clean.includes('acrylic') || clean.includes('sheet') || clean.includes('cast')) {
+      keywords = 'acrylic, cast acrylic, plexiglass, sheet, 3mm acrylic, 2mm acrylic';
+      label = 'Thickness / Color:';
+      tier1 = 'Grade / Type:';
+      tier2 = 'Thickness & Color:';
+      mode = 'cascading';
+      targetSection = 'material';
+      badgeColor = 'purple';
+      targetCat = 'Sheet & Substrate';
+    } else if (clean.includes('acp') || clean.includes('cladding') || clean.includes('panel')) {
+      keywords = 'acp, acp sheet, aludecor, eurobond, cladding panel';
+      label = 'ACP Grade / Color:';
+      tier1 = 'Grade / Core:';
+      tier2 = 'Color / Finish:';
+      mode = 'single';
+      targetSection = 'all';
+      badgeColor = 'emerald';
+      targetCat = 'Sheet & Substrate';
+    } else if (clean.includes('vinyl') || clean.includes('film') || clean.includes('radium')) {
+      keywords = 'vinyl, radium, 3m vinyl, avery, cast vinyl';
+      label = 'Vinyl Series / Color:';
+      tier1 = 'Brand / Series:';
+      tier2 = 'Color / Finish:';
+      mode = 'single';
+      targetSection = 'material';
+      badgeColor = 'rose';
+      targetCat = 'Print & Vinyl';
+    } else if (clean) {
+      keywords = clean;
+    }
+
+    return { keywords, label, tier1, tier2, mode, targetSection, badgeColor, targetCat };
+  };
+
+  const handleApplyPresetTemplate = (templateType) => {
+    let name = '';
+    let sampleOptions = [];
+
+    if (templateType === 'squire_pipes') {
+      name = 'MS Squire Pipes & Frame Profiles';
+      const structureOpts = (structureMaterials || []).slice(0, 12).map(s => ({
+        group: s.unit ? s.unit : '14 Gauge',
+        name: s.item || 'Squire Pipe 1" x 1"',
+        specs: `${s.unit || '14 Gauge'} • Default ${s.kg ? s.kg : 7.2} Kg`,
+        unit: 'Kg',
+        qty: s.kg ? parseFloat(s.kg) : 7.2,
+        rate: s.rate !== undefined && s.rate !== null && s.rate !== '' ? s.rate : 85
+      }));
+      sampleOptions = structureOpts.length > 0 ? structureOpts : [
+        { group: '14 Gauge', name: 'Squire Pipe 1" x 1"', specs: '14 Gauge • 7.2 Kg', unit: 'Kg', qty: 7.2, rate: 85 },
+        { group: '14 Gauge', name: 'Squire Pipe 1.5" x 1.5"', specs: '14 Gauge • 11.0 Kg', unit: 'Kg', qty: 11, rate: 85 },
+        { group: '16 Gauge', name: 'Squire Pipe 1" x 1"', specs: '16 Gauge • 5.5 Kg', unit: 'Kg', qty: 5.5, rate: 88 },
+        { group: '16 Gauge', name: 'Squire Pipe 1.5" x 1.5"', specs: '16 Gauge • 8.5 Kg', unit: 'Kg', qty: 8.5, rate: 88 }
+      ];
+    } else if (templateType === 'power_supplies') {
+      name = 'Power Supplies';
+      sampleOptions = [
+        { group: '2 Year Warranty Impex', name: 'Impex Power Supply 100W', specs: '100W 12V 8.3A', unit: 'nos', qty: 1, rate: 467 },
+        { group: '2 Year Warranty Impex', name: 'Impex Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 550 },
+        { group: '2 Year Warranty Impex', name: 'Impex Power Supply 200W', specs: '200W 12V 16.6A', unit: 'nos', qty: 1, rate: 555 },
+        { group: '5 Year Warranty Osram', name: 'Osram Power Supply 60W', specs: '60W 12V 5A', unit: 'nos', qty: 1, rate: 1960 },
+        { group: '5 Year Warranty Osram', name: 'Osram Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 2970 }
+      ];
+    } else if (templateType === 'led_modules') {
+      name = 'Samsung & Injection LED Modules';
+      sampleOptions = [
+        { group: 'Samsung High Bright (6500K)', name: 'Samsung 3-LED 1.2W Cool White', specs: '1.2W 12V IP68 6500K', unit: 'nos', qty: 1, rate: 24 },
+        { group: 'Samsung High Bright (6500K)', name: 'Samsung 3-LED 1.5W Cool White', specs: '1.5W 12V IP68 7000K', unit: 'nos', qty: 1, rate: 28 },
+        { group: 'Samsung Warm White (3000K)', name: 'Samsung 3-LED 1.2W Warm White', specs: '1.2W 12V IP68 3000K', unit: 'nos', qty: 1, rate: 25 },
+        { group: 'RGB Multi-Color', name: 'RGB 3-LED Full Color Module 1.5W', specs: '1.5W 12V Multi-Color IP67', unit: 'nos', qty: 1, rate: 36 }
+      ];
+    } else if (templateType === 'acrylic_sheets') {
+      name = 'Cast & Extruded Acrylic Sheets';
+      sampleOptions = [
+        { group: 'Cast Acrylic (High Grade)', name: '3mm Cast Opal White Sheet', specs: '3mm Opal White 8x4 ft', unit: 'SQFT', qty: 1, rate: 185 },
+        { group: 'Cast Acrylic (High Grade)', name: '5mm Cast Clear Transparent Sheet', specs: '5mm Clear 8x4 ft', unit: 'SQFT', qty: 1, rate: 295 },
+        { group: 'Extruded Acrylic', name: '2mm Extruded Clear Sheet', specs: '2mm Clear 8x4 ft', unit: 'SQFT', qty: 1, rate: 120 },
+        { group: 'Extruded Acrylic', name: '3mm Extruded White Sheet', specs: '3mm White 8x4 ft', unit: 'SQFT', qty: 1, rate: 165 }
+      ];
+    }
+
+    const detected = autoDetectDropdownSettings(name);
+    setDropdownForm({
+      name,
+      trigger_keywords: detected.keywords,
+      label: detected.label,
+      target_section: detected.targetSection,
+      badge_color: detected.badgeColor,
+      dropdown_mode: detected.mode,
+      tier1_label: detected.tier1,
+      tier2_label: detected.tier2,
+      target_material_category: detected.targetCat,
+      options: sampleOptions
+    });
+  };
+
+  const fetchCustomDropdowns = async () => {
+    try {
+      setDropdownsLoading(true);
+      const res = await axios.get('/api/custom-dropdowns');
+      setCustomDropdowns(res.data || []);
+    } catch (err) {
+      console.error('Fetch custom dropdowns error:', err);
+    } finally {
+      setDropdownsLoading(false);
+    }
+  };
+
+  const handleOpenCreateDropdown = () => {
+    setEditingDropdownId(null);
+    setShowAdvancedRules(false);
+    setDropdownForm({
+      name: '',
+      trigger_keywords: '',
+      label: 'Model:',
+      target_section: 'all',
+      badge_color: 'indigo',
+      dropdown_mode: 'cascading',
+      tier1_label: 'Gauge / Series:',
+      tier2_label: 'Pipe Size / Model:',
+      target_material_category: 'All Categories',
+      options: [
+        { group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }
+      ]
+    });
+    setShowDropdownModal(true);
+  };
+
+  const handleOpenEditDropdown = (d) => {
+    setEditingDropdownId(d.id);
+    setShowAdvancedRules(false);
+    const optionsList = Array.isArray(d.options) && d.options.length > 0
+      ? d.options.map(opt => ({
+          group: opt.group || 'Standard Options',
+          name: opt.name || '',
+          specs: opt.specs || opt.description || '',
+          unit: opt.unit || 'nos',
+          qty: opt.qty !== undefined && opt.qty !== null ? opt.qty : 1,
+          rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
+        }))
+      : [{ group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }];
+
+    setDropdownForm({
+      name: d.name || '',
+      trigger_keywords: d.trigger_keywords || '',
+      label: d.label || 'Model:',
+      target_section: d.target_section || 'all',
+      badge_color: d.badge_color || 'indigo',
+      dropdown_mode: d.dropdown_mode || 'cascading',
+      tier1_label: d.tier1_label || 'Gauge / Series:',
+      tier2_label: d.tier2_label || 'Pipe Size / Model:',
+      target_material_category: d.target_material_category || 'All Categories',
+      options: optionsList
+    });
+    setShowDropdownModal(true);
+  };
+
+  const handleDuplicateDropdown = async (d) => {
+    try {
+      const duplicateData = {
+        name: `${d.name} (Copy)`,
+        trigger_keywords: d.trigger_keywords,
+        label: d.label,
+        target_section: d.target_section,
+        badge_color: d.badge_color,
+        dropdown_mode: d.dropdown_mode || 'cascading',
+        tier1_label: d.tier1_label || 'Gauge / Series:',
+        tier2_label: d.tier2_label || 'Pipe Size / Model:',
+        target_material_category: d.target_material_category || 'All Categories',
+        options: d.options
+      };
+      await axios.post('/api/custom-dropdowns', duplicateData);
+      setDropdownActionMsg(`✅ Duplicated "${d.name}".`);
+      fetchCustomDropdowns();
+      setTimeout(() => setDropdownActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Duplicate dropdown error:', err);
+      alert(err.response?.data?.error || 'Failed to duplicate dropdown.');
+    }
+  };
+
+  const handleSaveDropdown = async (e) => {
+    e.preventDefault();
+    if (!dropdownForm.name.trim()) {
+      alert('Dropdown Name is required.');
+      return;
+    }
+    const validOptions = (dropdownForm.options || []).filter(o => o.name && o.name.trim());
+    if (validOptions.length === 0) {
+      alert('Please add at least one option with an item name.');
+      return;
+    }
+
+    // Auto-generate keywords if blank
+    const autoKeywords = dropdownForm.trigger_keywords.trim() || autoDetectDropdownSettings(dropdownForm.name).keywords;
+
+    const payload = {
+      ...dropdownForm,
+      name: dropdownForm.name.trim(),
+      trigger_keywords: autoKeywords,
+      label: (dropdownForm.label || 'Model:').trim(),
+      dropdown_mode: dropdownForm.dropdown_mode || 'cascading',
+      tier1_label: (dropdownForm.tier1_label || 'Gauge / Series:').trim(),
+      tier2_label: (dropdownForm.tier2_label || 'Pipe Size / Model:').trim(),
+      target_material_category: dropdownForm.target_material_category || 'All Categories',
+      options: validOptions.map(o => ({
+        group: (o.group || 'Standard Options').trim(),
+        name: o.name.trim(),
+        specs: (o.specs || '').trim(),
+        unit: o.unit || 'nos',
+        qty: parseFloat(o.qty) || 1,
+        rate: o.rate !== '' ? (parseFloat(o.rate) || 0) : 0
+      }))
+    };
+
+    try {
+      if (editingDropdownId) {
+        await axios.put(`/api/custom-dropdowns/${editingDropdownId}`, payload);
+        setDropdownActionMsg(`✅ Updated custom dropdown "${payload.name}".`);
+      } else {
+        await axios.post('/api/custom-dropdowns', payload);
+        setDropdownActionMsg(`✅ Created custom dropdown "${payload.name}".`);
+      }
+      setShowDropdownModal(false);
+      fetchCustomDropdowns();
+      setTimeout(() => setDropdownActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Save dropdown error:', err);
+      alert(err.response?.data?.error || 'Failed to save custom dropdown.');
+    }
+  };
 
   // Material Picker for Custom Dropdowns
   const [showMaterialPickerModal, setShowMaterialPickerModal] = useState(false);
@@ -284,117 +559,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     setMaterialPickerSearch('');
   };
 
-  const fetchCustomDropdowns = async () => {
-    try {
-      setDropdownsLoading(true);
-      const res = await axios.get('/api/custom-dropdowns');
-      setCustomDropdowns(res.data || []);
-    } catch (err) {
-      console.error('Fetch custom dropdowns error:', err);
-    } finally {
-      setDropdownsLoading(false);
-    }
-  };
 
-  const handleOpenCreateDropdown = () => {
-    setEditingDropdownId(null);
-    setDropdownForm({
-      name: '',
-      trigger_keywords: '',
-      label: 'Model:',
-      target_section: 'all',
-      badge_color: 'indigo',
-      options: [
-        { group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }
-      ]
-    });
-    setShowDropdownModal(true);
-  };
-
-  const handleOpenEditDropdown = (d) => {
-    setEditingDropdownId(d.id);
-    setDropdownForm({
-      name: d.name || '',
-      trigger_keywords: d.trigger_keywords || '',
-      label: d.label || 'Model:',
-      target_section: d.target_section || 'all',
-      badge_color: d.badge_color || 'indigo',
-      options: Array.isArray(d.options) && d.options.length > 0
-        ? d.options.map(opt => ({
-            group: opt.group || 'Standard Options',
-            name: opt.name || '',
-            specs: opt.specs || opt.description || '',
-            unit: opt.unit || 'nos',
-            qty: opt.qty !== undefined && opt.qty !== null ? opt.qty : 1,
-            rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
-          }))
-        : [{ group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }]
-    });
-    setShowDropdownModal(true);
-  };
-
-  const handleDuplicateDropdown = async (d) => {
-    try {
-      const duplicateData = {
-        name: `${d.name} (Copy)`,
-        trigger_keywords: d.trigger_keywords,
-        label: d.label,
-        target_section: d.target_section,
-        badge_color: d.badge_color,
-        options: d.options
-      };
-      await axios.post('/api/custom-dropdowns', duplicateData);
-      setDropdownActionMsg(`✅ Duplicated "${d.name}".`);
-      fetchCustomDropdowns();
-      setTimeout(() => setDropdownActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Duplicate dropdown error:', err);
-      alert(err.response?.data?.error || 'Failed to duplicate dropdown.');
-    }
-  };
-
-  const handleSaveDropdown = async (e) => {
-    e.preventDefault();
-    if (!dropdownForm.name.trim()) {
-      alert('Dropdown Name is required.');
-      return;
-    }
-    const validOptions = (dropdownForm.options || []).filter(o => o.name && o.name.trim());
-    if (validOptions.length === 0) {
-      alert('Please add at least one option with an item name.');
-      return;
-    }
-
-    const payload = {
-      ...dropdownForm,
-      name: dropdownForm.name.trim(),
-      trigger_keywords: dropdownForm.trigger_keywords.trim() || dropdownForm.name.trim(),
-      options: validOptions.map(o => ({
-        group: (o.group || 'Standard Options').trim(),
-        name: o.name.trim(),
-        specs: (o.specs || '').trim(),
-        unit: o.unit || 'nos',
-        qty: parseFloat(o.qty) || 1,
-        rate: o.rate !== '' ? (parseFloat(o.rate) || 0) : 0
-      }))
-    };
-
-    try {
-      if (editingDropdownId) {
-        await axios.put(`/api/custom-dropdowns/${editingDropdownId}`, payload);
-        setDropdownActionMsg(`✅ Updated custom dropdown "${payload.name}".`);
-      } else {
-        await axios.post('/api/custom-dropdowns', payload);
-        setDropdownActionMsg(`✅ Created custom dropdown "${payload.name}".`);
-      }
-      setShowDropdownModal(false);
-      fetchCustomDropdowns();
-      setTimeout(() => setDropdownActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Save dropdown error:', err);
-      alert(err.response?.data?.error || 'Failed to save custom dropdown.');
-    }
-  };
 
   const handleDeleteDropdown = async (d) => {
     if (!window.confirm(`Are you sure you want to delete the custom dropdown "${d.name}"?`)) return;
@@ -2252,36 +2417,79 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                       </div>
 
                       {/* Interactive Live Tester Preview */}
-                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
                         <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                          <span className={`flex items-center gap-1 font-bold ${theme.label}`}>
+                          <span className={`flex items-center gap-1.5 font-bold ${theme.label}`}>
                             <Eye className="w-3.5 h-3.5" />
-                            Live Dropdown Tester in Quotation
+                            <span>Live Quotation Simulation</span>
+                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                              {d.dropdown_mode === 'single' ? 'Single Sub-Dropdown' : 'Cascading (2 Sub-Sections)'}
+                            </span>
                           </span>
                           <span className="text-[10px] text-slate-400">Step 2 UI Simulation</span>
                         </div>
 
-                        {/* The Styled Sub-Dropdown */}
-                        <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
-                          <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
-                            {d.label || 'Model:'}
-                          </span>
-                          <select
-                            defaultValue=""
-                            className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
-                          >
-                            <option value="">-- Select {d.name} Option --</option>
-                            {Object.entries(groupedOptions).map(([grpName, items]) => (
-                              <optgroup key={grpName} label={grpName}>
-                                {items.map((opt, oIdx) => (
-                                  <option key={oIdx} value={opt.name}>
-                                    {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
-                                  </option>
+                        {/* If Cascading Mode: Render 2 sub-sections */}
+                        {d.dropdown_mode !== 'single' ? (
+                          <div className="space-y-1.5">
+                            <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
+                              <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
+                                {d.tier1_label || 'Section 1:'}
+                              </span>
+                              <select
+                                defaultValue=""
+                                className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
+                              >
+                                <option value="">-- All {d.tier1_label || 'Groups'} ({groups.length}) --</option>
+                                {groups.map(grp => (
+                                  <option key={grp} value={grp}>{grp}</option>
                                 ))}
-                              </optgroup>
-                            ))}
-                          </select>
-                        </div>
+                              </select>
+                            </div>
+                            <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
+                              <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
+                                {d.tier2_label || 'Section 2:'}
+                              </span>
+                              <select
+                                defaultValue=""
+                                className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
+                              >
+                                <option value="">-- Select {d.tier2_label || 'Option'} ({optionsList.length}) --</option>
+                                {Object.entries(groupedOptions).map(([grpName, items]) => (
+                                  <optgroup key={grpName} label={grpName}>
+                                    {items.map((opt, oIdx) => (
+                                      <option key={oIdx} value={opt.name}>
+                                        {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        ) : (
+                          /* If Single Mode: Render Single Dropdown */
+                          <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
+                            <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
+                              {d.label || 'Model:'}
+                            </span>
+                            <select
+                              defaultValue=""
+                              className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
+                            >
+                              <option value="">-- Select {d.name} Option --</option>
+                              {Object.entries(groupedOptions).map(([grpName, items]) => (
+                                <optgroup key={grpName} label={grpName}>
+                                  {items.map((opt, oIdx) => (
+                                    <option key={oIdx} value={opt.name}>
+                                      {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </div>
+                        )}
 
                         {/* Sample Options Pill Summary */}
                         <div className="flex items-center gap-1.5 flex-wrap pt-1">
@@ -2726,8 +2934,92 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
             {/* Modal Form Content */}
             <form onSubmit={handleSaveDropdown} className="flex-1 overflow-y-auto p-7 space-y-6">
+              {/* 1-Click Smart Preset Templates */}
+              <div className="p-4 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">1-Click Smart Templates (Auto-Configured):</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPresetTemplate('squire_pipes')}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
+                  >
+                    <span>🔩 MS Squire Pipes (Gauge ➔ Pipe Size)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPresetTemplate('power_supplies')}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/50 text-amber-700 dark:text-amber-300 font-bold text-xs border border-amber-200 dark:border-amber-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
+                  >
+                    <span>⚡ Power Supplies (Brand ➔ Wattage)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPresetTemplate('led_modules')}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-cyan-50 dark:hover:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300 font-bold text-xs border border-cyan-200 dark:border-cyan-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
+                  >
+                    <span>💡 LED Modules (Series ➔ Module)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyPresetTemplate('acrylic_sheets')}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-purple-50 dark:hover:bg-purple-950/50 text-purple-700 dark:text-purple-300 font-bold text-xs border border-purple-200 dark:border-purple-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
+                  >
+                    <span>📄 Acrylic Sheets (Grade ➔ Thickness)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Dropdown Mode / Architecture Selector */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDropdownForm({ ...dropdownForm, dropdown_mode: 'cascading' })}
+                  className={`p-3.5 rounded-2xl border text-left flex items-start gap-3 transition cursor-pointer ${
+                    dropdownForm.dropdown_mode !== 'single'
+                      ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 ring-2 ring-indigo-500/20 shadow-sm'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <div className={`p-2 rounded-xl ${dropdownForm.dropdown_mode !== 'single' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-slate-900 dark:text-white">Cascading Multi-Section (2 Sub-Sections)</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500 text-white">Recommended</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Sub-Section 1 (e.g. <b>Gauge / Brand</b>) dynamically filters Sub-Section 2 (e.g. <b>Pipe Size / Model</b>).
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDropdownForm({ ...dropdownForm, dropdown_mode: 'single' })}
+                  className={`p-3.5 rounded-2xl border text-left flex items-start gap-3 transition cursor-pointer ${
+                    dropdownForm.dropdown_mode === 'single'
+                      ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 ring-2 ring-indigo-500/20 shadow-sm'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <div className={`p-2 rounded-xl ${dropdownForm.dropdown_mode === 'single' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                    <Sliders className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <span className="text-xs font-black text-slate-900 dark:text-white">Single Sub-Dropdown (1 Section)</span>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Standard single sub-dropdown with optional optgroups.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
               {/* Basic Details Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Dropdown Name *
@@ -2736,38 +3028,19 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     type="text"
                     required
                     value={dropdownForm.name}
-                    onChange={(e) => setDropdownForm({ ...dropdownForm, name: e.target.value })}
-                    placeholder="e.g. Samsung LED Modules, Acrylic Cast Sheets, Squire Pipes"
-                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
-                  />
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Trigger Keywords (Comma separated) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={dropdownForm.trigger_keywords}
-                    onChange={(e) => setDropdownForm({ ...dropdownForm, trigger_keywords: e.target.value })}
-                    placeholder="e.g. led, samsung, injection module"
-                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
-                  />
-                  <p className="text-[10.5px] text-slate-400 mt-1">
-                    When item name in quote matches any keyword, this dropdown activates.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Sub-Dropdown Label
-                  </label>
-                  <input
-                    type="text"
-                    value={dropdownForm.label}
-                    onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
-                    placeholder="e.g. Model:, Profile:, Type:"
+                    onChange={(e) => {
+                      const newName = e.target.value;
+                      const auto = autoDetectDropdownSettings(newName);
+                      setDropdownForm(prev => ({
+                        ...prev,
+                        name: newName,
+                        trigger_keywords: (!prev.trigger_keywords || prev.trigger_keywords === autoDetectDropdownSettings(prev.name).keywords) ? auto.keywords : prev.trigger_keywords,
+                        tier1_label: (!prev.tier1_label || prev.tier1_label === 'Gauge / Series:' || prev.tier1_label === 'Group / Series:') ? auto.tier1 : prev.tier1_label,
+                        tier2_label: (!prev.tier2_label || prev.tier2_label === 'Pipe Size / Model:' || prev.tier2_label === 'Model / Size:') ? auto.tier2 : prev.tier2_label,
+                        badge_color: prev.badge_color === 'indigo' ? auto.badgeColor : prev.badge_color
+                      }));
+                    }}
+                    placeholder="e.g. MS Squire Pipes & Profiles, Power Supplies, Samsung LED Modules"
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
                 </div>
@@ -2781,17 +3054,60 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     onChange={(e) => setDropdownForm({ ...dropdownForm, target_section: e.target.value })}
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none cursor-pointer"
                   >
-                    <option value="all">All Sections</option>
+                    <option value="all">All Sections (Materials & Structure)</option>
                     <option value="material">Main Materials Only</option>
                     <option value="structure">Structure & Frame Only</option>
                   </select>
                 </div>
 
-                <div className="md:col-span-2">
+                {dropdownForm.dropdown_mode !== 'single' ? (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Sub-Section 1 Label (Tier 1)
+                      </label>
+                      <input
+                        type="text"
+                        value={dropdownForm.tier1_label}
+                        onChange={(e) => setDropdownForm({ ...dropdownForm, tier1_label: e.target.value })}
+                        placeholder="e.g. Gauge:, Brand:, Type:"
+                        className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        Sub-Section 2 Label (Tier 2)
+                      </label>
+                      <input
+                        type="text"
+                        value={dropdownForm.tier2_label}
+                        onChange={(e) => setDropdownForm({ ...dropdownForm, tier2_label: e.target.value })}
+                        placeholder="e.g. Pipe Size:, Model:, Wattage:"
+                        className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Sub-Dropdown Label
+                    </label>
+                    <input
+                      type="text"
+                      value={dropdownForm.label}
+                      onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
+                      placeholder="e.g. Model:, Option:, Type:"
+                      className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className={dropdownForm.dropdown_mode === 'single' ? 'md:col-span-2' : ''}>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                     Badge Theme Color
                   </label>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {[
                       { id: 'indigo', label: 'Indigo', dot: 'bg-indigo-500', selected: 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-400/40 shadow-xs shadow-indigo-500/20', unselected: 'bg-indigo-50/80 hover:bg-indigo-100/80 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/80' },
                       { id: 'amber', label: 'Amber', dot: 'bg-amber-500', selected: 'bg-amber-500 text-white border-amber-500 ring-2 ring-amber-400/40 shadow-xs shadow-amber-500/20', unselected: 'bg-amber-50/80 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/80' },
@@ -2806,18 +3122,56 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                           key={color.id}
                           type="button"
                           onClick={() => setDropdownForm({ ...dropdownForm, badge_color: color.id })}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-2 cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5 cursor-pointer ${
                             isSelected ? `${color.selected} scale-105` : color.unselected
                           }`}
                         >
-                          <span className={`w-3 h-3 rounded-full ${color.dot} shadow-xs ring-1 ring-black/10 shrink-0 ${isSelected ? 'ring-white' : ''}`} />
+                          <span className={`w-2.5 h-2.5 rounded-full ${color.dot} shadow-xs ring-1 ring-black/10 shrink-0 ${isSelected ? 'ring-white' : ''}`} />
                           <span>{color.label}</span>
-                          {isSelected && <Check className="w-3.5 h-3.5 ml-0.5 shrink-0" />}
+                          {isSelected && <Check className="w-3 h-3 ml-0.5 shrink-0" />}
                         </button>
                       );
                     })}
                   </div>
                 </div>
+              </div>
+
+              {/* Zero-Effort Auto Trigger Linking */}
+              <div className="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 overflow-hidden">
+                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 shrink-0">
+                      ⚡ Auto-Linked Keywords:
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                      {dropdownForm.trigger_keywords || autoDetectDropdownSettings(dropdownForm.name).keywords || '(will auto-generate from name)'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedRules(!showAdvancedRules)}
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0 cursor-pointer"
+                  >
+                    {showAdvancedRules ? 'Hide Keywords ▲' : 'Edit Keywords ▼'}
+                  </button>
+                </div>
+                {showAdvancedRules && (
+                  <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700">
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Custom Trigger Keywords (Comma separated keywords that activate this dropdown):
+                    </label>
+                    <input
+                      type="text"
+                      value={dropdownForm.trigger_keywords}
+                      onChange={(e) => setDropdownForm({ ...dropdownForm, trigger_keywords: e.target.value })}
+                      placeholder="e.g. squire pipe, square pipe, ms pipe, pipe"
+                      className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none font-mono"
+                    />
+                    <p className="text-[10.5px] text-slate-400 mt-1">
+                      When item name in quotation matches any keyword, this custom dropdown activates automatically.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Options & Variants Table Builder */}
@@ -2828,7 +3182,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                       <span>Dropdown Options & Variants ({dropdownForm.options.length})</span>
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      Options with the same category group will be displayed under that optgroup header.
+                      {dropdownForm.dropdown_mode !== 'single'
+                        ? `Sub-Section 1 (${dropdownForm.tier1_label || 'Gauge / Series'}) groups and filters Sub-Section 2 (${dropdownForm.tier2_label || 'Pipe Size / Model'}).`
+                        : 'Options with the same category group will be displayed under that optgroup header.'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -2869,8 +3225,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
                         <th className="p-3 w-10 text-center">#</th>
-                        <th className="p-3 min-w-[180px]">Category / Group (Optgroup)</th>
-                        <th className="p-3 min-w-[220px]">Item / Variant Name *</th>
+                        <th className="p-3 min-w-[180px]">
+                          {dropdownForm.dropdown_mode !== 'single'
+                            ? `Sub-Section 1 (${dropdownForm.tier1_label ? dropdownForm.tier1_label.replace(':', '') : 'Gauge / Series'})`
+                            : 'Category / Group (Optgroup)'}
+                        </th>
+                        <th className="p-3 min-w-[220px]">
+                          {dropdownForm.dropdown_mode !== 'single'
+                            ? `Sub-Section 2 (${dropdownForm.tier2_label ? dropdownForm.tier2_label.replace(':', '') : 'Pipe Size / Model'}) *`
+                            : 'Item / Variant Name *'}
+                        </th>
                         <th className="p-3 min-w-[180px]">Specs / Description</th>
                         <th className="p-3 w-28 text-center">Unit</th>
                         <th className="p-3 w-28 text-center">Default Qty / Weight</th>

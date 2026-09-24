@@ -26,7 +26,18 @@ router.get('/', (req, res) => {
 
 // POST /api/custom-dropdowns - Create a new custom dropdown group
 router.post('/', (req, res) => {
-  const { name, trigger_keywords, label, target_section, badge_color, options } = req.body;
+  const {
+    name,
+    trigger_keywords,
+    label,
+    target_section,
+    badge_color,
+    dropdown_mode,
+    tier1_label,
+    tier2_label,
+    target_material_category,
+    options
+  } = req.body;
 
   if (!name || !name.trim()) {
     return res.status(400).json({ error: 'Dropdown Name is required.' });
@@ -37,41 +48,67 @@ router.post('/', (req, res) => {
   const cleanLabel = (label || 'Model:').trim();
   const cleanTarget = target_section || 'all';
   const cleanColor = badge_color || 'indigo';
+  const cleanMode = dropdown_mode || 'single';
+  const cleanTier1 = (tier1_label || 'Group / Series:').trim();
+  const cleanTier2 = (tier2_label || 'Model / Size:').trim();
+  const cleanCategory = target_material_category || 'All Categories';
   const optionsString = typeof options === 'string' ? options : JSON.stringify(options || []);
 
   const query = `
-    INSERT INTO custom_dropdowns (name, trigger_keywords, label, target_section, badge_color, options)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO custom_dropdowns (
+      name, trigger_keywords, label, target_section, badge_color,
+      dropdown_mode, tier1_label, tier2_label, target_material_category, options
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `;
 
-  db.run(query, [cleanName, cleanKeywords, cleanLabel, cleanTarget, cleanColor, optionsString], function(err) {
-    if (err) {
-      if (err.message.includes('UNIQUE constraint failed')) {
-        return res.status(400).json({ error: `A dropdown with name "${cleanName}" already exists.` });
+  db.run(
+    query,
+    [cleanName, cleanKeywords, cleanLabel, cleanTarget, cleanColor, cleanMode, cleanTier1, cleanTier2, cleanCategory, optionsString],
+    function(err) {
+      if (err) {
+        if (err.message.includes('UNIQUE constraint failed')) {
+          return res.status(400).json({ error: `A dropdown with name "${cleanName}" already exists.` });
+        }
+        return res.status(500).json({ error: err.message });
       }
-      return res.status(500).json({ error: err.message });
+
+      let parsedOptions = [];
+      try { parsedOptions = JSON.parse(optionsString); } catch(e) {}
+
+      res.status(201).json({
+        id: this.lastID,
+        name: cleanName,
+        trigger_keywords: cleanKeywords,
+        label: cleanLabel,
+        target_section: cleanTarget,
+        badge_color: cleanColor,
+        dropdown_mode: cleanMode,
+        tier1_label: cleanTier1,
+        tier2_label: cleanTier2,
+        target_material_category: cleanCategory,
+        options: parsedOptions,
+        message: 'Custom dropdown created successfully.'
+      });
     }
-
-    let parsedOptions = [];
-    try { parsedOptions = JSON.parse(optionsString); } catch(e) {}
-
-    res.status(201).json({
-      id: this.lastID,
-      name: cleanName,
-      trigger_keywords: cleanKeywords,
-      label: cleanLabel,
-      target_section: cleanTarget,
-      badge_color: cleanColor,
-      options: parsedOptions,
-      message: 'Custom dropdown created successfully.'
-    });
-  });
+  );
 });
 
 // PUT /api/custom-dropdowns/:id - Update an existing custom dropdown group
 router.put('/:id', (req, res) => {
   const { id } = req.params;
-  const { name, trigger_keywords, label, target_section, badge_color, options } = req.body;
+  const {
+    name,
+    trigger_keywords,
+    label,
+    target_section,
+    badge_color,
+    dropdown_mode,
+    tier1_label,
+    tier2_label,
+    target_material_category,
+    options
+  } = req.body;
 
   if (!name || !name.trim()) {
     return res.status(400).json({ error: 'Dropdown Name is required.' });
@@ -82,39 +119,53 @@ router.put('/:id', (req, res) => {
   const cleanLabel = (label || 'Model:').trim();
   const cleanTarget = target_section || 'all';
   const cleanColor = badge_color || 'indigo';
+  const cleanMode = dropdown_mode || 'single';
+  const cleanTier1 = (tier1_label || 'Group / Series:').trim();
+  const cleanTier2 = (tier2_label || 'Model / Size:').trim();
+  const cleanCategory = target_material_category || 'All Categories';
   const optionsString = typeof options === 'string' ? options : JSON.stringify(options || []);
 
   const query = `
     UPDATE custom_dropdowns
-    SET name = ?, trigger_keywords = ?, label = ?, target_section = ?, badge_color = ?, options = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, trigger_keywords = ?, label = ?, target_section = ?, badge_color = ?,
+        dropdown_mode = ?, tier1_label = ?, tier2_label = ?, target_material_category = ?, options = ?,
+        updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `;
 
-  db.run(query, [cleanName, cleanKeywords, cleanLabel, cleanTarget, cleanColor, optionsString, id], function(err) {
-    if (err) {
-      if (err.message.includes('UNIQUE constraint failed')) {
-        return res.status(400).json({ error: `A dropdown with name "${cleanName}" already exists.` });
+  db.run(
+    query,
+    [cleanName, cleanKeywords, cleanLabel, cleanTarget, cleanColor, cleanMode, cleanTier1, cleanTier2, cleanCategory, optionsString, id],
+    function(err) {
+      if (err) {
+        if (err.message.includes('UNIQUE constraint failed')) {
+          return res.status(400).json({ error: `A dropdown with name "${cleanName}" already exists.` });
+        }
+        return res.status(500).json({ error: err.message });
       }
-      return res.status(500).json({ error: err.message });
-    }
-    if (this.changes === 0) {
-      return res.status(404).json({ error: 'Custom dropdown not found.' });
-    }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Custom dropdown not found.' });
+      }
 
-    let parsedOptions = [];
-    try { parsedOptions = JSON.parse(optionsString); } catch(e) {}
+      let parsedOptions = [];
+      try { parsedOptions = JSON.parse(optionsString); } catch(e) {}
 
-    res.json({
-      id: parseInt(id),
-      name: cleanName,
-      trigger_keywords: cleanKeywords,
-      label: cleanLabel,
-      target_section: cleanTarget,
-      badge_color: cleanColor,
-      options: parsedOptions,
-      message: 'Custom dropdown updated successfully.'
-    });
-  });
+      res.json({
+        id: parseInt(id),
+        name: cleanName,
+        trigger_keywords: cleanKeywords,
+        label: cleanLabel,
+        target_section: cleanTarget,
+        badge_color: cleanColor,
+        dropdown_mode: cleanMode,
+        tier1_label: cleanTier1,
+        tier2_label: cleanTier2,
+        target_material_category: cleanCategory,
+        options: parsedOptions,
+        message: 'Custom dropdown updated successfully.'
+      });
+    }
+  );
 });
 
 // DELETE /api/custom-dropdowns/:id - Delete a custom dropdown group

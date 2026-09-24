@@ -80,11 +80,21 @@ db.serialize(() => {
       label TEXT DEFAULT 'Model:',
       target_section TEXT DEFAULT 'all',
       badge_color TEXT DEFAULT 'indigo',
+      dropdown_mode TEXT DEFAULT 'single',
+      tier1_label TEXT DEFAULT 'Group / Series:',
+      tier2_label TEXT DEFAULT 'Model / Size:',
+      target_material_category TEXT DEFAULT 'All Categories',
       options TEXT NOT NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `, () => {
+    // Add columns dynamically for existing databases
+    db.run("ALTER TABLE custom_dropdowns ADD COLUMN dropdown_mode TEXT DEFAULT 'single'", () => {});
+    db.run("ALTER TABLE custom_dropdowns ADD COLUMN tier1_label TEXT DEFAULT 'Group / Series:'", () => {});
+    db.run("ALTER TABLE custom_dropdowns ADD COLUMN tier2_label TEXT DEFAULT 'Model / Size:'", () => {});
+    db.run("ALTER TABLE custom_dropdowns ADD COLUMN target_material_category TEXT DEFAULT 'All Categories'", () => {});
+
     // Seed default custom dropdowns if empty
     db.get("SELECT COUNT(*) AS count FROM custom_dropdowns", (err, row) => {
       if (err) return;

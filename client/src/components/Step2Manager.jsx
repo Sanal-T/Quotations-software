@@ -285,6 +285,154 @@ export default function Step2Manager({
     }
   };
 
+  const renderCustomDropdownPicker = (matchedDropdown, item, itemIdx, isFrame = false) => {
+    if (!matchedDropdown) return null;
+    const colorStyles = getDropdownColorClass(matchedDropdown.badge_color || 'indigo');
+    const optionsList = Array.isArray(matchedDropdown.options) ? matchedDropdown.options : [];
+    if (optionsList.length === 0) return null;
+
+    const handleSelectOption = (opt) => {
+      if (!opt) return;
+      if (isFrame) {
+        const updated = [...currentFrameItems];
+        const curr = { ...updated[itemIdx] };
+        curr.name = opt.name;
+        curr.description = opt.specs || `${opt.group || ''} (${opt.qty ? `${opt.qty} KG` : ''})`.trim();
+        curr.gauge = opt.group || '';
+        curr.unit = opt.unit || 'Kg';
+        if (opt.qty !== undefined && opt.qty !== null && opt.qty !== '') {
+          curr.sqft = opt.qty;
+          curr.kg = opt.qty;
+        }
+        if (opt.rate !== undefined && opt.rate > 0) {
+          curr.rate = opt.rate;
+        }
+        const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+        const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
+        curr.total = Number((qty * r).toFixed(2));
+        updated[itemIdx] = curr;
+        updateQuoteData({ frame_items: updated });
+      } else {
+        const updatedItems = [...currentMaterials];
+        const curr = { ...updatedItems[itemIdx] };
+        curr.name = opt.name;
+        if (opt.specs || opt.description) {
+          curr.description = opt.specs || opt.description;
+        }
+        if (opt.unit) {
+          curr.unit = opt.unit;
+        }
+        if (opt.qty !== undefined && opt.qty !== null && opt.qty !== '') {
+          curr.sqft = opt.qty;
+        }
+        if (opt.rate !== undefined && opt.rate > 0) {
+          curr.rate = opt.rate;
+        }
+        const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+        const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
+        curr.total = Number((qty * r).toFixed(2));
+        updatedItems[itemIdx] = curr;
+        updateQuoteData({ material_items: updatedItems });
+      }
+    };
+
+    const matchedOpt = optionsList.find(o => 
+      (o.name && o.name.toLowerCase() === (item.name || '').toLowerCase()) ||
+      (o.specs && item.description && o.specs.toLowerCase() === item.description.toLowerCase())
+    );
+
+    if (matchedDropdown.dropdown_mode !== 'single') {
+      // 2-Tier Cascading Multi-Section Dropdown
+      const allGroups = [...new Set(optionsList.map(o => o.group || 'Standard Options'))];
+      const selectedGroup = matchedOpt?.group || allGroups[0] || '';
+      const filteredOptions = optionsList.filter(o => (o.group || 'Standard Options') === selectedGroup);
+
+      return (
+        <div className={`mt-1.5 p-1.5 rounded-xl border ${colorStyles.box} space-y-1`}>
+          {/* Sub-Section 1 */}
+          <div className="flex items-center gap-1.5">
+            <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0 w-24 truncate`} title={matchedDropdown.tier1_label || 'Sub-Section 1'}>
+              {matchedDropdown.tier1_label || 'Section 1:'}
+            </span>
+            <select
+              value={selectedGroup}
+              onChange={(e) => {
+                const newGrp = e.target.value;
+                const firstOpt = optionsList.find(o => (o.group || 'Standard Options') === newGrp);
+                if (firstOpt) handleSelectOption(firstOpt);
+              }}
+              className={`w-full text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
+            >
+              {allGroups.map((g, gIdx) => (
+                <option key={gIdx} value={g}>{g}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Sub-Section 2 */}
+          <div className="flex items-center gap-1.5">
+            <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0 w-24 truncate`} title={matchedDropdown.tier2_label || 'Sub-Section 2'}>
+              {matchedDropdown.tier2_label || 'Section 2:'}
+            </span>
+            <select
+              value={matchedOpt ? matchedOpt.name : ''}
+              onChange={(e) => {
+                const selName = e.target.value;
+                const opt = optionsList.find(o => o.name === selName && (o.group || 'Standard Options') === selectedGroup) || optionsList.find(o => o.name === selName);
+                if (opt) handleSelectOption(opt);
+              }}
+              className={`w-full text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
+            >
+              <option value="">-- Select {matchedDropdown.tier2_label || 'Option'} --</option>
+              {filteredOptions.map((p, pIdx) => (
+                <option key={pIdx} value={p.name}>
+                  {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      );
+    }
+
+    // Single Sub-Dropdown with Optgroups
+    const groupedOptions = {};
+    optionsList.forEach(o => {
+      const grp = o.group || 'Standard Options';
+      if (!groupedOptions[grp]) groupedOptions[grp] = [];
+      groupedOptions[grp].push(o);
+    });
+
+    return (
+      <div className={`mt-1 flex items-center gap-1 ${colorStyles.box} p-1 rounded-lg border`}>
+        <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0`}>
+          {matchedDropdown.label || 'Model:'}
+        </span>
+        <select
+          value={matchedOpt ? matchedOpt.name : ''}
+          onChange={(e) => {
+            const selName = e.target.value;
+            const opt = optionsList.find(o => o.name === selName);
+            if (opt) handleSelectOption(opt);
+          }}
+          className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
+          title={`Select ${matchedDropdown.name} Option`}
+        >
+          <option value="">-- Select {matchedDropdown.label || 'Option'} --</option>
+          {Object.entries(groupedOptions).map(([grpName, groupOpts]) => (
+            <optgroup key={grpName} label={grpName}>
+              {groupOpts.map((p, pIdx) => (
+                <option key={pIdx} value={p.name}>
+                  {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+    );
+  };
+
   const squirePipeOptions = useMemo(() => {
     if (structureMaterialsList && structureMaterialsList.length > 0) {
       return structureMaterialsList.map(m => ({
@@ -1455,76 +1603,7 @@ export default function Step2Manager({
                         />
 
                         {/* Dynamic Custom Dropdown (Configured by User in Materials Master) */}
-                        {matchedCustomDropdown && (
-                          (() => {
-                            const colorStyles = getDropdownColorClass(matchedCustomDropdown.badge_color || 'indigo');
-                            const optionsList = Array.isArray(matchedCustomDropdown.options) ? matchedCustomDropdown.options : [];
-                            const groupedOptions = {};
-                            optionsList.forEach(o => {
-                              const grp = o.group || 'Standard Options';
-                              if (!groupedOptions[grp]) groupedOptions[grp] = [];
-                              groupedOptions[grp].push(o);
-                            });
-
-                            const selectedVal = (() => {
-                              const exact = optionsList.find(o => 
-                                (o.name && o.name.toLowerCase() === (item.name || '').toLowerCase()) ||
-                                (o.specs && item.description && o.specs.toLowerCase() === item.description.toLowerCase())
-                              );
-                              return exact ? exact.name : '';
-                            })();
-
-                            return (
-                              <div className={`mt-1 flex items-center gap-1 ${colorStyles.box} p-1 rounded-lg border`}>
-                                <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0`}>
-                                  {matchedCustomDropdown.label || 'Model:'}
-                                </span>
-                                <select
-                                  value={selectedVal}
-                                  onChange={(e) => {
-                                    const selName = e.target.value;
-                                    const opt = optionsList.find(o => o.name === selName);
-                                    if (opt) {
-                                      const updatedItems = [...currentMaterials];
-                                      const curr = { ...updatedItems[idx] };
-                                      curr.name = opt.name;
-                                      if (opt.specs || opt.description) {
-                                        curr.description = opt.specs || opt.description;
-                                      }
-                                      if (opt.unit) {
-                                        curr.unit = opt.unit;
-                                      }
-                                      if (opt.qty !== undefined && opt.qty !== null && opt.qty !== '') {
-                                        curr.sqft = opt.qty;
-                                      }
-                                      if (opt.rate !== undefined && opt.rate > 0) {
-                                        curr.rate = opt.rate;
-                                      }
-                                      const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
-                                      const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
-                                      curr.total = Number((qty * r).toFixed(2));
-                                      updatedItems[idx] = curr;
-                                      updateQuoteData({ material_items: updatedItems });
-                                    }
-                                  }}
-                                  className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
-                                  title={`Select ${matchedCustomDropdown.name} Option`}
-                                >
-                                  <option value="">-- Select {matchedCustomDropdown.label || 'Option'} --</option>
-                                  {Object.entries(groupedOptions).map(([grpName, groupOpts]) => (
-                                    <optgroup key={grpName} label={grpName}>
-                                      {groupOpts.map((p, pIdx) => (
-                                        <option key={pIdx} value={p.name}>
-                                          {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                  ))}
-                                </select>
-                              </div>
-                            );
-                          })()
-                        )}
+                        {matchedCustomDropdown && renderCustomDropdownPicker(matchedCustomDropdown, item, idx, false)}
 
                         {/* Power Supply Fallback Dropdown */}
                         {isPs && (
@@ -1877,50 +1956,58 @@ export default function Step2Manager({
                           className="w-full text-xs font-bold"
                         />
 
-                        {/* Custom Grouped Dropdown for Squire Pipes */}
-                        <div className="mt-1 flex items-center gap-1 bg-indigo-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-indigo-500/40">
-                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">Profile:</span>
-                          <select
-                            value={findSelectedSquirePipe(item.name, item.description)}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const opt = squirePipeOptions.find(p => String(p.id) === String(val));
-                              if (opt) {
-                                const updated = [...currentFrameItems];
-                                const curr = { ...updated[idx] };
-                                curr.name = opt.name;
-                                curr.description = `${opt.gauge || ''} (${opt.kg ? `${opt.kg} KG` : ''})`.trim();
-                                curr.gauge = opt.gauge || '';
-                                curr.kg = opt.kg;
-                                curr.unit = 'Kg';
-                                if (opt.kg !== undefined && opt.kg !== null && opt.kg !== '') {
-                                  curr.sqft = opt.kg;
-                                }
-                                if ((!curr.rate || curr.rate === 0) && opt.default_rate > 0) {
-                                  curr.rate = opt.default_rate;
-                                }
-                                const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
-                                const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
-                                curr.total = Number((qty * r).toFixed(2));
-                                updated[idx] = curr;
-                                updateQuoteData({ frame_items: updated });
-                              }
-                            }}
-                            className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-                            title="Select Squire Pipe Profile & Gauge"
-                          >
-                            <option value="">-- Select Profile & Gauge --</option>
-                            {Object.entries(squirePipeGroups).map(([groupName, groupItems]) => (
-                              <optgroup key={groupName} label={groupName}>
-                                {groupItems.map(p => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.fullName}{p.rate > 0 ? ` (₹${p.rate})` : ''}
-                                  </option>
+                        {/* Custom Dropdown / Squire Pipe Profile Selector */}
+                        {(() => {
+                          const matchedCustomDropdown = matchCustomDropdown(item.name, 'structure');
+                          if (matchedCustomDropdown) {
+                            return renderCustomDropdownPicker(matchedCustomDropdown, item, idx, true);
+                          }
+                          return (
+                            <div className="mt-1 flex items-center gap-1 bg-indigo-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-indigo-500/40">
+                              <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">Profile:</span>
+                              <select
+                                value={findSelectedSquirePipe(item.name, item.description)}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  const opt = squirePipeOptions.find(p => String(p.id) === String(val));
+                                  if (opt) {
+                                    const updated = [...currentFrameItems];
+                                    const curr = { ...updated[idx] };
+                                    curr.name = opt.name;
+                                    curr.description = `${opt.gauge || ''} (${opt.kg ? `${opt.kg} KG` : ''})`.trim();
+                                    curr.gauge = opt.gauge || '';
+                                    curr.kg = opt.kg;
+                                    curr.unit = 'Kg';
+                                    if (opt.kg !== undefined && opt.kg !== null && opt.kg !== '') {
+                                      curr.sqft = opt.kg;
+                                    }
+                                    if ((!curr.rate || curr.rate === 0) && opt.default_rate > 0) {
+                                      curr.rate = opt.default_rate;
+                                    }
+                                    const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+                                    const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
+                                    curr.total = Number((qty * r).toFixed(2));
+                                    updated[idx] = curr;
+                                    updateQuoteData({ frame_items: updated });
+                                  }
+                                }}
+                                className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                                title="Select Squire Pipe Profile & Gauge"
+                              >
+                                <option value="">-- Select Profile & Gauge --</option>
+                                {Object.entries(squirePipeGroups).map(([groupName, groupItems]) => (
+                                  <optgroup key={groupName} label={groupName}>
+                                    {groupItems.map(p => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.fullName}{p.rate > 0 ? ` (₹${p.rate})` : ''}
+                                      </option>
+                                    ))}
+                                  </optgroup>
                                 ))}
-                              </optgroup>
-                            ))}
-                          </select>
-                        </div>
+                              </select>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* SIZE / SPECS / GAUGE */}
