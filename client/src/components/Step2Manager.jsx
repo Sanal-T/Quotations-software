@@ -222,21 +222,47 @@ export default function Step2Manager({
       .catch(err => console.error('Error fetching custom dropdown configs in Step2:', err));
   }, []);
 
-  const matchCustomDropdown = (materialName, section = 'all') => {
-    if (!materialName || !customDropdownConfigs || customDropdownConfigs.length === 0) return null;
+  const matchCustomDropdown = (itemOrName, section = 'all') => {
+    if (!itemOrName || !customDropdownConfigs || customDropdownConfigs.length === 0) return null;
+    const materialName = typeof itemOrName === 'string' ? itemOrName : (itemOrName.name || '');
     const cleanName = materialName.toLowerCase().trim();
+    const dropdownId = typeof itemOrName === 'object' ? itemOrName.custom_dropdown_id : null;
+    const dropdownName = typeof itemOrName === 'object' ? itemOrName.custom_dropdown_name : null;
+
+    // 1. Explicit ID / Name match from previous selection
+    if (dropdownId) {
+      const found = customDropdownConfigs.find(c => String(c.id) === String(dropdownId));
+      if (found) return found;
+    }
+    if (dropdownName) {
+      const found = customDropdownConfigs.find(c => (c.name || '').toLowerCase() === dropdownName.toLowerCase());
+      if (found) return found;
+    }
+
+    if (!cleanName) return null;
 
     for (const config of customDropdownConfigs) {
       if (config.target_section && config.target_section !== 'all' && section !== 'all' && config.target_section !== section) {
         continue;
       }
+
+      // 2. Check if the material matches any of the options configured inside this dropdown
+      const hasMatchingOption = Array.isArray(config.options) && config.options.some(opt => {
+        const optName = (opt.name || '').toLowerCase().trim();
+        return optName && (cleanName === optName || cleanName.startsWith(optName) || optName.startsWith(cleanName));
+      });
+      if (hasMatchingOption) {
+        return config;
+      }
+
+      // 3. Check trigger keywords (comma/semicolon separated)
       const keywords = (config.trigger_keywords || config.name || '')
         .toLowerCase()
         .split(/[,;]+/)
         .map(k => k.trim())
         .filter(Boolean);
 
-      const matchedKeyword = keywords.some(k => cleanName.includes(k));
+      const matchedKeyword = keywords.some(k => cleanName.includes(k) || k.includes(cleanName));
       if (matchedKeyword) {
         return config;
       }
@@ -297,6 +323,8 @@ export default function Step2Manager({
         const updated = [...currentFrameItems];
         const curr = { ...updated[itemIdx] };
         curr.name = opt.name;
+        curr.custom_dropdown_id = matchedDropdown.id;
+        curr.custom_dropdown_name = matchedDropdown.name;
         curr.description = opt.specs || `${opt.group || ''} (${opt.qty ? `${opt.qty} KG` : ''})`.trim();
         curr.gauge = opt.group || '';
         curr.unit = opt.unit || 'Kg';
@@ -316,6 +344,8 @@ export default function Step2Manager({
         const updatedItems = [...currentMaterials];
         const curr = { ...updatedItems[itemIdx] };
         curr.name = opt.name;
+        curr.custom_dropdown_id = matchedDropdown.id;
+        curr.custom_dropdown_name = matchedDropdown.name;
         if (opt.specs || opt.description) {
           curr.description = opt.specs || opt.description;
         }
@@ -1541,7 +1571,7 @@ export default function Step2Manager({
               ) : (
                 currentMaterials.map((item, idx) => {
                   const dimConfig = getUnitDimensionConfig(item.unit, item.dim_unit);
-                  const matchedCustomDropdown = matchCustomDropdown(item.name, 'material');
+                  const matchedCustomDropdown = matchCustomDropdown(item, 'material');
                   const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
 
@@ -1914,7 +1944,7 @@ export default function Step2Manager({
 
                         {/* Custom Dropdown / Squire Pipe Profile Selector */}
                         {(() => {
-                          const matchedCustomDropdown = matchCustomDropdown(item.name, 'structure');
+                          const matchedCustomDropdown = matchCustomDropdown(item, 'structure');
                           if (matchedCustomDropdown) {
                             return renderCustomDropdownPicker(matchedCustomDropdown, item, idx, true);
                           }
