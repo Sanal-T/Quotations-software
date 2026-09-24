@@ -228,14 +228,30 @@ export default function Step2Manager({
     const dropdownId = typeof itemOrName === 'object' ? itemOrName.custom_dropdown_id : null;
     const dropdownName = typeof itemOrName === 'object' ? itemOrName.custom_dropdown_name : null;
 
-    // 1. Explicit ID / Name match from previous selection
+    if (!cleanName && !dropdownId && !dropdownName) return null;
+
+    // 1. Explicit ID / Name match only if cleanName is empty OR actually matches options/keywords in that config
     if (dropdownId) {
       const found = customDropdownConfigs.find(c => String(c.id) === String(dropdownId));
-      if (found) return found;
+      if (found) {
+        if (!cleanName) return found;
+        const belongs = Array.isArray(found.options) && found.options.some(opt => {
+          const optName = (opt.name || '').toLowerCase().trim();
+          return optName && (cleanName === optName || optName.includes(cleanName) || cleanName.includes(optName));
+        });
+        if (belongs) return found;
+      }
     }
     if (dropdownName) {
       const found = customDropdownConfigs.find(c => (c.name || '').toLowerCase() === dropdownName.toLowerCase());
-      if (found) return found;
+      if (found) {
+        if (!cleanName) return found;
+        const belongs = Array.isArray(found.options) && found.options.some(opt => {
+          const optName = (opt.name || '').toLowerCase().trim();
+          return optName && (cleanName === optName || optName.includes(cleanName) || cleanName.includes(optName));
+        });
+        if (belongs) return found;
+      }
     }
 
     if (!cleanName) return null;
@@ -248,7 +264,7 @@ export default function Step2Manager({
       // 2. Check if the material matches any of the options configured inside this dropdown
       const hasMatchingOption = Array.isArray(config.options) && config.options.some(opt => {
         const optName = (opt.name || '').toLowerCase().trim();
-        return optName && (cleanName === optName || cleanName.startsWith(optName) || optName.startsWith(cleanName));
+        return optName && (cleanName === optName || (cleanName.length >= 6 && optName.length >= 6 && (cleanName.startsWith(optName) || optName.startsWith(cleanName))));
       });
       if (hasMatchingOption) {
         return config;
@@ -261,7 +277,16 @@ export default function Step2Manager({
         .map(k => k.trim())
         .filter(Boolean);
 
-      const matchedKeyword = keywords.some(k => cleanName.includes(k) || k.includes(cleanName));
+      const matchedKeyword = keywords.some(k => {
+        if (!k) return false;
+        // Ignore overly broad single generic words
+        if (['led', 'strip', 'sheet', 'pipe', 'supply', 'print', 'film'].includes(k)) return false;
+        if (k.length <= 3) {
+          const reg = new RegExp(`(^|[^a-zA-Z0-9])${k}([^a-zA-Z0-9]|$)`, 'i');
+          return reg.test(cleanName);
+        }
+        return cleanName.includes(k);
+      });
       if (matchedKeyword) {
         return config;
       }
@@ -533,6 +558,15 @@ export default function Step2Manager({
 
     // If material name changes, auto-populate default rate, unit, and standard width/height specs
     if (field === 'name') {
+      const matchedDropdown = matchCustomDropdown(value, 'material');
+      if (matchedDropdown) {
+        currentItem.custom_dropdown_id = matchedDropdown.id;
+        currentItem.custom_dropdown_name = matchedDropdown.name;
+      } else {
+        currentItem.custom_dropdown_id = null;
+        currentItem.custom_dropdown_name = null;
+      }
+
       if (isPowerSupplyItem(value)) {
         const matchedPs = matchPowerSupply(value, currentItem.description);
         if (matchedPs) {

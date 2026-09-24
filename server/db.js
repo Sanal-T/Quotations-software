@@ -135,7 +135,7 @@ db.serialize(() => {
           },
           {
             name: 'LED Strips',
-            trigger_keywords: 'led strip, led strip warm, led strip white, strip light, strip, led',
+            trigger_keywords: 'led strip, led strips, strip light, strip lights, led roll, led tape, led ribbon',
             label: 'Select:',
             target_section: 'all',
             badge_color: 'cyan',

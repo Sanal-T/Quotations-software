@@ -191,7 +191,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       badgeColor = 'amber';
       targetCat = 'LED & Power';
     } else if (clean.includes('led') || clean.includes('module') || clean.includes('strip')) {
-      keywords = 'led strip, led module, 14000k, 12000k, 3200k, led';
+      keywords = 'led strip, led strips, 14000k, 12000k, 3200k, strip light';
       label = 'Select:';
       tier1 = 'Series / Color:';
       tier2 = 'Specs / Wattage:';
