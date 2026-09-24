@@ -607,13 +607,27 @@ export default function Step2Manager({
   const scrollToLastMaterialRow = (andFocus = false) => {
     requestAnimationFrame(() => {
       setTimeout(() => {
-        const rows = containerRef.current?.querySelectorAll('tbody tr');
-        if (rows && rows.length > 0) {
-          const lastRow = rows[rows.length - 1];
-          if (lastRow) {
-            lastRow.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+        const materialRows = containerRef.current?.querySelectorAll('tbody tr[data-material-row="true"]');
+        if (materialRows && materialRows.length > 0) {
+          const newRow = materialRows[materialRows.length - 1];
+          if (newRow) {
+            const rect = newRow.getBoundingClientRect();
+            const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+            
+            // Check if the row is already comfortably in view
+            const isComfortable = rect.top >= 130 && rect.bottom <= (viewportHeight - 140);
+            
+            if (!isComfortable) {
+              const targetTop = Math.max(160, Math.min(viewportHeight * 0.60, viewportHeight - 200));
+              const scrollOffset = rect.top - targetTop;
+              window.scrollBy({
+                top: scrollOffset,
+                behavior: 'smooth'
+              });
+            }
+
             if (andFocus) {
-              const trigger = lastRow.querySelector('button[data-enter-nav="true"]') || lastRow.querySelector('input, select');
+              const trigger = newRow.querySelector('button[data-enter-nav="true"]') || newRow.querySelector('input, select');
               trigger?.focus({ preventScroll: true });
             }
           }
@@ -1677,7 +1691,7 @@ export default function Step2Manager({
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
 
                   return (
-                    <tr key={item.id || idx} className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
+                    <tr key={item.id || idx} data-material-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
                       <td className="p-2 align-top text-center font-mono text-slate-500">
                         <div className="h-[34px] flex items-center justify-center font-bold text-xs">{idx + 1}</div>
                       </td>
