@@ -547,6 +547,37 @@ db.serialize(() => {
       updateStmt.finalize();
     }
   });
+
+  db.all("SELECT id, options FROM custom_dropdowns", [], (err, rows) => {
+    if (!err && Array.isArray(rows)) {
+      const updateStmt = db.prepare("UPDATE custom_dropdowns SET options = ? WHERE id = ?");
+      rows.forEach(d => {
+        let changed = false;
+        let opts = [];
+        try { opts = JSON.parse(d.options || '[]'); } catch(e){}
+        opts = opts.map(o => {
+          let updated = { ...o };
+          if (o && o.unit) {
+            const norm = normalizeUnit(o.unit);
+            if (norm !== o.unit) {
+              changed = true;
+              updated.unit = norm;
+            }
+          }
+          if (o && o.specs && (o.specs.startsWith('Used in') || o.specs.startsWith('Category:'))) {
+            changed = true;
+            updated.specs = '';
+          }
+          return updated;
+        });
+
+        if (changed) {
+          updateStmt.run(JSON.stringify(opts), d.id);
+        }
+      });
+      updateStmt.finalize();
+    }
+  });
 });
 
 module.exports = db;

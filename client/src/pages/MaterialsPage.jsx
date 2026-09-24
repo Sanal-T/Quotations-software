@@ -336,14 +336,18 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     setEditingDropdownId(d.id);
     setShowAdvancedRules(false);
     const optionsList = Array.isArray(d.options) && d.options.length > 0
-      ? d.options.map(opt => ({
-          group: opt.group || 'Standard Options',
-          name: opt.name || '',
-          specs: opt.specs || opt.description || '',
-          unit: normalizeUnit(opt.unit || 'SQFT'),
-          qty: opt.qty !== undefined && opt.qty !== null ? opt.qty : 1,
-          rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
-        }))
+      ? d.options.map(opt => {
+          const rawSpec = opt.specs || opt.description || '';
+          const cleanSpecs = (rawSpec.startsWith('Used in') || rawSpec.startsWith('Category:')) ? '' : rawSpec;
+          return {
+            group: opt.group || 'Standard Options',
+            name: opt.name || '',
+            specs: cleanSpecs,
+            unit: normalizeUnit(opt.unit || 'SQFT'),
+            qty: opt.qty !== undefined && opt.qty !== null ? opt.qty : 1,
+            rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
+          };
+        })
       : [{ group: 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }];
 
     setDropdownForm({
@@ -485,7 +489,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         unit: normalizeUnit(m.unit),
         rate: m.default_rate !== undefined && m.default_rate !== null ? m.default_rate : (m.rate || 0),
         qty: 1,
-        specs: m.category ? `Category: ${m.category}` : '',
+        specs: m.specs || m.description || '',
         source: 'Master Catalog',
         sourceType: 'MASTER'
       });
@@ -503,7 +507,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           unit: normalizeUnit(c.unit),
           rate: c.rate !== undefined && c.rate !== null ? c.rate : 0,
           qty: 1,
-          specs: c.presets ? `Used in ${c.presets.length} presets` : '',
+          specs: c.specs || c.description || '',
           source: 'Custom Preset',
           sourceType: 'CUSTOM'
         });
