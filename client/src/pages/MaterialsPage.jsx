@@ -326,7 +326,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       tier2_label: 'Pipe Size / Model:',
       target_material_category: 'All Categories',
       options: [
-        { group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }
+        { group: 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
       ]
     });
     setShowDropdownModal(true);
@@ -340,11 +340,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           group: opt.group || 'Standard Options',
           name: opt.name || '',
           specs: opt.specs || opt.description || '',
-          unit: opt.unit || 'nos',
+          unit: normalizeUnit(opt.unit || 'SQFT'),
           qty: opt.qty !== undefined && opt.qty !== null ? opt.qty : 1,
           rate: opt.rate !== undefined && opt.rate !== null ? opt.rate : ''
         }))
-      : [{ group: 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }];
+      : [{ group: 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }];
 
     setDropdownForm({
       name: d.name || '',
@@ -415,7 +415,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         group: (o.group || 'Standard Options').trim(),
         name: o.name.trim(),
         specs: (o.specs || '').trim(),
-        unit: o.unit || 'nos',
+        unit: normalizeUnit(o.unit || 'SQFT'),
         qty: parseFloat(o.qty) || 1,
         rate: o.rate !== '' ? (parseFloat(o.rate) || 0) : 0
       }))
@@ -563,7 +563,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         group: groupName,
         name: item.name,
         specs: item.specs || '',
-        unit: item.unit || 'nos',
+        unit: normalizeUnit(item.unit || 'SQFT'),
         qty: item.qty !== undefined ? item.qty : 1,
         rate: item.rate !== undefined && item.rate !== null && item.rate !== '' ? item.rate : 0
       };
@@ -666,7 +666,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       ...prev,
       options: [
         ...prev.options,
-        { group: lastGroup || 'Standard Options', name: '', specs: '', unit: 'nos', qty: 1, rate: '' }
+        { group: lastGroup || 'Standard Options', name: '', specs: '', unit: 'SQFT', qty: 1, rate: '' }
       ]
     }));
   };
@@ -3427,19 +3427,26 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                           </td>
                           <td className="p-2.5 text-center">
                             <select
-                              value={opt.unit || 'nos'}
-                              onChange={(e) => handleOptionFieldChange(oIdx, 'unit', e.target.value)}
-                              className="w-24 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500"
+                              value={normalizeUnit(opt.unit || 'SQFT')}
+                              onChange={(e) => handleOptionFieldChange(oIdx, 'unit', normalizeUnit(e.target.value))}
+                              className="w-24 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer focus:border-indigo-500 text-slate-800 dark:text-slate-100"
                             >
-                              <option value="nos">nos</option>
-                              <option value="Kg">Kg</option>
-                              <option value="Sq.Ft">Sq.Ft</option>
-                              <option value="Mtr">Mtr</option>
-                              <option value="Length (20ft)">Length (20ft)</option>
+                              <option value="SQFT">SQFT</option>
+                              <option value="NOS">NOS</option>
+                              <option value="MTR">MTR</option>
+                              <option value="KG">KG</option>
+                              <option value="RFT">RFT</option>
+                              <option value="FT">FT</option>
                               <option value="PCS">PCS</option>
-                              <option value="Roll">Roll</option>
-                              <option value="LS">LS</option>
-                              <option value="Set">Set</option>
+                              <option value="SQ.MTR">SQ.MTR</option>
+                              <option value="ROLL">ROLL</option>
+                              <option value="L.S">L.S</option>
+                              <option value="PKT">PKT</option>
+                              <option value="LTR">LTR</option>
+                              <option value="SET">SET</option>
+                              <option value="BOX">BOX</option>
+                              <option value="INCH">INCH</option>
+                              <option value="MM">MM</option>
                             </select>
                           </td>
                           <td className="p-2.5 text-center">
