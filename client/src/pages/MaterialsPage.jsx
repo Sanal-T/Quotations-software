@@ -409,6 +409,59 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     }
   };
 
+  const getDropdownThemeStyle = (badgeColor = 'indigo') => {
+    switch (badgeColor) {
+      case 'amber':
+        return {
+          pill: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+          dot: 'bg-amber-500',
+          box: 'bg-amber-500/10 dark:bg-slate-950/90 border-amber-500/30',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
+        };
+      case 'cyan':
+        return {
+          pill: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+          dot: 'bg-cyan-500',
+          box: 'bg-cyan-500/10 dark:bg-slate-950/90 border-cyan-500/30',
+          label: 'text-cyan-600 dark:text-cyan-400',
+          select: 'text-cyan-700 dark:text-cyan-300 focus:ring-cyan-500'
+        };
+      case 'emerald':
+        return {
+          pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+          dot: 'bg-emerald-500',
+          box: 'bg-emerald-500/10 dark:bg-slate-950/90 border-emerald-500/30',
+          label: 'text-emerald-600 dark:text-emerald-400',
+          select: 'text-emerald-700 dark:text-emerald-300 focus:ring-emerald-500'
+        };
+      case 'purple':
+        return {
+          pill: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30',
+          dot: 'bg-purple-500',
+          box: 'bg-purple-500/10 dark:bg-slate-950/90 border-purple-500/30',
+          label: 'text-purple-600 dark:text-purple-400',
+          select: 'text-purple-700 dark:text-purple-300 focus:ring-purple-500'
+        };
+      case 'rose':
+        return {
+          pill: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+          dot: 'bg-rose-500',
+          box: 'bg-rose-500/10 dark:bg-slate-950/90 border-rose-500/30',
+          label: 'text-rose-600 dark:text-rose-400',
+          select: 'text-rose-700 dark:text-rose-300 focus:ring-rose-500'
+        };
+      default:
+        return {
+          pill: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
+          dot: 'bg-indigo-500',
+          box: 'bg-indigo-500/10 dark:bg-slate-950/90 border-indigo-500/30',
+          label: 'text-indigo-600 dark:text-indigo-400',
+          select: 'text-indigo-700 dark:text-indigo-300 focus:ring-indigo-500'
+        };
+    }
+  };
+
   const handleAddOptionRow = (groupName = '') => {
     const lastGroup = groupName || (dropdownForm.options.length > 0 ? dropdownForm.options[dropdownForm.options.length - 1].group : 'Standard Options');
     setDropdownForm(prev => ({
@@ -2129,6 +2182,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               .map((d) => {
                 const optionsList = Array.isArray(d.options) ? d.options : [];
                 const groups = Array.from(new Set(optionsList.map(o => o.group || 'General')));
+                const theme = getDropdownThemeStyle(d.badge_color || 'indigo');
 
                 // Group options by group name for the preview
                 const groupedOptions = {};
@@ -2151,8 +2205,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             <h3 className="text-sm font-black text-slate-900 dark:text-white">
                               {d.name}
                             </h3>
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30">
-                              Label: {d.label || 'Model:'}
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border flex items-center gap-1.5 capitalize ${theme.pill}`}>
+                              <span className={`w-2 h-2 rounded-full ${theme.dot} shrink-0`} />
+                              <span>Label: {d.label || 'Model:'}</span>
                             </span>
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                               {optionsList.length} Options ({groups.length} Groups)
@@ -2199,7 +2254,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                       {/* Interactive Live Tester Preview */}
                       <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2">
                         <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                          <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
+                          <span className={`flex items-center gap-1 font-bold ${theme.label}`}>
                             <Eye className="w-3.5 h-3.5" />
                             Live Dropdown Tester in Quotation
                           </span>
@@ -2207,13 +2262,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         </div>
 
                         {/* The Styled Sub-Dropdown */}
-                        <div className="flex items-center gap-1.5 bg-indigo-500/10 dark:bg-slate-950/90 p-1.5 rounded-lg border border-indigo-500/30">
-                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                        <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
+                          <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
                             {d.label || 'Model:'}
                           </span>
                           <select
                             defaultValue=""
-                            className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                            className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
                           >
                             <option value="">-- Select {d.name} Option --</option>
                             {Object.entries(groupedOptions).map(([grpName, items]) => (
@@ -2733,24 +2788,34 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                     Badge Theme Color
                   </label>
-                  <div className="flex items-center gap-2">
-                    {['indigo', 'amber', 'emerald', 'cyan', 'purple', 'rose'].map(color => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() => setDropdownForm({ ...dropdownForm, badge_color: color })}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition border cursor-pointer ${
-                          dropdownForm.badge_color === color
-                            ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-indigo-500 shadow-xs'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        {color}
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { id: 'indigo', label: 'Indigo', dot: 'bg-indigo-500', selected: 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-400/40 shadow-xs shadow-indigo-500/20', unselected: 'bg-indigo-50/80 hover:bg-indigo-100/80 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/80' },
+                      { id: 'amber', label: 'Amber', dot: 'bg-amber-500', selected: 'bg-amber-500 text-white border-amber-500 ring-2 ring-amber-400/40 shadow-xs shadow-amber-500/20', unselected: 'bg-amber-50/80 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/80' },
+                      { id: 'emerald', label: 'Emerald', dot: 'bg-emerald-500', selected: 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-400/40 shadow-xs shadow-emerald-500/20', unselected: 'bg-emerald-50/80 hover:bg-emerald-100/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/80' },
+                      { id: 'cyan', label: 'Cyan', dot: 'bg-cyan-500', selected: 'bg-cyan-600 text-white border-cyan-600 ring-2 ring-cyan-400/40 shadow-xs shadow-cyan-500/20', unselected: 'bg-cyan-50/80 hover:bg-cyan-100/80 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 text-cyan-700 dark:text-cyan-300 border-cyan-200/80 dark:border-cyan-800/80' },
+                      { id: 'purple', label: 'Purple', dot: 'bg-purple-500', selected: 'bg-purple-600 text-white border-purple-600 ring-2 ring-purple-400/40 shadow-xs shadow-purple-500/20', unselected: 'bg-purple-50/80 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-800/80' },
+                      { id: 'rose', label: 'Rose', dot: 'bg-rose-500', selected: 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-400/40 shadow-xs shadow-rose-500/20', unselected: 'bg-rose-50/80 hover:bg-rose-100/80 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/80' }
+                    ].map(color => {
+                      const isSelected = dropdownForm.badge_color === color.id;
+                      return (
+                        <button
+                          key={color.id}
+                          type="button"
+                          onClick={() => setDropdownForm({ ...dropdownForm, badge_color: color.id })}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-2 cursor-pointer ${
+                            isSelected ? `${color.selected} scale-105` : color.unselected
+                          }`}
+                        >
+                          <span className={`w-3 h-3 rounded-full ${color.dot} shadow-xs ring-1 ring-black/10 shrink-0 ${isSelected ? 'ring-white' : ''}`} />
+                          <span>{color.label}</span>
+                          {isSelected && <Check className="w-3.5 h-3.5 ml-0.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
