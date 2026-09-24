@@ -148,6 +148,142 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     options: []
   });
 
+  // Material Picker for Custom Dropdowns
+  const [showMaterialPickerModal, setShowMaterialPickerModal] = useState(false);
+  const [materialPickerSearch, setMaterialPickerSearch] = useState('');
+  const [materialPickerSourceFilter, setMaterialPickerSourceFilter] = useState('ALL'); // 'ALL' | 'MASTER' | 'STRUCTURE' | 'CUSTOM'
+  const [materialPickerSelectedKeys, setMaterialPickerSelectedKeys] = useState([]);
+  const [materialPickerGroupingMode, setMaterialPickerGroupingMode] = useState('CATEGORY'); // 'CATEGORY' | 'DROPDOWN_NAME' | 'CUSTOM'
+  const [materialPickerCustomGroup, setMaterialPickerCustomGroup] = useState('');
+
+  const allAvailableMaterials = useMemo(() => {
+    const list = [];
+    const seenNames = new Set();
+
+    // 1. Structure & Frame materials (Square pipes & profiles)
+    (structureMaterials || []).forEach(s => {
+      list.push({
+        uniqueKey: `structure-${s.id}`,
+        id: s.id,
+        name: s.item || '',
+        category: s.unit ? `Structure (${s.unit})` : 'Structure & Frame',
+        unit: 'Kg',
+        rate: s.rate !== undefined && s.rate !== null ? s.rate : 0,
+        qty: s.kg ? parseFloat(s.kg) : 7.2,
+        specs: `${s.unit || '14 Gauge'} • Default ${s.kg ? s.kg : 7.2} Kg`,
+        source: 'Structure & Frame',
+        sourceType: 'STRUCTURE'
+      });
+      seenNames.add((s.item || '').toLowerCase());
+    });
+
+    // 2. Master catalog materials
+    (materials || []).forEach(m => {
+      list.push({
+        uniqueKey: `master-${m.id}`,
+        id: m.id,
+        name: m.name || '',
+        category: m.category || 'General',
+        unit: m.unit || 'nos',
+        rate: m.default_rate !== undefined && m.default_rate !== null ? m.default_rate : (m.rate || 0),
+        qty: 1,
+        specs: m.category ? `Category: ${m.category}` : '',
+        source: 'Master Catalog',
+        sourceType: 'MASTER'
+      });
+      seenNames.add((m.name || '').toLowerCase());
+    });
+
+    // 3. Custom materials (from presets)
+    (customMaterials || []).forEach(c => {
+      if (!seenNames.has((c.name || '').toLowerCase())) {
+        list.push({
+          uniqueKey: `custom-${c.name}`,
+          id: c.name,
+          name: c.name || '',
+          category: c.category || 'Custom Preset',
+          unit: c.unit || 'nos',
+          rate: c.rate !== undefined && c.rate !== null ? c.rate : 0,
+          qty: 1,
+          specs: c.presets ? `Used in ${c.presets.length} presets` : '',
+          source: 'Custom Preset',
+          sourceType: 'CUSTOM'
+        });
+        seenNames.add((c.name || '').toLowerCase());
+      }
+    });
+
+    return list;
+  }, [materials, structureMaterials, customMaterials]);
+
+  const filteredPickerMaterials = useMemo(() => {
+    return allAvailableMaterials.filter(item => {
+      const matchesSource =
+        materialPickerSourceFilter === 'ALL' ||
+        item.sourceType === materialPickerSourceFilter;
+      const q = materialPickerSearch.toLowerCase().trim();
+      const matchesQuery =
+        !q ||
+        (item.name && item.name.toLowerCase().includes(q)) ||
+        (item.category && item.category.toLowerCase().includes(q)) ||
+        (item.specs && item.specs.toLowerCase().includes(q));
+      return matchesSource && matchesQuery;
+    });
+  }, [allAvailableMaterials, materialPickerSourceFilter, materialPickerSearch]);
+
+  const handleTogglePickerSelection = (uniqueKey) => {
+    setMaterialPickerSelectedKeys(prev =>
+      prev.includes(uniqueKey) ? prev.filter(k => k !== uniqueKey) : [...prev, uniqueKey]
+    );
+  };
+
+  const handleSelectAllFilteredPickerMaterials = () => {
+    const allFilteredKeys = filteredPickerMaterials.map(m => m.uniqueKey);
+    const areAllSelected = allFilteredKeys.length > 0 && allFilteredKeys.every(k => materialPickerSelectedKeys.includes(k));
+    if (areAllSelected) {
+      setMaterialPickerSelectedKeys(prev => prev.filter(k => !allFilteredKeys.includes(k)));
+    } else {
+      setMaterialPickerSelectedKeys(prev => Array.from(new Set([...prev, ...allFilteredKeys])));
+    }
+  };
+
+  const handleImportSelectedMaterials = () => {
+    const selectedItems = allAvailableMaterials.filter(m => materialPickerSelectedKeys.includes(m.uniqueKey));
+    if (selectedItems.length === 0) return;
+
+    const newRows = selectedItems.map(item => {
+      let groupName = 'Standard Options';
+      if (materialPickerGroupingMode === 'CATEGORY') {
+        groupName = item.category || 'Standard Options';
+      } else if (materialPickerGroupingMode === 'DROPDOWN_NAME') {
+        groupName = dropdownForm.name.trim() || 'Standard Options';
+      } else if (materialPickerGroupingMode === 'CUSTOM' && materialPickerCustomGroup.trim()) {
+        groupName = materialPickerCustomGroup.trim();
+      }
+
+      return {
+        group: groupName,
+        name: item.name,
+        specs: item.specs || '',
+        unit: item.unit || 'nos',
+        qty: item.qty !== undefined ? item.qty : 1,
+        rate: item.rate !== undefined && item.rate !== null && item.rate !== '' ? item.rate : 0
+      };
+    });
+
+    setDropdownForm(prev => {
+      const isOnlyOneBlank = prev.options.length === 1 && !prev.options[0].name.trim();
+      return {
+        ...prev,
+        options: isOnlyOneBlank ? newRows : [...prev.options, ...newRows]
+      };
+    });
+
+    setShowMaterialPickerModal(false);
+    setMaterialPickerSelectedKeys([]);
+    setMaterialPickerSearch('');
+  };
+
   const fetchCustomDropdowns = async () => {
     try {
       setDropdownsLoading(true);
@@ -2621,7 +2757,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
               {/* Options & Variants Table Builder */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <span>Dropdown Options & Variants ({dropdownForm.options.length})</span>
@@ -2630,15 +2766,38 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                       Options with the same category group will be displayed under that optgroup header.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAddOptionRow()}
-                    className="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Option Row</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMaterialPickerSelectedKeys([]);
+                        setMaterialPickerSearch('');
+                        setMaterialPickerSourceFilter('ALL');
+                        setShowMaterialPickerModal(true);
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-300 dark:border-emerald-800 transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Database className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>Add from Materials List</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddOptionRow()}
+                      className="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Option Row</span>
+                    </button>
+                  </div>
                 </div>
+
+                <datalist id="all-available-materials-datalist">
+                  {allAvailableMaterials.map((m, idx) => (
+                    <option key={`${m.uniqueKey}-${idx}`} value={m.name}>
+                      {m.source} • {m.category} (₹{m.rate}/{m.unit})
+                    </option>
+                  ))}
+                </datalist>
 
                 <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 shadow-sm">
                   <table className="w-full text-left border-collapse text-xs">
@@ -2673,9 +2832,31 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             <input
                               type="text"
                               required
+                              list="all-available-materials-datalist"
                               value={opt.name}
-                              onChange={(e) => handleOptionFieldChange(oIdx, 'name', e.target.value)}
-                              placeholder="e.g. Impex 100W Power Supply"
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                handleOptionFieldChange(oIdx, 'name', val);
+                                const matched = allAvailableMaterials.find(m => m.name.toLowerCase() === val.toLowerCase());
+                                if (matched) {
+                                  if (!opt.group || opt.group === 'Standard Options') {
+                                    handleOptionFieldChange(oIdx, 'group', matched.category || 'Standard Options');
+                                  }
+                                  if (!opt.specs && matched.specs) {
+                                    handleOptionFieldChange(oIdx, 'specs', matched.specs);
+                                  }
+                                  if (matched.unit) {
+                                    handleOptionFieldChange(oIdx, 'unit', matched.unit);
+                                  }
+                                  if (matched.qty) {
+                                    handleOptionFieldChange(oIdx, 'qty', matched.qty);
+                                  }
+                                  if (matched.rate !== undefined && (!opt.rate || opt.rate === 0)) {
+                                    handleOptionFieldChange(oIdx, 'rate', matched.rate);
+                                  }
+                                }
+                              }}
+                              placeholder="e.g. Impex 100W Power Supply or pick..."
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500"
                             />
                           </td>
@@ -2770,6 +2951,232 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Multi-Select Material Picker Modal */}
+      {showMaterialPickerModal && createPortal(
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>Select Products from Materials List</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                      {allAvailableMaterials.length} Items Available
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Search and pick materials to automatically add them with prefilled units, rates, and specifications.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMaterialPickerModal(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Toolbar & Filters */}
+            <div className="p-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/30 dark:bg-slate-900/30 space-y-3">
+              <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                {/* Search */}
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={materialPickerSearch}
+                    onChange={(e) => setMaterialPickerSearch(e.target.value)}
+                    placeholder="Search materials by name, category, or specifications..."
+                    className="w-full pl-10 pr-8 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500 shadow-2xs"
+                  />
+                  {materialPickerSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMaterialPickerSearch('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Source Filter Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+                  {[
+                    { id: 'ALL', label: 'All Sources', count: allAvailableMaterials.length },
+                    { id: 'MASTER', label: 'Master Catalog', count: materials.length },
+                    { id: 'STRUCTURE', label: 'Structure & Frame', count: structureMaterials.length },
+                    { id: 'CUSTOM', label: 'Custom Presets', count: customMaterials.length }
+                  ].map(src => (
+                    <button
+                      key={src.id}
+                      type="button"
+                      onClick={() => setMaterialPickerSourceFilter(src.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap border ${
+                        materialPickerSourceFilter === src.id
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-slate-900 shadow-xs'
+                          : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>{src.label}</span>
+                      <span className={`px-1.5 py-0.2 rounded-md text-[10px] ${
+                        materialPickerSourceFilter === src.id
+                          ? 'bg-slate-700 text-white dark:bg-slate-200 dark:text-slate-900'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                      }`}>
+                        {src.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Selection Summary & Quick Actions */}
+              <div className="flex items-center justify-between text-xs pt-1">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSelectAllFilteredPickerMaterials}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-xs transition cursor-pointer"
+                  >
+                    {filteredPickerMaterials.length > 0 && filteredPickerMaterials.every(k => materialPickerSelectedKeys.includes(k.uniqueKey))
+                      ? 'Deselect Filtered'
+                      : `Select All Filtered (${filteredPickerMaterials.length})`}
+                  </button>
+                  {materialPickerSelectedKeys.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMaterialPickerSelectedKeys([])}
+                      className="px-2.5 py-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold text-xs transition cursor-pointer"
+                    >
+                      Clear Selection
+                    </button>
+                  )}
+                </div>
+                <div className="text-slate-500 font-medium">
+                  Showing <span className="font-bold text-slate-800 dark:text-slate-200">{filteredPickerMaterials.length}</span> matching materials • <span className="font-bold text-emerald-600 dark:text-emerald-400">{materialPickerSelectedKeys.length} selected</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Material Items List / Table */}
+            <div className="flex-1 overflow-y-auto p-5">
+              {filteredPickerMaterials.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 space-y-2">
+                  <Database className="w-10 h-10 mx-auto opacity-40 text-slate-400" />
+                  <p className="text-sm font-semibold">No materials found matching your search or filters.</p>
+                  <p className="text-xs">Try searching for other terms or selecting "All Sources".</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {filteredPickerMaterials.map((mat) => {
+                    const isSelected = materialPickerSelectedKeys.includes(mat.uniqueKey);
+                    return (
+                      <div
+                        key={mat.uniqueKey}
+                        onClick={() => handleTogglePickerSelection(mat.uniqueKey)}
+                        className={`p-3 rounded-xl border transition cursor-pointer flex items-start gap-3 select-none ${
+                          isSelected
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-600/80 shadow-xs'
+                            : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => {}} 
+                          className="mt-1 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                              {mat.name}
+                            </span>
+                            <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
+                              ₹{mat.rate || 0} <span className="text-[10px] font-normal text-slate-400">/{mat.unit}</span>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              mat.sourceType === 'STRUCTURE'
+                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                : mat.sourceType === 'MASTER'
+                                ? 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300'
+                                : 'bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300'
+                            }`}>
+                              {mat.source}
+                            </span>
+                            <span className="text-slate-500 dark:text-slate-400 truncate">
+                              {mat.category}
+                            </span>
+                            {mat.qty && mat.qty !== 1 && (
+                              <span className="text-slate-400 font-mono text-[10px]">
+                                • Default {mat.qty} {mat.unit}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer: Grouping Options & Submit Button */}
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold text-slate-600 dark:text-slate-400">Group In Dropdown:</span>
+                <select
+                  value={materialPickerGroupingMode}
+                  onChange={(e) => setMaterialPickerGroupingMode(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none cursor-pointer"
+                >
+                  <option value="CATEGORY">Use Material's Category</option>
+                  <option value="DROPDOWN_NAME">Use Dropdown Name</option>
+                  <option value="CUSTOM">Custom Group Name...</option>
+                </select>
+                {materialPickerGroupingMode === 'CUSTOM' && (
+                  <input
+                    type="text"
+                    value={materialPickerCustomGroup}
+                    onChange={(e) => setMaterialPickerCustomGroup(e.target.value)}
+                    placeholder="Enter Group Name (e.g. Standard)"
+                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-indigo-500"
+                  />
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowMaterialPickerModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={materialPickerSelectedKeys.length === 0}
+                  onClick={handleImportSelectedMaterials}
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-md shadow-emerald-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Add {materialPickerSelectedKeys.length} Selected Product{materialPickerSelectedKeys.length === 1 ? '' : 's'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>,
         document.body
