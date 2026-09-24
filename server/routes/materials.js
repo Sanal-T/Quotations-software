@@ -32,239 +32,265 @@ router.get('/', (req, res) => {
       });
     });
 
-    // Aggregate custom materials from Presets, Quotations, and Saved Quotations
-    db.all("SELECT title, material_items, frame_items FROM presets", [], (pErr, presetRows) => {
-      db.all("SELECT project_name, material_items, frame_items, products FROM quotations", [], (qErr, quoteRows) => {
-        db.all("SELECT quote_data FROM saved_quotations", [], (sqErr, savedQuoteRows) => {
-          const customMap = new Map();
+    // Aggregate custom materials from custom_materials table, Presets, Quotations, and Saved Quotations
+    db.all("SELECT id, name, unit, rate, category FROM custom_materials", [], (cmErr, directCustomRows) => {
+      db.all("SELECT title, material_items, frame_items FROM presets", [], (pErr, presetRows) => {
+        db.all("SELECT project_name, material_items, frame_items, products FROM quotations", [], (qErr, quoteRows) => {
+          db.all("SELECT quote_data FROM saved_quotations", [], (sqErr, savedQuoteRows) => {
+            const customMap = new Map();
 
-          function scanItems(items, sourceName) {
-            if (!items) return;
-            let list = [];
-            if (typeof items === 'string') {
-              try { list = JSON.parse(items); } catch(e) { return; }
-            } else if (Array.isArray(items)) {
-              list = items;
-            }
-            if (!Array.isArray(list)) return;
-
-            list.forEach(it => {
-              if (!it || !it.name) return;
-              const rawName = (it.name || '').trim();
+            // First include directly added custom materials
+            (directCustomRows || []).forEach(cm => {
+              const rawName = (cm.name || '').trim();
               if (!rawName) return;
               const key = rawName.toLowerCase();
-
               if (masterMap.has(key)) return;
 
-              const rate = parseFloat(it.rate) || 0;
-              const unit = (it.unit || 'SQFT').trim();
+              customMap.set(key, {
+                id: `custom_direct_${cm.id}`,
+                custom_id: cm.id,
+                name: rawName,
+                unit: cm.unit || 'SQFT',
+                default_rate: parseFloat(cm.rate) || 0,
+                rate: parseFloat(cm.rate) || 0,
+                category: cm.category || 'Custom / Preset',
+                is_custom: true,
+                is_direct: true,
+                source: 'Custom Material'
+              });
+            });
 
-              if (!customMap.has(key)) {
-                customMap.set(key, {
-                  id: `custom_${customMap.size + 1}`,
-                  name: rawName,
-                  unit: unit,
-                  default_rate: rate,
-                  rate: rate,
-                  category: 'Custom / Preset',
-                  is_custom: true,
-                  source: sourceName
-                });
-              } else {
-                const existing = customMap.get(key);
-                if ((!existing.default_rate || existing.default_rate === 0) && rate > 0) {
-                  existing.default_rate = rate;
-                  existing.rate = rate;
+            function scanItems(items, sourceName) {
+              if (!items) return;
+              let list = [];
+              if (typeof items === 'string') {
+                try { list = JSON.parse(items); } catch(e) { return; }
+              } else if (Array.isArray(items)) {
+                list = items;
+              }
+              if (!Array.isArray(list)) return;
+
+              list.forEach(it => {
+                if (!it || !it.name) return;
+                const rawName = (it.name || '').trim();
+                if (!rawName) return;
+                const key = rawName.toLowerCase();
+
+                if (masterMap.has(key)) return;
+
+                const rate = parseFloat(it.rate) || 0;
+                const unit = (it.unit || 'SQFT').trim();
+
+                if (!customMap.has(key)) {
+                  customMap.set(key, {
+                    id: `custom_${customMap.size + 1}`,
+                    name: rawName,
+                    unit: unit,
+                    default_rate: rate,
+                    rate: rate,
+                    category: 'Custom / Preset',
+                    is_custom: true,
+                    source: sourceName
+                  });
+                } else {
+                  const existing = customMap.get(key);
+                  if ((!existing.default_rate || existing.default_rate === 0) && rate > 0) {
+                    existing.default_rate = rate;
+                    existing.rate = rate;
+                  }
+                  if ((!existing.unit || existing.unit.toLowerCase() === 'sqft') && unit) {
+                    existing.unit = unit;
+                  }
                 }
-                if ((!existing.unit || existing.unit.toLowerCase() === 'sqft') && unit) {
-                  existing.unit = unit;
-                }
+              });
+            }
+
+            (presetRows || []).forEach(p => {
+              scanItems(p.material_items, `Preset: ${p.title || ''}`);
+              scanItems(p.frame_items, `Preset Frame: ${p.title || ''}`);
+            });
+
+            (quoteRows || []).forEach(q => {
+              scanItems(q.material_items, `Quotation: ${q.project_name || ''}`);
+              scanItems(q.frame_items, `Quotation Frame: ${q.project_name || ''}`);
+              if (q.products) {
+                try {
+                  const prods = JSON.parse(q.products);
+                  if (Array.isArray(prods)) {
+                    prods.forEach(pr => {
+                      scanItems(pr.material_items, `Quotation: ${q.project_name || ''}`);
+                      scanItems(pr.frame_items, `Quotation Frame: ${q.project_name || ''}`);
+                    });
+                  }
+                } catch(e){}
               }
             });
-          }
 
-          (presetRows || []).forEach(p => {
-            scanItems(p.material_items, `Preset: ${p.title || ''}`);
-            scanItems(p.frame_items, `Preset Frame: ${p.title || ''}`);
+            (savedQuoteRows || []).forEach(sq => {
+              if (sq.quote_data) {
+                try {
+                  const data = JSON.parse(sq.quote_data);
+                  scanItems(data.material_items, 'Saved Quote');
+                  scanItems(data.frame_items, 'Saved Quote Frame');
+                  if (data.products && Array.isArray(data.products)) {
+                    data.products.forEach(pr => {
+                      scanItems(pr.material_items, 'Saved Quote Product');
+                      scanItems(pr.frame_items, 'Saved Quote Product Frame');
+                    });
+                  }
+                } catch(e){}
+              }
+            });
+
+            const customList = Array.from(customMap.values());
+            const fullList = [...resultList, ...customList];
+            fullList.sort((a, b) => a.name.localeCompare(b.name));
+            res.json(fullList);
           });
-
-          (quoteRows || []).forEach(q => {
-            scanItems(q.material_items, `Quotation: ${q.project_name || ''}`);
-            scanItems(q.frame_items, `Quotation Frame: ${q.project_name || ''}`);
-            if (q.products) {
-              try {
-                const prods = JSON.parse(q.products);
-                if (Array.isArray(prods)) {
-                  prods.forEach(pr => {
-                    scanItems(pr.material_items, `Quotation: ${q.project_name || ''}`);
-                    scanItems(pr.frame_items, `Quotation Frame: ${q.project_name || ''}`);
-                  });
-                }
-              } catch(e){}
-            }
-          });
-
-          (savedQuoteRows || []).forEach(sq => {
-            if (sq.quote_data) {
-              try {
-                const data = JSON.parse(sq.quote_data);
-                scanItems(data.material_items, 'Saved Quote');
-                scanItems(data.frame_items, 'Saved Quote Frame');
-                if (data.products && Array.isArray(data.products)) {
-                  data.products.forEach(pr => {
-                    scanItems(pr.material_items, 'Saved Quote Product');
-                    scanItems(pr.frame_items, 'Saved Quote Product Frame');
-                  });
-                }
-              } catch(e){}
-            }
-          });
-
-          const customList = Array.from(customMap.values());
-          const fullList = [...resultList, ...customList];
-          fullList.sort((a, b) => a.name.localeCompare(b.name));
-          res.json(fullList);
         });
       });
     });
   });
 });
 
-// Add new material
-router.post('/', (req, res) => {
-  const { name, unit, default_rate, category } = req.body;
-  if (!name || !unit || default_rate === undefined) {
-    return res.status(400).json({ error: 'Name, unit, and default rate are required.' });
-  }
-
-  const query = `INSERT INTO materials (name, unit, default_rate, category) VALUES (?, ?, ?, ?)`;
-  db.run(query, [name, unit, parseFloat(default_rate), category || 'General'], function(err) {
-    if (err) {
-      if (err.message.includes('UNIQUE constraint failed')) {
-        return res.status(400).json({ error: 'Material with this name already exists.' });
-      }
-      return res.status(500).json({ error: err.message });
-    }
-    res.json({
-      id: this.lastID,
-      name,
-      unit,
-      default_rate: parseFloat(default_rate),
-      category: category || 'General'
-    });
-  });
-});
-
-// Update material
-router.put('/:id', (req, res) => {
-  const { id } = req.params;
-  const { name, unit, default_rate, category } = req.body;
-
-  db.get(`SELECT * FROM materials WHERE id = ?`, [id], (err, existing) => {
-    if (err) {
-      return res.status(500).json({ error: err.message });
-    }
-    if (!existing) {
-      return res.status(404).json({ error: 'Material not found.' });
-    }
-
-    const updatedName = name !== undefined ? name : existing.name;
-    const updatedUnit = unit !== undefined ? unit : existing.unit;
-    const updatedRate = default_rate !== undefined ? parseFloat(default_rate) : existing.default_rate;
-    const updatedCategory = category !== undefined ? category : existing.category;
-
-    const query = `UPDATE materials SET name = ?, unit = ?, default_rate = ?, category = ? WHERE id = ?`;
-    db.run(query, [updatedName, updatedUnit, updatedRate, updatedCategory, id], function(updateErr) {
-      if (updateErr) {
-        return res.status(500).json({ error: updateErr.message });
-      }
-
-      // Log Rate History Audit if price changed
-      if (Math.abs(existing.default_rate - updatedRate) > 0.01) {
-        const oldRate = existing.default_rate;
-        const diff = updatedRate - oldRate;
-        const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
-        db.run("INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          [id, updatedName, oldRate, updatedRate, diff, pct, 'Manual Catalog Revision']);
-      }
-
-      res.json({ message: 'Material updated successfully.' });
-    });
-  });
-});
-
-// Get Material Rate Revision History Audit Log & Trends
-router.get('/rate-history', (req, res) => {
-  db.all("SELECT * FROM material_rate_history ORDER BY id DESC LIMIT 100", [], (err, rows) => {
-    if (err) return res.status(500).json({ error: err.message });
-    res.json(rows || []);
-  });
-});
-
-// GET ALL CUSTOM MATERIALS AGGREGATED ACROSS PRESETS
+// GET ALL CUSTOM MATERIALS AGGREGATED ACROSS PRESETS & DIRECT CUSTOM MATERIALS
 router.get('/custom', (req, res) => {
-  db.all("SELECT id, title, category, material_items, updated_at FROM presets ORDER BY CAST(id AS INTEGER) ASC", [], (err, presetRows) => {
-    if (err) return res.status(500).json({ error: err.message });
+  db.all("SELECT id, name, unit, rate, category, created_at FROM custom_materials ORDER BY id DESC", [], (cmErr, directCustomRows) => {
+    if (cmErr) directCustomRows = [];
 
-    db.all("SELECT id, name, unit, default_rate, category FROM materials", [], (mErr, masterRows) => {
-      if (mErr) return res.status(500).json({ error: mErr.message });
+    db.all("SELECT id, title, category, material_items, updated_at FROM presets ORDER BY CAST(id AS INTEGER) ASC", [], (err, presetRows) => {
+      if (err) return res.status(500).json({ error: err.message });
 
-      const masterMap = new Map();
-      (masterRows || []).forEach(m => {
-        masterMap.set((m.name || '').trim().toLowerCase(), m);
-      });
+      db.all("SELECT id, name, unit, default_rate, category FROM materials", [], (mErr, masterRows) => {
+        if (mErr) return res.status(500).json({ error: mErr.message });
 
-      const customMap = new Map();
+        const masterMap = new Map();
+        (masterRows || []).forEach(m => {
+          masterMap.set((m.name || '').trim().toLowerCase(), m);
+        });
 
-      (presetRows || []).forEach(p => {
-        let items = [];
-        try {
-          items = JSON.parse(p.material_items || '[]');
-        } catch (e) {
-          items = [];
-        }
+        const customMap = new Map();
 
-        items.forEach(m => {
-          const rawName = (m.name || '').trim();
+        // Add direct custom materials first
+        (directCustomRows || []).forEach(cm => {
+          const rawName = (cm.name || '').trim();
           if (!rawName) return;
           const key = rawName.toLowerCase();
-          const rate = parseFloat(m.rate) || 0;
-          const unit = m.unit || 'SQFT';
+          const masterMatch = masterMap.get(key);
 
-          if (!customMap.has(key)) {
-            const masterMatch = masterMap.get(key);
-            customMap.set(key, {
-              name: rawName,
-              unit: unit,
-              rate: rate,
-              presets: [{ id: p.id, title: p.title, rate: rate }],
-              preset_count: 1,
-              is_in_master: !!masterMatch,
-              master_id: masterMatch ? masterMatch.id : null,
-              master_rate: masterMatch ? masterMatch.default_rate : null,
-              master_category: masterMatch ? masterMatch.category : null,
-              updated_at: p.updated_at
-            });
-          } else {
-            const existing = customMap.get(key);
-            if (!existing.presets.some(pr => pr.id === p.id)) {
-              existing.presets.push({ id: p.id, title: p.title, rate: rate });
-              existing.preset_count = existing.presets.length;
-            }
-            if ((!existing.rate || existing.rate === 0) && rate > 0) {
-              existing.rate = rate;
-            }
-          }
+          customMap.set(key, {
+            id: cm.id,
+            name: rawName,
+            unit: cm.unit || 'SQFT',
+            rate: parseFloat(cm.rate) || 0,
+            presets: [],
+            preset_count: 0,
+            is_direct: true,
+            is_in_master: !!masterMatch,
+            master_id: masterMatch ? masterMatch.id : null,
+            master_rate: masterMatch ? masterMatch.default_rate : null,
+            master_category: masterMatch ? masterMatch.category : null,
+            updated_at: cm.created_at
+          });
         });
-      });
 
-      const list = Array.from(customMap.values()).sort((a, b) => {
-        if (b.preset_count !== a.preset_count) return b.preset_count - a.preset_count;
-        return a.name.localeCompare(b.name);
-      });
+        (presetRows || []).forEach(p => {
+          let items = [];
+          try {
+            items = JSON.parse(p.material_items || '[]');
+          } catch (e) {
+            items = [];
+          }
 
-      res.json(list);
+          items.forEach(m => {
+            const rawName = (m.name || '').trim();
+            if (!rawName) return;
+            const key = rawName.toLowerCase();
+            const rate = parseFloat(m.rate) || 0;
+            const unit = m.unit || 'SQFT';
+
+            if (!customMap.has(key)) {
+              const masterMatch = masterMap.get(key);
+              customMap.set(key, {
+                name: rawName,
+                unit: unit,
+                rate: rate,
+                presets: [{ id: p.id, title: p.title, rate: rate }],
+                preset_count: 1,
+                is_direct: false,
+                is_in_master: !!masterMatch,
+                master_id: masterMatch ? masterMatch.id : null,
+                master_rate: masterMatch ? masterMatch.default_rate : null,
+                master_category: masterMatch ? masterMatch.category : null,
+                updated_at: p.updated_at
+              });
+            } else {
+              const existing = customMap.get(key);
+              if (!existing.presets.some(pr => pr.id === p.id)) {
+                existing.presets.push({ id: p.id, title: p.title, rate: rate });
+                existing.preset_count = existing.presets.length;
+              }
+              if ((!existing.rate || existing.rate === 0) && rate > 0) {
+                existing.rate = rate;
+              }
+            }
+          });
+        });
+
+        const list = Array.from(customMap.values()).sort((a, b) => {
+          if (b.preset_count !== a.preset_count) return b.preset_count - a.preset_count;
+          return a.name.localeCompare(b.name);
+        });
+
+        res.json(list);
+      });
     });
+  });
+});
+
+// POST ADD DIRECT CUSTOM MATERIAL
+router.post('/custom', (req, res) => {
+  const { name, unit, rate, category } = req.body;
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: 'Material Name is required.' });
+  }
+
+  const matName = name.trim();
+  const matUnit = (unit || 'SQFT').trim();
+  const matRate = rate !== undefined && rate !== '' ? parseFloat(rate) : 0;
+  const matCat = (category || 'Custom / Preset').trim();
+
+  const query = `
+    INSERT INTO custom_materials (name, unit, rate, category)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(name) DO UPDATE SET unit = excluded.unit, rate = excluded.rate, category = excluded.category
+  `;
+  db.run(query, [matName, matUnit, matRate, matCat], function(err) {
+    if (err) {
+      db.run(`INSERT OR REPLACE INTO custom_materials (name, unit, rate, category) VALUES (?, ?, ?, ?)`,
+        [matName, matUnit, matRate, matCat],
+        function(err2) {
+          if (err2) return res.status(500).json({ error: err2.message });
+          res.json({ id: this.lastID, name: matName, unit: matUnit, rate: matRate, category: matCat, success: true });
+        }
+      );
+      return;
+    }
+    res.json({ id: this.lastID, name: matName, unit: matUnit, rate: matRate, category: matCat, success: true });
+  });
+});
+
+// DELETE CUSTOM MATERIAL
+router.delete('/custom', (req, res) => {
+  const { name, id } = req.body;
+  if (!name && !id) return res.status(400).json({ error: 'Material name or id is required.' });
+
+  const query = id ? "DELETE FROM custom_materials WHERE id = ?" : "DELETE FROM custom_materials WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))";
+  const param = id ? id : (name || '').trim();
+
+  db.run(query, [param], function(err) {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json({ success: true, message: `Deleted custom material.` });
   });
 });
 

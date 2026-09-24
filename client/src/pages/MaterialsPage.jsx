@@ -75,6 +75,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [customFilterMaster, setCustomFilterMaster] = useState('ALL'); // 'ALL' | 'IN_MASTER' | 'NOT_IN_MASTER'
   const [expandedPresetsName, setExpandedPresetsName] = useState(null);
   const [customActionMsg, setCustomActionMsg] = useState('');
+  const [inlineCustomForm, setInlineCustomForm] = useState({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
+  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
+  const [newCustomModalForm, setNewCustomModalForm] = useState({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
 
   // Structure & Frame Materials State (Square Pipes & Frame Profiles)
   const [structureMaterials, setStructureMaterials] = useState([]);
@@ -85,6 +88,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [structureEditForm, setStructureEditForm] = useState({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
   const [showAddStructureModal, setShowAddStructureModal] = useState(false);
   const [newStructureForm, setNewStructureForm] = useState({ sl_no: '', item: '', unit: '14 Gauge', kg: '', rate: '' });
+  const [inlineStructureForm, setInlineStructureForm] = useState({ item: '', unit: '14 Gauge', kg: '', rate: '' });
   const [structureActionMsg, setStructureActionMsg] = useState('');
 
   const fetchMaterials = async () => {
@@ -801,6 +805,74 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     } catch (err) {
       console.error('Add structure material error:', err);
       alert(err.response?.data?.error || 'Failed to add structure material.');
+    }
+  };
+
+  const handleInlineAddStructure = async (e) => {
+    e.preventDefault();
+    if (!inlineStructureForm.item.trim()) {
+      alert('Pipe specification is required.');
+      return;
+    }
+    try {
+      await axios.post('/api/materials/structure', inlineStructureForm);
+      setStructureActionMsg(`✅ Added "${inlineStructureForm.item}" to Structure & Frame Materials.`);
+      setInlineStructureForm({ item: '', unit: '14 Gauge', kg: '', rate: '' });
+      fetchStructureMaterials();
+      setTimeout(() => setStructureActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Add inline structure material error:', err);
+      alert(err.response?.data?.error || 'Failed to add structure profile.');
+    }
+  };
+
+  const handleInlineAddCustomMaterial = async (e) => {
+    e.preventDefault();
+    if (!inlineCustomForm.name.trim()) {
+      alert('Custom material name is required.');
+      return;
+    }
+    try {
+      await axios.post('/api/materials/custom', inlineCustomForm);
+      setCustomActionMsg(`✅ Added "${inlineCustomForm.name}" to Custom Materials.`);
+      setInlineCustomForm({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
+      fetchCustomMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Add custom material error:', err);
+      alert(err.response?.data?.error || 'Failed to add custom material.');
+    }
+  };
+
+  const handleAddCustomModal = async (e) => {
+    e.preventDefault();
+    if (!newCustomModalForm.name.trim()) {
+      alert('Custom material name is required.');
+      return;
+    }
+    try {
+      await axios.post('/api/materials/custom', newCustomModalForm);
+      setCustomActionMsg(`✅ Added "${newCustomModalForm.name}" to Custom Materials.`);
+      setShowAddCustomModal(false);
+      setNewCustomModalForm({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
+      fetchCustomMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Add custom material modal error:', err);
+      alert(err.response?.data?.error || 'Failed to add custom material.');
+    }
+  };
+
+  const handleDeleteCustomMaterial = async (item) => {
+    if (!window.confirm(`Delete custom material "${item.name}"?`)) return;
+    try {
+      await axios.delete('/api/materials/custom', { data: { name: item.name, id: item.id } });
+      setCustomActionMsg(`✅ Deleted "${item.name}".`);
+      fetchCustomMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Delete custom material error:', err);
+      alert(err.response?.data?.error || 'Failed to delete custom material.');
     }
   };
 
@@ -1687,6 +1759,76 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
           )}
 
+          {/* Quick-Add Structure & Frame Profile Inline Form */}
+          <div className="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
+            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <span>Add Structure & Frame Profile / MS Pipe</span>
+            </h3>
+
+            <form onSubmit={handleInlineAddStructure} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
+              <div className="md:col-span-2">
+                <input
+                  type="text"
+                  required
+                  value={inlineStructureForm.item}
+                  onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, item: e.target.value })}
+                  placeholder='Pipe Specification (e.g. Squire Pipe 2" x 2")'
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <select
+                  value={inlineStructureForm.unit}
+                  onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, unit: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  <option value="14 Gauge">14 Gauge</option>
+                  <option value="16 Gauge">16 Gauge</option>
+                  <option value="18 Gauge">18 Gauge</option>
+                  <option value="12 Gauge">12 Gauge</option>
+                  <option value="20 Gauge">20 Gauge</option>
+                  <option value="PCS">PCS</option>
+                  <option value="Kg">Kg</option>
+                  <option value="RFT">RFT</option>
+                </select>
+              </div>
+
+              <div>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={inlineStructureForm.kg}
+                  onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, kg: e.target.value })}
+                  placeholder="KG (Weight, e.g. 14.5)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold text-emerald-600 focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={inlineStructureForm.rate}
+                  onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, rate: e.target.value })}
+                  placeholder="Rate (₹, e.g. 85)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-teal-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Profile</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
@@ -1972,14 +2114,25 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               </div>
             </div>
 
-            <button
-              onClick={fetchCustomMaterials}
-              disabled={customLoading}
-              className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${customLoading ? 'animate-spin' : ''}`} />
-              <span>{customLoading ? 'Syncing...' : 'Sync Presets'}</span>
-            </button>
+            <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowAddCustomModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-md shadow-amber-500/20 flex items-center gap-1.5 transition cursor-pointer hover:scale-[1.02] active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Custom Material</span>
+              </button>
+
+              <button
+                onClick={fetchCustomMaterials}
+                disabled={customLoading}
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${customLoading ? 'animate-spin' : ''}`} />
+                <span>{customLoading ? 'Syncing...' : 'Sync Presets'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Feedback Message */}
@@ -1991,6 +2144,60 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               </button>
             </div>
           )}
+
+          {/* Quick-Add Custom Material Inline Form */}
+          <div className="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
+            <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+              <Plus className="w-4 h-4 text-amber-500" />
+              <span>Add New Custom / Preset Material</span>
+            </h3>
+
+            <form onSubmit={handleInlineAddCustomMaterial} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="md:col-span-2">
+                <input
+                  type="text"
+                  required
+                  value={inlineCustomForm.name}
+                  onChange={(e) => setInlineCustomForm({ ...inlineCustomForm, name: e.target.value })}
+                  placeholder="Custom Material Title / Specification Name"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <select
+                  value={inlineCustomForm.unit}
+                  onChange={(e) => setInlineCustomForm({ ...inlineCustomForm, unit: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {standardUnitOptions.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={inlineCustomForm.rate}
+                  onChange={(e) => setInlineCustomForm({ ...inlineCustomForm, rate: e.target.value })}
+                  placeholder="Default Rate (₹)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 transition flex items-center justify-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Custom Item</span>
+                </button>
+              </div>
+            </form>
+          </div>
 
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2127,7 +2334,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               {item.name}
                             </div>
                             <div className="text-[11px] text-slate-400 mt-0.5">
-                              Configured across {item.preset_count} preset template{item.preset_count > 1 ? 's' : ''}
+                              {item.preset_count > 0 ? (
+                                `Configured across ${item.preset_count} preset template${item.preset_count > 1 ? 's' : ''}`
+                              ) : (
+                                <span className="text-amber-600 dark:text-amber-400 font-semibold">Custom Material</span>
+                              )}
                             </div>
                           </td>
 
@@ -2183,26 +2394,30 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                           </td>
 
                           <td className="p-3.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {displayedPresets.map(p => (
-                                <span
-                                  key={p.id}
-                                  className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600"
-                                  title={`Preset #${p.id}: ${p.title}`}
-                                >
-                                  #{p.id} {p.title}
-                                </span>
-                              ))}
+                            {item.presets && item.presets.length > 0 ? (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {displayedPresets.map(p => (
+                                  <span
+                                    key={p.id}
+                                    className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600"
+                                    title={`Preset #${p.id}: ${p.title}`}
+                                  >
+                                    #{p.id} {p.title}
+                                  </span>
+                                ))}
 
-                              {item.presets.length > 3 && (
-                                <button
-                                  onClick={() => setExpandedPresetsName(isExpanded ? null : item.name)}
-                                  className="px-1.5 py-0.5 rounded text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
-                                >
-                                  {isExpanded ? 'Show less' : `+${item.presets.length - 3} more`}
-                                </button>
-                              )}
-                            </div>
+                                {item.presets.length > 3 && (
+                                  <button
+                                    onClick={() => setExpandedPresetsName(isExpanded ? null : item.name)}
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                                  >
+                                    {isExpanded ? 'Show less' : `+${item.presets.length - 3} more`}
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 text-[11px] italic">Direct Custom Material</span>
+                            )}
                           </td>
 
                           <td className="p-3.5 text-center">
@@ -2243,7 +2458,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               {!item.is_in_master ? (
                                 <button
                                   onClick={() => handleAddToMaster(item)}
-                                  className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[10px] shadow-sm transition flex items-center gap-1"
+                                  className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[10px] shadow-sm transition flex items-center gap-1 cursor-pointer"
                                   title="Add to Master Materials Catalog"
                                 >
                                   <Plus className="w-3 h-3" />
@@ -2252,11 +2467,22 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               ) : (
                                 <button
                                   onClick={() => handleMakePresetOnly(item)}
-                                  className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold text-[10px] transition flex items-center gap-1"
+                                  className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold text-[10px] transition flex items-center gap-1 cursor-pointer"
                                   title="Change to Preset Only (remove from Master Catalog)"
                                 >
                                   <Sparkles className="w-3 h-3 text-amber-500" />
                                   <span>Preset Only</span>
+                                </button>
+                              )}
+
+                              {item.is_direct && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCustomMaterial(item)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                                  title="Delete Custom Material"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
                             </div>
@@ -2864,6 +3090,102 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition"
                 >
                   Add Profile
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Add Custom Material Modal */}
+      {showAddCustomModal && createPortal(
+        <div
+          className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddCustomModal(false);
+          }}
+        >
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 relative space-y-4">
+            <button
+              type="button"
+              onClick={() => setShowAddCustomModal(false)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-300 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="p-3 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                <Layers className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white">
+                  Add Custom Material
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  New custom material specification & default rate
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAddCustomModal} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Material Title / Specification Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newCustomModalForm.name}
+                  onChange={(e) => setNewCustomModalForm({ ...newCustomModalForm, name: e.target.value })}
+                  placeholder="e.g. 3M Reflective Vinyl Sheet"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Unit Specification *
+                </label>
+                <select
+                  value={newCustomModalForm.unit}
+                  onChange={(e) => setNewCustomModalForm({ ...newCustomModalForm, unit: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
+                >
+                  {standardUnitOptions.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Default Preset Rate (₹)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={newCustomModalForm.rate}
+                  onChange={(e) => setNewCustomModalForm({ ...newCustomModalForm, rate: e.target.value })}
+                  placeholder="e.g. 150"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddCustomModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 transition cursor-pointer hover:scale-[1.02] active:scale-95"
+                >
+                  Add Custom Material
                 </button>
               </div>
             </form>

@@ -71,6 +71,18 @@ db.serialize(() => {
     )
   `);
 
+  // Create Custom Materials Table (Direct & Preset Custom Materials)
+  db.run(`
+    CREATE TABLE IF NOT EXISTS custom_materials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      unit TEXT NOT NULL,
+      rate REAL DEFAULT 0,
+      category TEXT DEFAULT 'Custom / Preset',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
   // Create Custom Dropdowns & Variant Groups Table
   db.run(`
     CREATE TABLE IF NOT EXISTS custom_dropdowns (
