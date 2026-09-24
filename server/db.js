@@ -140,14 +140,14 @@ db.serialize(() => {
             target_section: 'all',
             badge_color: 'cyan',
             options: JSON.stringify([
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip White 14000 K - 9W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 65 },
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip White 12000 K - 10.08 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 65 },
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip Warm 3200K - 5.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 65 },
-              { group: 'LED Rolls (5 Mtr)', name: 'LED Strip White & Warm', specs: '5 mtr', unit: '5 mtr', qty: 1, rate: 280 },
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip Red 5.4W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 },
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip Green 5.4 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 },
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip Blue 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 },
-              { group: 'LED Strip (Per Metre)', name: 'LED Strip Yellow 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 75 }
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip White 14000 K - 9W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 55 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip White 12000 K - 10.08 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 55 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Warm 3200K - 5.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 55 },
+              { group: 'LED Rolls (5 Mtr)', name: 'LED Strip White & Warm', specs: '5 mtr', unit: '5 mtr', qty: 1, rate: 237 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Red 5.4W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 64 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Green 5.4 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 64 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Blue 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 64 },
+              { group: 'LED Strip (Per Metre)', name: 'LED Strip Yellow 6.48 W', specs: 'Mtr', unit: 'Mtr', qty: 1, rate: 64 }
             ])
           }
         ];

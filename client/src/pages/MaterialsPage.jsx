@@ -270,14 +270,14 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     } else if (templateType === 'led_modules' || templateType === 'led_strips') {
       name = 'LED Strips';
       sampleOptions = [
-        { group: 'White Series', name: 'LED Strip White 14000 K - 9W', specs: '14000K - 9W', unit: 'MTR', qty: 1, rate: 65 },
-        { group: 'White Series', name: 'LED Strip White 12000 K - 10.08 W', specs: '12000K - 10.08W', unit: 'MTR', qty: 1, rate: 65 },
-        { group: 'Warm Series', name: 'LED Strip Warm 3200K - 5.48 W', specs: '3200K - 5.48W', unit: 'MTR', qty: 1, rate: 65 },
-        { group: 'Dual Series', name: 'LED Strip White & Warm', specs: 'White & Warm', unit: '5 MTR', qty: 1, rate: 280 },
-        { group: 'Color Series', name: 'LED Strip Red 5.4W', specs: 'Red 5.4W', unit: 'MTR', qty: 1, rate: 75 },
-        { group: 'Color Series', name: 'LED Strip Green 5.4 W', specs: 'Green 5.4W', unit: 'MTR', qty: 1, rate: 75 },
-        { group: 'Color Series', name: 'LED Strip Blue 6.48 W', specs: 'Blue 6.48W', unit: 'MTR', qty: 1, rate: 75 },
-        { group: 'Color Series', name: 'LED Strip Yellow 6.48 W', specs: 'Yellow 6.48W', unit: 'MTR', qty: 1, rate: 75 }
+        { group: 'White Series', name: 'LED Strip White 14000 K - 9W', specs: '14000K - 9W', unit: 'MTR', qty: 1, rate: 55 },
+        { group: 'White Series', name: 'LED Strip White 12000 K - 10.08 W', specs: '12000K - 10.08W', unit: 'MTR', qty: 1, rate: 55 },
+        { group: 'Warm Series', name: 'LED Strip Warm 3200K - 5.48 W', specs: '3200K - 5.48W', unit: 'MTR', qty: 1, rate: 55 },
+        { group: 'Dual Series', name: 'LED Strip White & Warm', specs: 'White & Warm', unit: '5 MTR', qty: 1, rate: 237 },
+        { group: 'Color Series', name: 'LED Strip Red 5.4W', specs: 'Red 5.4W', unit: 'MTR', qty: 1, rate: 64 },
+        { group: 'Color Series', name: 'LED Strip Green 5.4 W', specs: 'Green 5.4W', unit: 'MTR', qty: 1, rate: 64 },
+        { group: 'Color Series', name: 'LED Strip Blue 6.48 W', specs: 'Blue 6.48W', unit: 'MTR', qty: 1, rate: 64 },
+        { group: 'Color Series', name: 'LED Strip Yellow 6.48 W', specs: 'Yellow 6.48W', unit: 'MTR', qty: 1, rate: 64 }
       ];
     } else if (templateType === 'acrylic_sheets') {
       name = 'Cast & Extruded Acrylic Sheets';

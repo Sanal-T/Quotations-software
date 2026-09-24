@@ -320,8 +320,8 @@ export default function PresetsPage() {
           dim_unit: 'in',
           sqft: 1,
           unit: 'MTR',
-          rate: 65,
-          total: 65
+          rate: 55,
+          total: 55
         }
       ]
     }));

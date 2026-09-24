@@ -303,8 +303,8 @@ export default function Step1Designer({
       dim_unit: 'in',
       sqft: 1,
       unit: 'MTR',
-      rate: 65,
-      total: 65
+      rate: 55,
+      total: 55
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
