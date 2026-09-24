@@ -341,61 +341,7 @@ export default function Step2Manager({
       (o.specs && item.description && o.specs.toLowerCase() === item.description.toLowerCase())
     );
 
-    if (matchedDropdown.dropdown_mode !== 'single') {
-      // 2-Tier Cascading Multi-Section Dropdown
-      const allGroups = [...new Set(optionsList.map(o => o.group || 'Standard Options'))];
-      const selectedGroup = matchedOpt?.group || allGroups[0] || '';
-      const filteredOptions = optionsList.filter(o => (o.group || 'Standard Options') === selectedGroup);
-
-      return (
-        <div className={`mt-1.5 p-1.5 rounded-xl border ${colorStyles.box} space-y-1`}>
-          {/* Sub-Section 1 */}
-          <div className="flex items-center gap-1.5">
-            <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0 w-24 truncate`} title={matchedDropdown.tier1_label || 'Sub-Section 1'}>
-              {matchedDropdown.tier1_label || 'Section 1:'}
-            </span>
-            <select
-              value={selectedGroup}
-              onChange={(e) => {
-                const newGrp = e.target.value;
-                const firstOpt = optionsList.find(o => (o.group || 'Standard Options') === newGrp);
-                if (firstOpt) handleSelectOption(firstOpt);
-              }}
-              className={`w-full text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
-            >
-              {allGroups.map((g, gIdx) => (
-                <option key={gIdx} value={g}>{g}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Sub-Section 2 */}
-          <div className="flex items-center gap-1.5">
-            <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0 w-24 truncate`} title={matchedDropdown.tier2_label || 'Sub-Section 2'}>
-              {matchedDropdown.tier2_label || 'Section 2:'}
-            </span>
-            <select
-              value={matchedOpt ? matchedOpt.name : ''}
-              onChange={(e) => {
-                const selName = e.target.value;
-                const opt = optionsList.find(o => o.name === selName && (o.group || 'Standard Options') === selectedGroup) || optionsList.find(o => o.name === selName);
-                if (opt) handleSelectOption(opt);
-              }}
-              className={`w-full text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
-            >
-              <option value="">-- Select {matchedDropdown.tier2_label || 'Option'} --</option>
-              {filteredOptions.map((p, pIdx) => (
-                <option key={pIdx} value={p.name}>
-                  {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      );
-    }
-
-    // Single Sub-Dropdown with Optgroups
+    // Group options by their Sub-Section / Optgroup Header (e.g. Squire Pipe 1/2", Squire Pipe 3/4", etc.)
     const groupedOptions = {};
     optionsList.forEach(o => {
       const grp = o.group || 'Standard Options';

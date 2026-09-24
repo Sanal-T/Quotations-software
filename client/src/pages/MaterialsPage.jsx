@@ -2429,75 +2429,35 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
                           <span className={`flex items-center gap-1.5 font-bold ${theme.label}`}>
                             <Eye className="w-3.5 h-3.5" />
-                            <span>Live Quotation Simulation</span>
+                            <span>Live Dropdown Simulation</span>
                             <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                              {d.dropdown_mode === 'single' ? 'Single Sub-Dropdown' : 'Cascading (2 Sub-Sections)'}
+                              {groups.length} Sub-Sections ({optionsList.length} Items)
                             </span>
                           </span>
                           <span className="text-[10px] text-slate-400">Step 2 UI Simulation</span>
                         </div>
 
-                        {/* If Cascading Mode: Render 2 sub-sections */}
-                        {d.dropdown_mode !== 'single' ? (
-                          <div className="space-y-1.5">
-                            <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
-                              <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
-                                {d.tier1_label || 'Section 1:'}
-                              </span>
-                              <select
-                                defaultValue=""
-                                className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
-                              >
-                                <option value="">-- All {d.tier1_label || 'Groups'} ({groups.length}) --</option>
-                                {groups.map(grp => (
-                                  <option key={grp} value={grp}>{grp}</option>
+                        {/* Grouped Sub-Sections (Optgroups) Dropdown */}
+                        <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
+                          <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
+                            {d.label || 'Model:'}
+                          </span>
+                          <select
+                            defaultValue=""
+                            className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
+                          >
+                            <option value="">-- Select {d.label || 'Option'} --</option>
+                            {Object.entries(groupedOptions).map(([grpName, items]) => (
+                              <optgroup key={grpName} label={grpName}>
+                                {items.map((opt, oIdx) => (
+                                  <option key={oIdx} value={opt.name}>
+                                    {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
+                                  </option>
                                 ))}
-                              </select>
-                            </div>
-                            <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
-                              <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
-                                {d.tier2_label || 'Section 2:'}
-                              </span>
-                              <select
-                                defaultValue=""
-                                className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
-                              >
-                                <option value="">-- Select {d.tier2_label || 'Option'} ({optionsList.length}) --</option>
-                                {Object.entries(groupedOptions).map(([grpName, items]) => (
-                                  <optgroup key={grpName} label={grpName}>
-                                    {items.map((opt, oIdx) => (
-                                      <option key={oIdx} value={opt.name}>
-                                        {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                ))}
-                              </select>
-                            </div>
-                          </div>
-                        ) : (
-                          /* If Single Mode: Render Single Dropdown */
-                          <div className={`flex items-center gap-1.5 p-1.5 rounded-lg border ${theme.box}`}>
-                            <span className={`text-[10px] font-bold shrink-0 ${theme.label}`}>
-                              {d.label || 'Model:'}
-                            </span>
-                            <select
-                              defaultValue=""
-                              className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 focus:outline-none focus:ring-1 cursor-pointer ${theme.select}`}
-                            >
-                              <option value="">-- Select {d.name} Option --</option>
-                              {Object.entries(groupedOptions).map(([grpName, items]) => (
-                                <optgroup key={grpName} label={grpName}>
-                                  {items.map((opt, oIdx) => (
-                                    <option key={oIdx} value={opt.name}>
-                                      {opt.name} {opt.specs ? `(${opt.specs})` : ''} {opt.rate > 0 ? `(₹${opt.rate})` : ''}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              ))}
-                            </select>
-                          </div>
-                        )}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </div>
 
                         {/* Sample Options Pill Summary */}
                         <div className="flex items-center gap-1.5 flex-wrap pt-1">
@@ -2980,54 +2940,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 </div>
               </div>
 
-              {/* Dropdown Mode / Architecture Selector */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setDropdownForm({ ...dropdownForm, dropdown_mode: 'cascading' })}
-                  className={`p-3.5 rounded-2xl border text-left flex items-start gap-3 transition cursor-pointer ${
-                    dropdownForm.dropdown_mode !== 'single'
-                      ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 ring-2 ring-indigo-500/20 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <div className={`p-2 rounded-xl ${dropdownForm.dropdown_mode !== 'single' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
-                    <Layers className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-black text-slate-900 dark:text-white">Cascading Multi-Section (2 Sub-Sections)</span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500 text-white">Recommended</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Sub-Section 1 (e.g. <b>Gauge / Brand</b>) dynamically filters Sub-Section 2 (e.g. <b>Pipe Size / Model</b>).
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDropdownForm({ ...dropdownForm, dropdown_mode: 'single' })}
-                  className={`p-3.5 rounded-2xl border text-left flex items-start gap-3 transition cursor-pointer ${
-                    dropdownForm.dropdown_mode === 'single'
-                      ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 ring-2 ring-indigo-500/20 shadow-sm'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <div className={`p-2 rounded-xl ${dropdownForm.dropdown_mode === 'single' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
-                    <Sliders className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-black text-slate-900 dark:text-white">Single Sub-Dropdown (1 Section)</span>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Standard single sub-dropdown with optional optgroups.
-                    </p>
-                  </div>
-                </button>
-              </div>
 
               {/* Basic Details Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     Dropdown Name *
@@ -3043,12 +2958,24 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         ...prev,
                         name: newName,
                         trigger_keywords: (!prev.trigger_keywords || prev.trigger_keywords === autoDetectDropdownSettings(prev.name).keywords) ? auto.keywords : prev.trigger_keywords,
-                        tier1_label: (!prev.tier1_label || prev.tier1_label === 'Gauge / Series:' || prev.tier1_label === 'Group / Series:') ? auto.tier1 : prev.tier1_label,
-                        tier2_label: (!prev.tier2_label || prev.tier2_label === 'Pipe Size / Model:' || prev.tier2_label === 'Model / Size:') ? auto.tier2 : prev.tier2_label,
+                        label: (!prev.label || prev.label === 'Model:') ? auto.label : prev.label,
                         badge_color: prev.badge_color === 'indigo' ? auto.badgeColor : prev.badge_color
                       }));
                     }}
                     placeholder="e.g. MS Squire Pipes & Profiles, Power Supplies, Samsung LED Modules"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Sub-Dropdown Label
+                  </label>
+                  <input
+                    type="text"
+                    value={dropdownForm.label}
+                    onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
+                    placeholder="e.g. Profile:, Model:, Option:"
                     className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
                   />
                 </div>
@@ -3068,50 +2995,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   </select>
                 </div>
 
-                {dropdownForm.dropdown_mode !== 'single' ? (
-                  <>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Sub-Section 1 Label (Tier 1)
-                      </label>
-                      <input
-                        type="text"
-                        value={dropdownForm.tier1_label}
-                        onChange={(e) => setDropdownForm({ ...dropdownForm, tier1_label: e.target.value })}
-                        placeholder="e.g. Gauge:, Brand:, Type:"
-                        className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Sub-Section 2 Label (Tier 2)
-                      </label>
-                      <input
-                        type="text"
-                        value={dropdownForm.tier2_label}
-                        onChange={(e) => setDropdownForm({ ...dropdownForm, tier2_label: e.target.value })}
-                        placeholder="e.g. Pipe Size:, Model:, Wattage:"
-                        className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      Sub-Dropdown Label
-                    </label>
-                    <input
-                      type="text"
-                      value={dropdownForm.label}
-                      onChange={(e) => setDropdownForm({ ...dropdownForm, label: e.target.value })}
-                      placeholder="e.g. Model:, Option:, Type:"
-                      className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-indigo-500 outline-none"
-                    />
-                  </div>
-                )}
-
-                <div className={dropdownForm.dropdown_mode === 'single' ? 'md:col-span-2' : ''}>
+                <div className="md:col-span-4">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                     Badge Theme Color
                   </label>
@@ -3190,9 +3074,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                       <span>Dropdown Options & Variants ({dropdownForm.options.length})</span>
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      {dropdownForm.dropdown_mode !== 'single'
-                        ? `Sub-Section 1 (${dropdownForm.tier1_label || 'Gauge / Series'}) groups and filters Sub-Section 2 (${dropdownForm.tier2_label || 'Pipe Size / Model'}).`
-                        : 'Options with the same category group will be displayed under that optgroup header.'}
+                      Options sharing the same Sub-Section (Optgroup Header) are grouped under that header in quotation dropdowns.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -3233,15 +3115,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
                         <th className="p-3 w-10 text-center">#</th>
-                        <th className="p-3 min-w-[180px]">
-                          {dropdownForm.dropdown_mode !== 'single'
-                            ? `Sub-Section 1 (${dropdownForm.tier1_label ? dropdownForm.tier1_label.replace(':', '') : 'Gauge / Series'})`
-                            : 'Category / Group (Optgroup)'}
+                        <th className="p-3 min-w-[200px]">
+                          Sub-Section / Group (Optgroup Header)
                         </th>
                         <th className="p-3 min-w-[220px]">
-                          {dropdownForm.dropdown_mode !== 'single'
-                            ? `Sub-Section 2 (${dropdownForm.tier2_label ? dropdownForm.tier2_label.replace(':', '') : 'Pipe Size / Model'}) *`
-                            : 'Item / Variant Name *'}
+                          Item / Variant Name *
                         </th>
                         <th className="p-3 min-w-[180px]">Specs / Description</th>
                         <th className="p-3 w-28 text-center">Unit</th>
