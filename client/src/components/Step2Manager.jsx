@@ -38,7 +38,7 @@ import SearchableSelect from './SearchableSelect';
 import UndoRedoButtons from './UndoRedoButtons';
 import PresetSelector from './PresetSelector';
 import ProductTabs from './ProductTabs';
-import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit } from '../utils/unitUtils';
+import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS } from '../utils/unitUtils';
 import { PRESET_CATEGORIES } from '../utils/presetUtils';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
