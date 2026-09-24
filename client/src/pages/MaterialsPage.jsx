@@ -231,19 +231,24 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     if (templateType === 'squire_pipes') {
       name = 'MS Squire Pipes & Frame Profiles';
-      const structureOpts = (structureMaterials || []).slice(0, 12).map(s => ({
-        group: s.unit ? s.unit : '14 Gauge',
-        name: s.item || 'Squire Pipe 1" x 1"',
-        specs: `${s.unit || '14 Gauge'} • Default ${s.kg ? s.kg : 7.2} Kg`,
+      const structureOpts = (structureMaterials || []).map(s => ({
+        group: s.item || 'Squire Pipe',
+        name: `${s.item || 'Squire Pipe'} - ${s.unit || '14 Gauge'}${s.kg ? ` (${s.kg} KG)` : ''}`,
+        specs: `${s.unit || '14 Gauge'} (${s.kg ? `${s.kg} KG` : '7.2 KG'})`,
         unit: 'Kg',
         qty: s.kg ? parseFloat(s.kg) : 7.2,
         rate: s.rate !== undefined && s.rate !== null && s.rate !== '' ? s.rate : 85
       }));
       sampleOptions = structureOpts.length > 0 ? structureOpts : [
-        { group: '14 Gauge', name: 'Squire Pipe 1" x 1"', specs: '14 Gauge • 7.2 Kg', unit: 'Kg', qty: 7.2, rate: 85 },
-        { group: '14 Gauge', name: 'Squire Pipe 1.5" x 1.5"', specs: '14 Gauge • 11.0 Kg', unit: 'Kg', qty: 11, rate: 85 },
-        { group: '16 Gauge', name: 'Squire Pipe 1" x 1"', specs: '16 Gauge • 5.5 Kg', unit: 'Kg', qty: 5.5, rate: 88 },
-        { group: '16 Gauge', name: 'Squire Pipe 1.5" x 1.5"', specs: '16 Gauge • 8.5 Kg', unit: 'Kg', qty: 8.5, rate: 88 }
+        { group: 'Squire Pipe 1/2"', name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', specs: '14 Gauge (5.5 KG)', unit: 'Kg', qty: 5.5, rate: 85 },
+        { group: 'Squire Pipe 1/2"', name: 'Squire Pipe 1/2" - 16 Gauge (4.0 KG)', specs: '16 Gauge (4.0 KG)', unit: 'Kg', qty: 4.0, rate: 85 },
+        { group: 'Squire Pipe 1/2"', name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', specs: '18 Gauge (3.2 KG)', unit: 'Kg', qty: 3.2, rate: 85 },
+        { group: 'Squire Pipe 3/4"', name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', specs: '14 Gauge (7.2 KG)', unit: 'Kg', qty: 7.2, rate: 85 },
+        { group: 'Squire Pipe 3/4"', name: 'Squire Pipe 3/4" - 16 Gauge (5.0 KG)', specs: '16 Gauge (5.0 KG)', unit: 'Kg', qty: 5.0, rate: 85 },
+        { group: 'Squire Pipe 3/4"', name: 'Squire Pipe 3/4" - 18 Gauge (4.0 KG)', specs: '18 Gauge (4.0 KG)', unit: 'Kg', qty: 4.0, rate: 85 },
+        { group: 'Squire Pipe 1"', name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', specs: '14 Gauge (7.2 KG)', unit: 'Kg', qty: 7.2, rate: 85 },
+        { group: 'Squire Pipe 1"', name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', specs: '16 Gauge (6.3 KG)', unit: 'Kg', qty: 6.3, rate: 85 },
+        { group: 'Squire Pipe 1"', name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', specs: '18 Gauge (5.5 KG)', unit: 'Kg', qty: 5.5, rate: 85 }
       ];
     } else if (templateType === 'power_supplies') {
       name = 'Power Supplies';
@@ -437,19 +442,22 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     // 1. Structure & Frame materials (Square pipes & profiles)
     (structureMaterials || []).forEach(s => {
+      const fullName = `${s.item || 'Squire Pipe'} - ${s.unit || '14 Gauge'}${s.kg ? ` (${s.kg} KG)` : ''}`;
       list.push({
         uniqueKey: `structure-${s.id}`,
         id: s.id,
-        name: s.item || '',
-        category: s.unit ? `Structure (${s.unit})` : 'Structure & Frame',
+        name: fullName,
+        rawItem: s.item || 'Squire Pipe',
+        gauge: s.unit || '14 Gauge',
+        category: s.item || 'Squire Pipe',
         unit: 'Kg',
         rate: s.rate !== undefined && s.rate !== null ? s.rate : 0,
         qty: s.kg ? parseFloat(s.kg) : 7.2,
-        specs: `${s.unit || '14 Gauge'} • Default ${s.kg ? s.kg : 7.2} Kg`,
+        specs: `${s.unit || '14 Gauge'} (${s.kg ? `${s.kg} KG` : '7.2 KG'})`,
         source: 'Structure & Frame',
         sourceType: 'STRUCTURE'
       });
-      seenNames.add((s.item || '').toLowerCase());
+      seenNames.add(fullName.toLowerCase());
     });
 
     // 2. Master catalog materials
