@@ -604,6 +604,20 @@ export default function Step2Manager({
     updateQuoteData({ material_items: updatedItems });
   };
 
+  const scrollToLastMaterialRow = (andFocus = false) => {
+    setTimeout(() => {
+      const rows = containerRef.current?.querySelectorAll('tbody tr');
+      if (rows && rows.length > 0) {
+        const lastRow = rows[rows.length - 1];
+        lastRow?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (andFocus) {
+          const trigger = lastRow?.querySelector('button[data-enter-nav="true"]') || lastRow?.querySelector('input, select');
+          trigger?.focus();
+        }
+      }
+    }, 80);
+  };
+
   const handleAddMaterialRow = () => {
     const newItem = {
       id: Date.now(),
@@ -618,6 +632,7 @@ export default function Step2Manager({
       total: 0
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToLastMaterialRow(true);
   };
 
   const handleAddPowerSupplyRow = () => {
@@ -635,6 +650,7 @@ export default function Step2Manager({
       total: 0
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToLastMaterialRow(false);
   };
 
   const handleAddLedRow = () => {
@@ -665,6 +681,7 @@ export default function Step2Manager({
       custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToLastMaterialRow(false);
   };
 
   const handleAddVinylRow = () => {
@@ -695,10 +712,10 @@ export default function Step2Manager({
       custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToLastMaterialRow(false);
   };
 
   const handleTableLastField = () => {
-    shouldFocusNewRowRef.current = true;
     handleAddMaterialRow();
   };
 
@@ -1610,7 +1627,7 @@ export default function Step2Manager({
           </div>
         </div>
 
-        <div className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
+        <div ref={containerRef} className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-purple-100 dark:bg-slate-950/90 text-purple-950 dark:text-purple-300 uppercase tracking-wider font-extrabold border-b border-purple-200 dark:border-slate-700">
