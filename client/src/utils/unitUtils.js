@@ -296,7 +296,7 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
 /**
  * Returns human-readable equation description or formula hint according to material unit & dimension unit.
  */
-export function getUnitEquationText(unit = 'Sq.Ft', width = '', height = '', dimUnit = null) {
+export function getUnitEquationText(unit = 'SQFT', width = '', height = '', dimUnit = null) {
   const norm = normalizeUnit(unit);
   const effectiveDimUnit = dimUnit || getDefaultDimUnit(norm);
   const w = parseFloat(width) || 0;
@@ -305,7 +305,7 @@ export function getUnitEquationText(unit = 'Sq.Ft', width = '', height = '', dim
   const symbolMap = { in: '"', ft: "'", m: 'm', mm: 'mm', cm: 'cm' };
   const s = symbolMap[effectiveDimUnit] || effectiveDimUnit;
 
-  if (norm === 'Sq.Ft') {
+  if (norm === 'SQFT') {
     if (w > 0 && h > 0) {
       if (effectiveDimUnit === 'in') {
         const sqft = ((w * h) / 144).toFixed(2);
@@ -316,101 +316,90 @@ export function getUnitEquationText(unit = 'Sq.Ft', width = '', height = '', dim
         return `${w}' × ${h}' = ${sqft} Sq.Ft`;
       }
       if (effectiveDimUnit === 'm') {
-        const sqft = calculateQuantity(w, h, 'Sq.Ft', '', 'm');
+        const sqft = calculateQuantity(w, h, 'SQFT', '', 'm');
         return `(${w}m × ${h}m) × 10.76 = ${sqft} Sq.Ft`;
       }
       if (effectiveDimUnit === 'mm') {
-        const sqft = calculateQuantity(w, h, 'Sq.Ft', '', 'mm');
+        const sqft = calculateQuantity(w, h, 'SQFT', '', 'mm');
         return `(${w}mm × ${h}mm) ÷ 92903 = ${sqft} Sq.Ft`;
       }
       if (effectiveDimUnit === 'cm') {
-        const sqft = calculateQuantity(w, h, 'Sq.Ft', '', 'cm');
+        const sqft = calculateQuantity(w, h, 'SQFT', '', 'cm');
         return `(${w}cm × ${h}cm) ÷ 929 = ${sqft} Sq.Ft`;
       }
     }
-    if (effectiveDimUnit === 'ft') return `Eq: W' × H' Sq.Ft`;
-    if (effectiveDimUnit === 'in') return `Eq: (W" × H") ÷ 144 Sq.Ft`;
-    return `Eq: W(${s}) × H(${s}) -> Sq.Ft`;
+    return '';
   }
 
-  if (norm === 'Sq.Mtr') {
+  if (norm === 'SQ.MTR') {
     if (w > 0 && h > 0) {
       if (effectiveDimUnit === 'm') {
         const sqmtr = (w * h).toFixed(3);
         return `${w}m × ${h}m = ${sqmtr} Sq.Mtr`;
       }
       if (effectiveDimUnit === 'in') {
-        const sqmtr = calculateQuantity(w, h, 'Sq.Mtr', '', 'in');
+        const sqmtr = calculateQuantity(w, h, 'SQ.MTR', '', 'in');
         return `(${w}" × ${h}") ÷ 1550 = ${sqmtr} Sq.Mtr`;
       }
       if (effectiveDimUnit === 'ft') {
-        const sqmtr = calculateQuantity(w, h, 'Sq.Mtr', '', 'ft');
+        const sqmtr = calculateQuantity(w, h, 'SQ.MTR', '', 'ft');
         return `(${w}' × ${h}') ÷ 10.76 = ${sqmtr} Sq.Mtr`;
       }
       if (effectiveDimUnit === 'mm') {
-        const sqmtr = calculateQuantity(w, h, 'Sq.Mtr', '', 'mm');
+        const sqmtr = calculateQuantity(w, h, 'SQ.MTR', '', 'mm');
         return `(${w}mm × ${h}mm) ÷ 10⁶ = ${sqmtr} Sq.Mtr`;
       }
+      if (effectiveDimUnit === 'cm') {
+        const sqmtr = calculateQuantity(w, h, 'SQ.MTR', '', 'cm');
+        return `(${w}cm × ${h}cm) ÷ 10000 = ${sqmtr} Sq.Mtr`;
+      }
     }
-    if (effectiveDimUnit === 'm') return `Eq: W(m) × H(m) Sq.Mtr`;
-    return `Eq: W(${s}) × H(${s}) -> Sq.Mtr`;
+    return '';
   }
 
-  if (norm === 'Mtr') {
+  if (norm === 'MTR') {
     if (w > 0 && h > 0) {
-      const qty = calculateQuantity(w, h, 'Mtr', '', effectiveDimUnit);
+      const qty = calculateQuantity(w, h, 'MTR', '', effectiveDimUnit);
       if (effectiveDimUnit === 'm') return `Perimeter: 2×(${w}m+${h}m) = ${qty} Mtr`;
       if (effectiveDimUnit === 'in') return `Perimeter: 2×(${w}"+${h}") ÷ 39.37 = ${qty} Mtr`;
       if (effectiveDimUnit === 'ft') return `Perimeter: 2×(${w}'+${h}') ÷ 3.28 = ${qty} Mtr`;
       return `Perimeter: 2×(${w}${s}+${h}${s}) = ${qty} Mtr`;
     }
     if (w > 0) {
-      const qty = calculateQuantity(w, 0, 'Mtr', '', effectiveDimUnit);
+      const qty = calculateQuantity(w, 0, 'MTR', '', effectiveDimUnit);
       if (effectiveDimUnit === 'm') return `Length: ${w}m = ${qty} Mtr`;
       if (effectiveDimUnit === 'in') return `Length: ${w}" ÷ 39.37 = ${qty} Mtr`;
       if (effectiveDimUnit === 'ft') return `Length: ${w}' ÷ 3.28 = ${qty} Mtr`;
       return `Length: ${w}${s} = ${qty} Mtr`;
     }
-    if (effectiveDimUnit === 'm') return `Eq: Perimeter 2×(W+H) Mtr`;
-    return `Eq: Perimeter 2×(W+H) [${s}] Mtr`;
+    return '';
   }
 
-  if (norm === 'Ft') {
+  if (norm === 'FT' || norm === 'RFT') {
     if (w > 0 && h > 0) {
-      const qty = calculateQuantity(w, h, 'Ft', '', effectiveDimUnit);
+      const qty = calculateQuantity(w, h, 'FT', '', effectiveDimUnit);
       if (effectiveDimUnit === 'ft') return `Perimeter: 2×(${w}'+${h}') = ${qty} Ft`;
       if (effectiveDimUnit === 'in') return `Perimeter: 2×(${w}"+${h}") ÷ 12 = ${qty} Ft`;
       if (effectiveDimUnit === 'm') return `Perimeter: 2×(${w}m+${h}m) × 3.28 = ${qty} Ft`;
       return `Perimeter: 2×(${w}${s}+${h}${s}) = ${qty} Ft`;
     }
     if (w > 0) {
-      const qty = calculateQuantity(w, 0, 'Ft', '', effectiveDimUnit);
+      const qty = calculateQuantity(w, 0, 'FT', '', effectiveDimUnit);
       if (effectiveDimUnit === 'ft') return `Length: ${w}' = ${qty} Ft`;
       if (effectiveDimUnit === 'in') return `Length: ${w}" ÷ 12 = ${qty} Ft`;
       return `Length: ${w}${s} = ${qty} Ft`;
     }
-    if (effectiveDimUnit === 'ft') return `Eq: Perimeter 2×(W+H) Ft`;
-    return `Eq: Perimeter 2×(W+H) [${s}] Ft`;
+    return '';
   }
 
-  if (norm === 'Sq.In') {
+  if (norm === 'SQ.IN') {
     if (w > 0 && h > 0) {
-      const qty = calculateQuantity(w, h, 'Sq.In', '', effectiveDimUnit);
+      const qty = calculateQuantity(w, h, 'SQ.IN', '', effectiveDimUnit);
       return `${w}${s} × ${h}${s} = ${qty} Sq.In`;
     }
-    return `Eq: W × H Sq.In`;
+    return '';
   }
 
-  if (norm === 'nos' || norm === 'PC') {
-    return `Count (nos)`;
-  }
-  if (norm === 'Roll' || norm === 'pkt' || norm === 'LS') {
-    return `Unit: ${norm}`;
-  }
-  if (norm === 'Kg' || norm === 'Ltr' || norm === 'Km') {
-    return `Unit: ${norm}`;
-  }
-
-  return `Unit: ${norm}`;
+  return '';
 }
 

@@ -748,8 +748,8 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
 
                           <div className="col-span-2">
                             <select
-                              value={mat.unit || 'Sq.Ft'}
-                              onChange={(e) => handleMaterialChange(idx, 'unit', e.target.value)}
+                              value={normalizeUnit(mat.unit || 'SQFT')}
+                              onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
                               className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 font-semibold cursor-pointer"
                             >
                               {STANDARD_UNITS.map(u => (

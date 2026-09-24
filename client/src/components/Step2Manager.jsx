@@ -201,9 +201,8 @@ export default function Step2Manager({
 
   // Dynamic list of standard unit options generated from master catalog & standard defaults
   const standardUnits = useMemo(() => {
-    const catalogUnits = (materialsList || []).map(m => m.unit).filter(Boolean);
-    const defaults = ['SQFT', 'Sq.Ft', 'nos', 'PCS', 'PC', 'Mtr', 'Meter', 'Roll', 'Sq.Mtr', 'Kg', 'pkt', 'LS', 'Ft', 'Ltr', 'Box', 'Set', 'RFT', 'Tube', 'Bottle'];
-    return Array.from(new Set([...catalogUnits, ...defaults]));
+    const catalogUnits = (materialsList || []).map(m => normalizeUnit(m.unit)).filter(Boolean);
+    return Array.from(new Set([...STANDARD_UNITS, ...catalogUnits]));
   }, [materialsList]);
 
   // Structure & Frame Materials List (55 MS Square Pipe profiles)
@@ -400,18 +399,30 @@ export default function Step2Manager({
           title={`Select ${matchedDropdown.name} Option`}
         >
           <option value="">-- Select Option --</option>
-          {ungroupedOptions.map((p, pIdx) => (
-            <option key={`ungrouped-${pIdx}`} value={p.name}>
-              {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
-            </option>
-          ))}
+          {ungroupedOptions.map((p, pIdx) => {
+            const cleanSpecs = (p.specs || '').trim();
+            const cleanName = (p.name || '').toLowerCase();
+            const cleanSpecAlpha = cleanSpecs.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const isRedundant = cleanSpecAlpha && cleanName.replace(/[^a-z0-9]/g, '').includes(cleanSpecAlpha);
+            return (
+              <option key={`ungrouped-${pIdx}`} value={p.name}>
+                {p.name} {cleanSpecs && !isRedundant ? `(${cleanSpecs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+              </option>
+            );
+          })}
           {Object.entries(groupedOptions).map(([grpName, groupOpts]) => (
             <optgroup key={grpName} label={grpName}>
-              {groupOpts.map((p, pIdx) => (
-                <option key={pIdx} value={p.name}>
-                  {p.name} {p.specs ? `(${p.specs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
-                </option>
-              ))}
+              {groupOpts.map((p, pIdx) => {
+                const cleanSpecs = (p.specs || '').trim();
+                const cleanName = (p.name || '').toLowerCase();
+                const cleanSpecAlpha = cleanSpecs.toLowerCase().replace(/[^a-z0-9]/g, '');
+                const isRedundant = cleanSpecAlpha && cleanName.replace(/[^a-z0-9]/g, '').includes(cleanSpecAlpha);
+                return (
+                  <option key={pIdx} value={p.name}>
+                    {p.name} {cleanSpecs && !isRedundant ? `(${cleanSpecs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+                  </option>
+                );
+              })}
             </optgroup>
           ))}
         </select>
@@ -1829,21 +1840,20 @@ export default function Step2Manager({
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-500/50 text-teal-700 dark:text-teal-300 font-bold font-mono text-center text-xs outline-none focus:border-teal-500"
                           title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
                         />
-                        <span className="text-[9.5px] font-semibold text-teal-600 dark:text-teal-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
-                          {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
-                        </span>
+                        {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
+                          <span className="text-[9.5px] font-semibold text-teal-600 dark:text-teal-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
+                            {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                          </span>
+                        ) : null}
                       </div>
                     </td>
                     <td className="p-2 align-top">
                       <select
                         data-no-enter-nav="true"
-                        value={item.unit || 'Sq.Ft'}
-                        onChange={(e) => handleMaterialChange(idx, 'unit', e.target.value)}
+                        value={normalizeUnit(item.unit || 'SQFT')}
+                        onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
                         className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
                       >
-                        {item.unit && !standardUnits.includes(item.unit) && (
-                          <option key={item.unit} value={item.unit}>{item.unit}</option>
-                        )}
                         {standardUnits.map(u => (
                           <option key={u} value={u}>{u}</option>
                         ))}
