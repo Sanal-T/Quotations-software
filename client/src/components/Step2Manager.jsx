@@ -605,17 +605,21 @@ export default function Step2Manager({
   };
 
   const scrollToLastMaterialRow = (andFocus = false) => {
-    setTimeout(() => {
-      const rows = containerRef.current?.querySelectorAll('tbody tr');
-      if (rows && rows.length > 0) {
-        const lastRow = rows[rows.length - 1];
-        lastRow?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (andFocus) {
-          const trigger = lastRow?.querySelector('button[data-enter-nav="true"]') || lastRow?.querySelector('input, select');
-          trigger?.focus();
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const rows = containerRef.current?.querySelectorAll('tbody tr');
+        if (rows && rows.length > 0) {
+          const lastRow = rows[rows.length - 1];
+          if (lastRow) {
+            lastRow.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+            if (andFocus) {
+              const trigger = lastRow.querySelector('button[data-enter-nav="true"]') || lastRow.querySelector('input, select');
+              trigger?.focus({ preventScroll: true });
+            }
+          }
         }
-      }
-    }, 80);
+      }, 50);
+    });
   };
 
   const handleAddMaterialRow = () => {
