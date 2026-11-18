@@ -31,16 +31,53 @@ import {
   MoveUp,
   MoveDown,
   Grid,
-  Box
+  Box,
+  Eye,
+  Maximize2,
+  Zap
 } from 'lucide-react';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
 import UndoRedoButtons from './UndoRedoButtons';
 import PresetSelector from './PresetSelector';
+import OptionTabs from './OptionTabs';
 import ProductTabs from './ProductTabs';
-import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS } from '../utils/unitUtils';
+import ImagePreviewModal from './ImagePreviewModal';
+import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
+import {
+  isAreaUnit,
+  isLinearUnit,
+  isDimensionApplicable,
+  calculateQuantity,
+  getUnitEquationText,
+  normalizeUnit,
+  getUnitDimensionConfig,
+  DIMENSION_UNITS,
+  getDefaultDimUnit,
+  STANDARD_UNITS,
+  isWireLetterWidthItem,
+  calculateWireMeters,
+  getWireEquationText,
+  isSiliconCurveLengthItem,
+  calculateSiliconQty,
+  getSiliconEquationText,
+  isGumCurveLengthItem,
+  calculateGumQty,
+  getGumEquationText,
+  isCurveLengthMaterialItem
+} from '../utils/unitUtils';
 import { PRESET_CATEGORIES } from '../utils/presetUtils';
-import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
+import {
+  POWER_SUPPLY_OPTIONS,
+  IMPEX_POWER_SUPPLIES,
+  OSRAM_POWER_SUPPLIES,
+  isPowerSupplyItem,
+  isLightingItem,
+  matchPowerSupply,
+  calculateTotalLightingLoad,
+  recommendPowerSupplies,
+  createPowerSupplyMaterialRow
+} from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
 
 export const defaultExpenseUnits = {
@@ -131,6 +168,9 @@ export default function Step2Manager({
   canRedo,
   undo,
   redo,
+  undoCount = 0,
+  redoCount = 0,
+  onOpenUndoHistory = null,
   isLocked,
   onUnlockQuote
 }) {
@@ -161,6 +201,67 @@ export default function Step2Manager({
   const [vaultSuccessMsg, setVaultSuccessMsg] = useState('');
   const [editingLabourName, setEditingLabourName] = useState({});
   const [editingLabourSize, setEditingLabourSize] = useState({});
+
+  // Image Preview & Zoom Modal State
+  const [imagePreviewState, setImagePreviewState] = useState({
+    isOpen: false,
+    initialIndex: 0
+  });
+
+  const allDesignerImages = useMemo(() => {
+    const list = [];
+    const mainImg = currentProduct.images?.signage || currentProduct.mockup_image;
+    if (mainImg) list.push({ url: mainImg, title: 'Signage Proof' });
+    if (currentProduct.images?.day_view) list.push({ url: currentProduct.images.day_view, title: 'Day Placement' });
+    if (currentProduct.images?.night_view) list.push({ url: currentProduct.images.night_view, title: 'Night View' });
+    if (Array.isArray(currentProduct.images?.consumption)) {
+      currentProduct.images.consumption.forEach((cImg, i) => {
+        if (cImg) list.push({ url: cImg, title: `CAD Diagram #${i + 1}` });
+      });
+    }
+    return list;
+  }, [currentProduct.images, currentProduct.mockup_image]);
+
+  // Electrical Load & Power Supply Decision Engine (Watts * Meter * 2 -> Next 100W)
+  const [showPowerSupplyModal, setShowPowerSupplyModal] = useState(false);
+
+  const lightingLoad = useMemo(() => {
+    return calculateTotalLightingLoad(currentMaterials);
+  }, [currentMaterials]);
+
+  const psRecommendations = useMemo(() => {
+    return recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+  }, [lightingLoad.targetWatts]);
+
+  const handleApplyPowerSupplies = (newRows = []) => {
+    if (!newRows || newRows.length === 0) return;
+
+    // Remove any existing default/placeholder or uncalculated power supplies
+    const cleanList = currentMaterials.filter(item => !isPowerSupplyItem(item.name));
+
+    // Find index of the last lighting / LED strip item
+    let lastLightingIndex = -1;
+    for (let i = cleanList.length - 1; i >= 0; i--) {
+      if (isLightingItem(cleanList[i])) {
+        lastLightingIndex = i;
+        break;
+      }
+    }
+
+    let updatedList = [];
+    if (lastLightingIndex !== -1) {
+      updatedList = [
+        ...cleanList.slice(0, lastLightingIndex + 1),
+        ...newRows,
+        ...cleanList.slice(lastLightingIndex + 1)
+      ];
+    } else {
+      updatedList = [...cleanList, ...newRows];
+    }
+
+    updateQuoteData({ material_items: updatedList });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
 
   const containerRef = useRef(null);
   const shouldFocusNewRowRef = useRef(false);
@@ -310,9 +411,9 @@ export default function Step2Manager({
         };
       case 'emerald':
         return {
-          box: 'bg-emerald-500/10 dark:bg-slate-950/80 border-emerald-500/40',
-          label: 'text-emerald-600 dark:text-emerald-400',
-          select: 'text-emerald-700 dark:text-emerald-300 focus:ring-emerald-500'
+          box: 'bg-amber-500/10 dark:bg-slate-950/80 border-amber-500/40',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
         };
       case 'purple':
         return {
@@ -375,9 +476,6 @@ export default function Step2Manager({
         }
         if (opt.unit) {
           curr.unit = opt.unit;
-        }
-        if (opt.qty !== undefined && opt.qty !== null && opt.qty !== '') {
-          curr.sqft = opt.qty;
         }
         if (opt.rate !== undefined && opt.rate > 0) {
           curr.rate = opt.rate;
@@ -603,6 +701,23 @@ export default function Step2Manager({
                 currentItem.description = `${parsedW}' x ${parsedH}'`;
               }
             }
+          } else if (isSiliconCurveLengthItem(value) || isGumCurveLengthItem(value)) {
+            currentItem.unit = 'NOS';
+            currentItem.dim_unit = 'm';
+            currentItem.height = '';
+            // Auto-inherit curve length from any already-filled curve length item in the product
+            const existingCurve = updatedItems.find((it, i) => i !== index && (isSiliconCurveLengthItem(it.name) || isGumCurveLengthItem(it.name)) && (it.curve_length || it.width));
+            if (existingCurve && (existingCurve.curve_length || existingCurve.width)) {
+              const cVal = existingCurve.curve_length || existingCurve.width;
+              const rawCVal = parseFloat(cVal) || 0;
+              currentItem.width = cVal;
+              currentItem.curve_length = cVal;
+              if (isSiliconCurveLengthItem(value)) {
+                currentItem.sqft = rawCVal > 0 ? calculateSiliconQty(rawCVal) : '';
+              } else {
+                currentItem.sqft = rawCVal > 0 ? calculateGumQty(rawCVal) : '';
+              }
+            }
           }
         }
       }
@@ -612,10 +727,101 @@ export default function Step2Manager({
       currentItem.dim_unit = getDefaultDimUnit(value);
     }
 
-    const applicable = isDimensionApplicable(currentItem.unit);
+    // Auto-calculate Quantity and Total Amount based on standard equations
+    const isWire = isWireLetterWidthItem(currentItem.name);
+    const isSilicon = isSiliconCurveLengthItem(currentItem.name);
+    const isGum = isGumCurveLengthItem(currentItem.name);
+    const isCurve = isSilicon || isGum;
+    const applicable = !isWire && !isCurve && isDimensionApplicable(currentItem.unit);
     const rate = parseFloat(currentItem.rate) || 0;
 
-    if (applicable) {
+    let updatedExpenses = quoteData.expenses;
+    let expensesChanged = false;
+
+    if (isWire) {
+      currentItem.unit = 'MTR';
+      currentItem.height = '';
+      if (field === 'width' || field === 'letter_width_in') {
+        currentItem.width = value;
+        currentItem.letter_width_in = value;
+        const rawVal = value === '' ? 0 : (parseFloat(value) || 0);
+        currentItem.sqft = rawVal > 0 ? calculateWireMeters(rawVal) : 0;
+      } else if (field === 'sqft') {
+        currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
+      }
+    } else if (isCurve) {
+      currentItem.unit = 'NOS';
+      currentItem.height = '';
+      currentItem.dim_unit = 'm';
+      if (field === 'width' || field === 'curve_length') {
+        const rawVal = value === '' ? 0 : (parseFloat(value) || 0);
+        const cleanVal = value === '' ? '' : value;
+
+        // Synchronize curve length across ALL curve length items (Silicon & Gum) in the product
+        updatedItems.forEach((it) => {
+          const itSilicon = isSiliconCurveLengthItem(it.name);
+          const itGum = isGumCurveLengthItem(it.name);
+          if (itSilicon || itGum) {
+            it.width = cleanVal;
+            it.curve_length = cleanVal;
+            it.unit = 'NOS';
+            it.dim_unit = 'm';
+            it.height = '';
+            if (itSilicon) {
+              it.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+            } else if (itGum) {
+              it.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+            }
+            const itRate = parseFloat(it.rate) || 0;
+            const itQty = (it.sqft !== '' && it.sqft !== undefined && it.sqft !== null) ? (parseFloat(it.sqft) || 0) : 0;
+            it.total = Number((itQty * itRate).toFixed(2));
+          }
+        });
+
+        // Also ensure currentItem reflects updated fields
+        currentItem.width = cleanVal;
+        currentItem.curve_length = cleanVal;
+        currentItem.unit = 'NOS';
+        currentItem.dim_unit = 'm';
+        currentItem.height = '';
+        if (isSilicon) {
+          currentItem.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+        } else if (isGum) {
+          currentItem.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+        }
+
+        // Auto-calculate channel bending charge in expenses if present
+        if (updatedExpenses) {
+          if (Array.isArray(updatedExpenses)) {
+            updatedExpenses = updatedExpenses.map(exp => {
+              const k = (exp.key || exp.name || '').toLowerCase();
+              if (k.includes('channel_bending') || k.includes('channel bending')) {
+                const expRate = parseFloat(exp.rate) || 10;
+                expensesChanged = true;
+                return { ...exp, qty: rawVal, amount: Number((rawVal * expRate).toFixed(2)) };
+              }
+              return exp;
+            });
+          } else if (typeof updatedExpenses === 'object') {
+            const expObj = updatedExpenses.channel_bending_charge || updatedExpenses.channel_bending;
+            if (expObj) {
+              const expRate = parseFloat(expObj.rate) || 10;
+              updatedExpenses = {
+                ...updatedExpenses,
+                channel_bending_charge: {
+                  ...expObj,
+                  qty: rawVal,
+                  amount: Number((rawVal * expRate).toFixed(2))
+                }
+              };
+              expensesChanged = true;
+            }
+          }
+        }
+      } else if (field === 'sqft') {
+        currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
+      }
+    } else if (applicable) {
       if (!currentItem.dim_unit) {
         currentItem.dim_unit = getDefaultDimUnit(currentItem.unit);
       }
@@ -646,7 +852,11 @@ export default function Step2Manager({
     currentItem.total = Number((qty * rate).toFixed(2));
     updatedItems[index] = currentItem;
 
-    updateQuoteData({ material_items: updatedItems });
+    const payload = { material_items: updatedItems };
+    if (expensesChanged) {
+      payload.expenses = updatedExpenses;
+    }
+    updateQuoteData(payload);
   };
 
   const scrollToRowElement = (selectorOrIndex, andFocus = false) => {
@@ -693,7 +903,7 @@ export default function Step2Manager({
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: 0,
+      sqft: '',
       unit: 'SQFT',
       rate: 0,
       total: 0
@@ -703,6 +913,18 @@ export default function Step2Manager({
   };
 
   const handleAddPowerSupplyRow = () => {
+    if (lightingLoad.hasLighting && lightingLoad.targetWatts > 0) {
+      const recs = recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+      if (recs.length > 0) {
+        const newRows = recs.map(p => createPowerSupplyMaterialRow(p, p.count || 1));
+        handleApplyPowerSupplies(newRows);
+        return;
+      }
+    }
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('power supply') || kw.includes('smps') || kw.includes('driver');
+    });
     const defaultPs = POWER_SUPPLY_OPTIONS[0];
     const newItem = {
       id: Date.now(),
@@ -711,13 +933,15 @@ export default function Step2Manager({
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: 0,
+      sqft: 1,
       unit: 'nos',
       rate: defaultPs.rate,
-      total: 0
+      total: defaultPs.rate,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null,
+      custom_dropdown_option_name: ''
     };
-    updateQuoteData({ material_items: [...currentMaterials, newItem] });
-    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+    handleApplyPowerSupplies([newItem]);
   };
 
   const handleAddLedStripRow = () => {
@@ -732,7 +956,6 @@ export default function Step2Manager({
     const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 55;
     const defaultUnit = firstOpt?.unit || 'MTR';
     const defaultSpecs = firstOpt?.specs || '';
-    const defaultQty = firstOpt?.qty || 1;
 
     const newItem = {
       id: Date.now(),
@@ -741,10 +964,10 @@ export default function Step2Manager({
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: defaultQty,
+      sqft: '',
       unit: defaultUnit,
       rate: defaultRate,
-      total: Number((defaultQty * defaultRate).toFixed(2)),
+      total: 0,
       custom_dropdown_id: matchedConfig?.id || null,
       custom_dropdown_name: matchedConfig?.name || null
     };
@@ -764,7 +987,6 @@ export default function Step2Manager({
     const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 11;
     const defaultUnit = firstOpt?.unit || 'NOS';
     const defaultSpecs = firstOpt?.specs || '';
-    const defaultQty = firstOpt?.qty || 1;
 
     const newItem = {
       id: Date.now(),
@@ -773,10 +995,10 @@ export default function Step2Manager({
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: defaultQty,
+      sqft: '',
       unit: defaultUnit,
       rate: defaultRate,
-      total: Number((defaultQty * defaultRate).toFixed(2)),
+      total: 0,
       custom_dropdown_id: matchedConfig?.id || null,
       custom_dropdown_name: matchedConfig?.name || null
     };
@@ -797,7 +1019,6 @@ export default function Step2Manager({
     const defaultRate = firstOpt?.rate !== undefined && firstOpt?.rate !== null && firstOpt?.rate !== '' ? firstOpt.rate : 41;
     const defaultUnit = firstOpt?.unit || 'SQFT';
     const defaultSpecs = firstOpt?.specs || '';
-    const defaultQty = firstOpt?.qty || 1;
 
     const newItem = {
       id: Date.now(),
@@ -806,10 +1027,10 @@ export default function Step2Manager({
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: defaultQty,
+      sqft: '',
       unit: defaultUnit,
       rate: defaultRate,
-      total: Number((defaultQty * defaultRate).toFixed(2)),
+      total: 0,
       custom_dropdown_id: matchedConfig?.id || null,
       custom_dropdown_name: matchedConfig?.name || null
     };
@@ -844,7 +1065,7 @@ export default function Step2Manager({
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: 0,
+      sqft: '',
       unit: 'SQFT',
       rate: 0,
       total: 0
@@ -1446,7 +1667,7 @@ export default function Step2Manager({
         </div>
 
       {/* 1. SECTION HEADER */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Calculator className="w-6 h-6 text-amber-500" />
@@ -1468,25 +1689,44 @@ export default function Step2Manager({
         </div>
       </div>
 
-      {/* MULTI-PRODUCT TABS MANAGER */}
-      <div data-no-enter-nav="true">
+      {/* MULTI-QUOTATION OPTIONS & PRODUCTS NAVIGATION */}
+      <div className="space-y-3" data-no-enter-nav="true">
+        <OptionTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          readOnly={isLocked}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
+        />
         <ProductTabs
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           showAmounts={true}
-          readOnly={false}
+          readOnly={isLocked}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
         />
       </div>
 
       {/* ACTIVE PRODUCT ESTIMATE BANNER (LIGHT & DARK MODE READY) */}
-      <div className="bg-gradient-to-r from-teal-50/90 via-white to-slate-50 dark:from-teal-950/40 dark:via-slate-900/60 dark:to-slate-900/40 border border-teal-200/80 dark:border-teal-500/30 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors">
+      <div className="bg-gradient-to-r from-amber-50/70 via-white to-slate-50 dark:from-amber-950/20 dark:via-slate-900/60 dark:to-slate-900/40 border border-amber-200/80 dark:border-amber-500/30 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors">
         <div className="flex items-center gap-3">
-          <span className="w-8 h-8 rounded-xl bg-teal-600 dark:bg-teal-500 text-white dark:text-slate-950 font-mono font-black text-sm flex items-center justify-center shadow-md shadow-teal-600/20 dark:shadow-teal-500/20">
+          <span className="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 font-mono font-black text-sm flex items-center justify-center shadow-md shadow-amber-500/20">
             {activeIndex + 1}
           </span>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs uppercase font-bold text-teal-700 dark:text-teal-400 tracking-wider">Active Product Estimate:</span>
+              <span className="text-xs uppercase font-bold text-amber-700 dark:text-amber-400 tracking-wider">Active Product Estimate:</span>
               <span className="text-sm font-black text-slate-900 dark:text-white">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
               <span className="px-2 py-0.5 rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold text-[10px] border border-amber-500/30">
                 {currentProduct.category || 'Signage (BS)'}
@@ -1505,7 +1745,7 @@ export default function Step2Manager({
                   value={currentProduct.designer_name !== undefined ? currentProduct.designer_name : (quoteData.designer_name || '')}
                   onChange={(e) => updateQuoteData({ designer_name: e.target.value })}
                   placeholder="Designer Name"
-                  className="bg-transparent font-semibold text-slate-900 dark:text-white text-xs outline-none w-28 focus:text-teal-600 dark:focus:text-teal-400"
+                  className="bg-transparent font-semibold text-slate-900 dark:text-white text-xs outline-none w-28 focus:text-amber-600 dark:focus:text-amber-400"
                 />
               </div>
               <div className="flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-700/60 shadow-sm">
@@ -1541,8 +1781,8 @@ export default function Step2Manager({
             </div>
             <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
             <div>
-              <span className="text-[10px] text-teal-700 dark:text-teal-300 block font-sans uppercase font-bold">This Product LS:</span>
-              <span className="font-black text-teal-700 dark:text-teal-400 text-sm">₹{(currentProduct.rounded_total || 0).toLocaleString()}</span>
+              <span className="text-[10px] text-amber-700 dark:text-amber-300 block font-sans uppercase font-bold">This Product LS:</span>
+              <span className="font-black text-amber-600 dark:text-amber-400 text-sm">₹{(currentProduct.rounded_total || 0).toLocaleString()}</span>
             </div>
           </div>
 
@@ -1572,7 +1812,7 @@ export default function Step2Manager({
       </div>
 
       {/* QUOTATION SPECIFICATIONS & CLIENT METADATA GRID */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-md space-y-3">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
           <UserCheck className="w-4 h-4 text-amber-500" />
           Quotation Specifications & Client Metadata
@@ -1585,7 +1825,7 @@ export default function Step2Manager({
               type="text"
               value={quoteData.quote_id || ''}
               onChange={(e) => handleMetaChange('quote_id', e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-teal-700 dark:text-teal-300 font-mono text-xs focus:border-teal-500 outline-none"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-amber-700 dark:text-amber-400 font-mono text-xs focus:border-amber-500 outline-none"
             />
           </div>
           <div>
@@ -1594,7 +1834,7 @@ export default function Step2Manager({
               type="text"
               value={quoteData.client_name || ''}
               onChange={(e) => handleMetaChange('client_name', e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
           <div>
@@ -1603,7 +1843,7 @@ export default function Step2Manager({
               type="text"
               value={quoteData.contact_number || ''}
               onChange={(e) => handleMetaChange('contact_number', e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono focus:border-teal-500 outline-none"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono focus:border-amber-500 outline-none"
             />
           </div>
           <div>
@@ -1612,7 +1852,7 @@ export default function Step2Manager({
               type="text"
               value={quoteData.place || ''}
               onChange={(e) => handleMetaChange('place', e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
           <div>
@@ -1621,7 +1861,7 @@ export default function Step2Manager({
               type="date"
               value={quoteData.quote_date || ''}
               onChange={(e) => handleMetaChange('quote_date', e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
         </div>
@@ -1629,34 +1869,222 @@ export default function Step2Manager({
 
       {/* VISUAL PROOF GALLERY FOR COST MANAGER */}
       {((currentProduct.images?.signage || currentProduct.mockup_image) || currentProduct.images?.day_view || currentProduct.images?.night_view || (Array.isArray(currentProduct.images?.consumption) && currentProduct.images.consumption.length > 0)) && (
-        <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
-            <ImageIcon className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-            Designer Visual Proofs & Material CAD Diagrams — <span className="text-teal-600 dark:text-teal-400">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
-          </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 transition-colors">
+          <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+            <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-500">
+                <ImageIcon className="w-4 h-4" />
+              </div>
+              <span>Designer Visual Proofs & Material CAD Diagrams — </span>
+              <span className="text-amber-500 font-extrabold">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
+            </h3>
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-900/80 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 shadow-2xs">
+              <Eye className="w-3.5 h-3.5 text-amber-500" />
+              <span>Click any image to preview & zoom</span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {(currentProduct.images?.signage || currentProduct.mockup_image) && (
-              <div className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
-                <img src={currentProduct.images?.signage || currentProduct.mockup_image} alt="Signage Design" className="max-h-24 mx-auto object-contain rounded" />
-                <span className="text-[10px] font-bold text-slate-500 block mt-1">Signage Proof</span>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  const url = currentProduct.images?.signage || currentProduct.mockup_image;
+                  const idx = allDesignerImages.findIndex(i => i.url === url);
+                  setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    const url = currentProduct.images?.signage || currentProduct.mockup_image;
+                    const idx = allDesignerImages.findIndex(i => i.url === url);
+                    setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                  }
+                }}
+                className="group/card relative rounded-2xl bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-xl hover:border-amber-500/50 dark:hover:border-amber-400/50 transition-all duration-300 overflow-hidden flex flex-col cursor-pointer"
+                title="Click to preview & zoom Signage Proof"
+              >
+                {/* Media Area */}
+                <div className="relative w-full h-44 flex items-center justify-center p-3 bg-white/60 dark:bg-slate-950/60 overflow-hidden">
+                  <img
+                    src={currentProduct.images?.signage || currentProduct.mockup_image}
+                    alt="Signage Design"
+                    className="max-h-36 max-w-full object-contain rounded-lg drop-shadow-sm group-hover/card:scale-105 transition-transform duration-300"
+                  />
+                  {/* Frosted Hover Overlay */}
+                  <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 flex items-center justify-center backdrop-blur-[2px]">
+                    <span className="px-3.5 py-1.5 rounded-full bg-slate-900/95 text-white text-xs font-bold shadow-lg border border-white/10 flex items-center gap-1.5 transform scale-90 group-hover/card:scale-100 transition-transform duration-200">
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Preview</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Footer Bar */}
+                <div className="px-3.5 py-2.5 bg-white dark:bg-slate-900/90 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between z-10">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                    <div className="p-1 rounded-md bg-amber-500/10 text-amber-500 shrink-0">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="truncate">Signage Proof</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 dark:bg-amber-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
+                    <Eye className="w-3 h-3" />
+                    <span>Zoom</span>
+                  </span>
+                </div>
               </div>
             )}
+
             {currentProduct.images?.day_view && (
-              <div className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
-                <img src={currentProduct.images.day_view} alt="Day Placement" className="max-h-24 mx-auto object-contain rounded" />
-                <span className="text-[10px] font-bold text-slate-500 block mt-1">Day Placement</span>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  const url = currentProduct.images.day_view;
+                  const idx = allDesignerImages.findIndex(i => i.url === url);
+                  setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    const url = currentProduct.images.day_view;
+                    const idx = allDesignerImages.findIndex(i => i.url === url);
+                    setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                  }
+                }}
+                className="group/card relative rounded-2xl bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-xl hover:border-amber-500/50 dark:hover:border-amber-400/50 transition-all duration-300 overflow-hidden flex flex-col cursor-pointer"
+                title="Click to preview & zoom Day Placement"
+              >
+                {/* Media Area */}
+                <div className="relative w-full h-44 flex items-center justify-center p-3 bg-white/60 dark:bg-slate-950/60 overflow-hidden">
+                  <img
+                    src={currentProduct.images.day_view}
+                    alt="Day Placement"
+                    className="max-h-36 max-w-full object-contain rounded-lg drop-shadow-sm group-hover/card:scale-105 transition-transform duration-300"
+                  />
+                  {/* Frosted Hover Overlay */}
+                  <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 flex items-center justify-center backdrop-blur-[2px]">
+                    <span className="px-3.5 py-1.5 rounded-full bg-slate-900/95 text-white text-xs font-bold shadow-lg border border-white/10 flex items-center gap-1.5 transform scale-90 group-hover/card:scale-100 transition-transform duration-200">
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Preview</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Footer Bar */}
+                <div className="px-3.5 py-2.5 bg-white dark:bg-slate-900/90 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between z-10">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                    <div className="p-1 rounded-md bg-sky-500/10 text-sky-500 shrink-0">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="truncate">Day Placement</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 dark:bg-amber-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
+                    <Eye className="w-3 h-3" />
+                    <span>Zoom</span>
+                  </span>
+                </div>
               </div>
             )}
+
             {currentProduct.images?.night_view && (
-              <div className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
-                <img src={currentProduct.images.night_view} alt="Night View" className="max-h-24 mx-auto object-contain rounded" />
-                <span className="text-[10px] font-bold text-slate-500 block mt-1">Night View</span>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  const url = currentProduct.images.night_view;
+                  const idx = allDesignerImages.findIndex(i => i.url === url);
+                  setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    const url = currentProduct.images.night_view;
+                    const idx = allDesignerImages.findIndex(i => i.url === url);
+                    setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                  }
+                }}
+                className="group/card relative rounded-2xl bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-xl hover:border-amber-500/50 dark:hover:border-amber-400/50 transition-all duration-300 overflow-hidden flex flex-col cursor-pointer"
+                title="Click to preview & zoom Night View"
+              >
+                {/* Media Area */}
+                <div className="relative w-full h-44 flex items-center justify-center p-3 bg-white/60 dark:bg-slate-950/60 overflow-hidden">
+                  <img
+                    src={currentProduct.images.night_view}
+                    alt="Night View"
+                    className="max-h-36 max-w-full object-contain rounded-lg drop-shadow-sm group-hover/card:scale-105 transition-transform duration-300"
+                  />
+                  {/* Frosted Hover Overlay */}
+                  <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 flex items-center justify-center backdrop-blur-[2px]">
+                    <span className="px-3.5 py-1.5 rounded-full bg-slate-900/95 text-white text-xs font-bold shadow-lg border border-white/10 flex items-center gap-1.5 transform scale-90 group-hover/card:scale-100 transition-transform duration-200">
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Preview</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Footer Bar */}
+                <div className="px-3.5 py-2.5 bg-white dark:bg-slate-900/90 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between z-10">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                    <div className="p-1 rounded-md bg-purple-500/10 text-purple-500 shrink-0">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="truncate">Night View</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 dark:bg-amber-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
+                    <Eye className="w-3 h-3" />
+                    <span>Zoom</span>
+                  </span>
+                </div>
               </div>
             )}
+
             {Array.isArray(currentProduct.images?.consumption) && currentProduct.images.consumption.map((cImg, cIdx) => (
-              <div key={cIdx} className="bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
-                <img src={cImg} alt={`Consumption ${cIdx + 1}`} className="max-h-24 mx-auto object-contain rounded" />
-                <span className="text-[10px] font-bold text-emerald-600 block mt-1">CAD Diagram #{cIdx + 1}</span>
+              <div
+                key={cIdx}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  const idx = allDesignerImages.findIndex(i => i.url === cImg);
+                  setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    const idx = allDesignerImages.findIndex(i => i.url === cImg);
+                    setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, idx) });
+                  }
+                }}
+                className="group/card relative rounded-2xl bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-xl hover:border-amber-500/50 dark:hover:border-amber-400/50 transition-all duration-300 overflow-hidden flex flex-col cursor-pointer"
+                title={`Click to preview & zoom CAD Diagram #${cIdx + 1}`}
+              >
+                {/* Media Area */}
+                <div className="relative w-full h-44 flex items-center justify-center p-3 bg-white/60 dark:bg-slate-950/60 overflow-hidden">
+                  <img
+                    src={cImg}
+                    alt={`Consumption ${cIdx + 1}`}
+                    className="max-h-36 max-w-full object-contain rounded-lg drop-shadow-sm group-hover/card:scale-105 transition-transform duration-300"
+                  />
+                  {/* Frosted Hover Overlay */}
+                  <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 flex items-center justify-center backdrop-blur-[2px]">
+                    <span className="px-3.5 py-1.5 rounded-full bg-slate-900/95 text-white text-xs font-bold shadow-lg border border-white/10 flex items-center gap-1.5 transform scale-90 group-hover/card:scale-100 transition-transform duration-200">
+                      <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Preview</span>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Footer Bar */}
+                <div className="px-3.5 py-2.5 bg-white dark:bg-slate-900/90 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between z-10">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                    <div className="p-1 rounded-md bg-amber-500/10 text-amber-500 shrink-0">
+                      <ImageIcon className="w-3.5 h-3.5" />
+                    </div>
+                    <span className="truncate">CAD Diagram #{cIdx + 1}</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 dark:bg-amber-500/20 px-2 py-0.5 rounded-md flex items-center gap-1">
+                    <Eye className="w-3 h-3" />
+                    <span>Zoom</span>
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -1664,11 +2092,11 @@ export default function Step2Manager({
       )}
 
       {/* 2. MAIN SIGNAGE MATERIAL COST TABLE (WITH ADD, EDIT, DELETE) */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Layers className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+              <Layers className="w-5 h-5 text-amber-500" />
               1. Main Signage Material Cost Grid (Add, Edit & Delete)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1677,7 +2105,7 @@ export default function Step2Manager({
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs font-mono font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-full border border-teal-500/20">
+            <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
               Total: ₹{(currentProduct.material_total || 0).toLocaleString()}
             </span>
 
@@ -1694,10 +2122,10 @@ export default function Step2Manager({
             <button
               type="button"
               onClick={handleAddLedModuleRow}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-400 border border-indigo-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
               title="Quick Add LED Module with custom dropdown"
             >
-              <Plus className="w-4 h-4 text-emerald-500" />
+              <Plus className="w-4 h-4 text-indigo-500" />
               <span>LED Module</span>
             </button>
 
@@ -1715,21 +2143,65 @@ export default function Step2Manager({
               type="button"
               onClick={handleAddPowerSupplyRow}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
-              title="Add Power Supply with warranty & wattage options"
+              title={lightingLoad.hasLighting ? `Auto-detect & add recommended ${lightingLoad.targetWatts}W power supply` : "Add Power Supply with warranty & wattage options"}
             >
-              <Plus className="w-4 h-4 text-amber-500" />
-              <span>Power Supply</span>
+              <Zap className="w-4 h-4 text-amber-500" />
+              <span>{lightingLoad.hasLighting ? `Auto PSU (${lightingLoad.targetWatts}W)` : 'Power Supply'}</span>
             </button>
 
             <button
               onClick={handleAddMaterialRow}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Add Material Item</span>
             </button>
           </div>
         </div>
+
+        {/* Smart Power Supply Load & Recommendation Banner */}
+        {lightingLoad.hasLighting && (
+          <div className="p-3 px-4 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-amber-500/5 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
+                <Zap className="w-4 h-4" />
+              </div>
+              <div className="text-xs">
+                <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                  Electrical Load: <strong className="text-amber-600 dark:text-amber-400 font-mono">{lightingLoad.totalRawWatts}W</strong>
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1.5 font-medium">
+                  ({lightingLoad.detectedItems.map(d => `${d.watts}W × ${d.meters}m × 2`).join(' + ')})
+                </span>
+                <span className="text-xs font-bold text-amber-700 dark:text-amber-300 ml-2">
+                  → Required Ceiling: <strong className="font-mono">{lightingLoad.targetWatts}W</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAddPowerSupplyRow}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-white font-bold text-xs shadow-xs transition hover:scale-105 active:scale-95 cursor-pointer"
+                title="Add recommended power supply directly to materials table"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add {psRecommendations.map(p => `${p.count}x ${p.wattage}`).join(' + ')} PSU</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPowerSupplyModal(true)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-300 dark:border-slate-700 transition cursor-pointer shadow-xs"
+                title="Open detailed power supply calculation tool"
+              >
+                <Calculator className="w-3.5 h-3.5 text-amber-500" />
+                <span>Decision Tool</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         <div ref={containerRef} className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
           <table className="w-full text-left text-xs border-collapse">
@@ -1741,13 +2213,13 @@ export default function Step2Manager({
                 <th className="p-2.5 w-36 min-w-[135px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">W (DIM)</span>
-                    <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 lowercase">unit selectable</span>
+                    <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
                 <th className="p-2.5 w-36 min-w-[135px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">H (DIM)</span>
-                    <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 lowercase">unit selectable</span>
+                    <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
                 <th className="p-2.5 w-44 min-w-[160px] text-center">
@@ -1766,7 +2238,7 @@ export default function Step2Manager({
               {currentMaterials.length === 0 ? (
                 <tr>
                   <td colSpan="10" className="p-8 text-center text-slate-400 italic">
-                    No material items added yet. Click <span className="text-teal-600 dark:text-teal-400 font-bold">"Add Material Item"</span> or <span className="text-amber-600 dark:text-amber-400 font-bold">"+ Power Supply"</span> above.
+                    No material items added yet. Click <span className="text-amber-600 dark:text-amber-400 font-bold">"Add Material Item"</span> or <span className="text-amber-600 dark:text-amber-400 font-bold">"+ Power Supply"</span> above.
                   </td>
                 </tr>
               ) : (
@@ -1775,6 +2247,10 @@ export default function Step2Manager({
                   const matchedCustomDropdown = matchCustomDropdown(item, 'material');
                   const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
+                  const isWire = isWireLetterWidthItem(item.name);
+                  const isSilicon = isSiliconCurveLengthItem(item.name);
+                  const isGum = isGumCurveLengthItem(item.name);
+                  const isCurve = isSilicon || isGum;
 
                   return (
                     <tr key={item.id || idx} data-material-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
@@ -1840,98 +2316,153 @@ export default function Step2Manager({
                           value={item.description || ''}
                           onChange={(e) => handleMaterialChange(idx, 'description', e.target.value)}
                           placeholder='e.g. 48" x 12"'
-                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-teal-500"
+                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-amber-500"
                         />
                       </td>
-                      <td className="p-2 align-top">
-                        {isDimensionApplicable(item.unit) ? (
+
+                      {/* Dimension Columns or Curve Length / Wire Width Inputs */}
+                      {isWire ? (
+                        <td colSpan={2} className="p-2 align-top">
                           <div className="relative flex items-center h-[34px]">
                             <input
                               type="number"
                               step="any"
                               min="0"
-                              value={item.width !== undefined ? item.width : ''}
-                              onChange={(e) => handleMaterialChange(idx, 'width', e.target.value)}
-                              placeholder={dimConfig.wPlaceholder}
-                              className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-teal-500 shadow-xs"
-                              title={dimConfig.wTitle}
+                              value={item.letter_width_in !== undefined && item.letter_width_in !== '' ? item.letter_width_in : (item.width !== undefined && item.width !== '' ? item.width : '')}
+                              onChange={(e) => handleMaterialChange(idx, 'letter_width_in', e.target.value)}
+                              placeholder='Letter width in inches'
+                              className="w-full h-[34px] px-3 py-1.5 pr-14 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none shadow-xs"
+                              title='Enter letter width in inches (") - calculates Wire meters using (((width * 7.5)/12)/3.281)*1.5'
                             />
-                            <select
-                              data-no-enter-nav="true"
-                              tabIndex={-1}
-                              value={dimConfig.dimUnit}
-                              onChange={(e) => handleMaterialChange(idx, 'dim_unit', e.target.value)}
-                              className="absolute right-1 text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
-                              title="Select dimension unit (in, ft, m, mm, cm)"
-                            >
-                              {DIMENSION_UNITS.map(d => (
-                                <option key={d.id} value={d.id}>{d.label}</option>
-                              ))}
-                            </select>
+                            <span className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-slate-100 dark:bg-slate-800 rounded px-2 py-0.5 border border-slate-200 dark:border-slate-700 pointer-events-none select-none">
+                              in (")
+                            </span>
                           </div>
-                        ) : (
-                          <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Width not applicable for count/bulk unit">
-                            -
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 align-top">
-                        {isDimensionApplicable(item.unit) ? (
+                        </td>
+                      ) : isCurve ? (
+                        <td colSpan={2} className="p-2 align-top">
                           <div className="relative flex items-center h-[34px]">
                             <input
                               type="number"
                               step="any"
                               min="0"
-                              value={item.height !== undefined ? item.height : ''}
-                              onChange={(e) => handleMaterialChange(idx, 'height', e.target.value)}
-                              placeholder={dimConfig.hPlaceholder}
-                              className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-teal-500 shadow-xs"
-                              title={dimConfig.hTitle}
+                              value={item.curve_length !== undefined && item.curve_length !== '' ? item.curve_length : (item.width !== undefined && item.width !== '' ? item.width : '')}
+                              onChange={(e) => handleMaterialChange(idx, 'curve_length', e.target.value)}
+                              placeholder='Curve length (m)'
+                              className="w-full h-[34px] px-3 py-1.5 pr-11 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none shadow-xs"
+                              title={isSilicon ? 'Enter curve length in meters (m) - calculates Silicon (Math.ceil(curve_length / 12)) & Channel Bending' : 'Enter curve length in meters (m) - calculates Gum (Math.ceil(curve_length / 30))'}
                             />
-                            <select
-                              data-no-enter-nav="true"
-                              tabIndex={-1}
-                              value={dimConfig.dimUnit}
-                              onChange={(e) => handleMaterialChange(idx, 'dim_unit', e.target.value)}
-                              className="absolute right-1 text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
-                              title="Select dimension unit (in, ft, m, mm, cm)"
-                            >
-                              {DIMENSION_UNITS.map(d => (
-                                <option key={d.id} value={d.id}>{d.label}</option>
-                              ))}
-                            </select>
+                            <span className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-slate-800 rounded px-2 py-0.5 border border-amber-200 dark:border-slate-700 pointer-events-none select-none">
+                              m
+                            </span>
                           </div>
-                        ) : (
-                          <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Height not applicable for count/bulk unit">
-                            -
-                          </div>
-                        )}
+                        </td>
+                      ) : (
+                        <>
+                          <td className="p-2 align-top">
+                            {isDimensionApplicable(item.unit) ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.width !== undefined ? item.width : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'width', e.target.value)}
+                                  placeholder={dimConfig.wPlaceholder}
+                                  className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-amber-500 shadow-xs"
+                                  title={dimConfig.wTitle}
+                                />
+                                <select
+                                  data-no-enter-nav="true"
+                                  tabIndex={-1}
+                                  value={dimConfig.dimUnit}
+                                  onChange={(e) => handleMaterialChange(idx, 'dim_unit', e.target.value)}
+                                  className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
+                                  title="Select dimension unit (in, ft, m, mm, cm)"
+                                >
+                                  {DIMENSION_UNITS.map(d => (
+                                    <option key={d.id} value={d.id}>{d.label}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : (
+                              <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Width not applicable for count/bulk unit">
+                                -
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2 align-top">
+                            {isDimensionApplicable(item.unit) ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.height !== undefined ? item.height : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'height', e.target.value)}
+                                  placeholder={dimConfig.hPlaceholder}
+                                  className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-amber-500 shadow-xs"
+                                  title={dimConfig.hTitle}
+                                />
+                                <select
+                                  data-no-enter-nav="true"
+                                  tabIndex={-1}
+                                  value={dimConfig.dimUnit}
+                                  onChange={(e) => handleMaterialChange(idx, 'dim_unit', e.target.value)}
+                                  className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
+                                  title="Select dimension unit (in, ft, m, mm, cm)"
+                                >
+                                  {DIMENSION_UNITS.map(d => (
+                                    <option key={d.id} value={d.id}>{d.label}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : (
+                              <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Height not applicable for count/bulk unit">
+                                -
+                              </div>
+                            )}
+                          </td>
+                        </>
+                      )}
+
+                      <td className="p-2 align-top">
+                        <div className="flex flex-col items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
+                            onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                            placeholder="0"
+                            className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-bold font-mono text-center text-xs outline-none focus:border-amber-500"
+                            title={isWire ? 'Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5' : (isSilicon ? 'Calculated Silicon: Math.ceil(curve length / 12)' : (isGum ? 'Calculated Gum: Math.ceil(curve length / 30)' : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)))}
+                          />
+                          {isWire && (item.letter_width_in || item.width) ? (
+                            <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
+                              {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
+                            </span>
+                          ) : isSilicon && (item.curve_length || item.width) ? (
+                            <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
+                              {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
+                            </span>
+                          ) : isGum && (item.curve_length || item.width) ? (
+                            <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
+                              {getGumEquationText(item.curve_length || item.width, item.sqft)}
+                            </span>
+                          ) : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
+                            <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
+                              {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
-                    <td className="p-2 align-top">
-                      <div className="flex flex-col items-center gap-1">
-                        <input
-                          type="number"
-                          step="0.001"
-                          min="0"
-                          value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
-                          onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
-                          placeholder="0"
-                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-500/50 text-teal-700 dark:text-teal-300 font-bold font-mono text-center text-xs outline-none focus:border-teal-500"
-                          title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
-                        />
-                        {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
-                          <span className="text-[9.5px] font-semibold text-teal-600 dark:text-teal-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
-                            {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="p-2 align-top">
+                      <td className="p-2 align-top">
                       <select
                         data-no-enter-nav="true"
                         value={normalizeUnit(item.unit || 'SQFT')}
                         onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
-                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
                       >
                         {standardUnits.map(u => (
                           <option key={u} value={u}>{u}</option>
@@ -1960,7 +2491,7 @@ export default function Step2Manager({
                           type="button"
                           onClick={() => handleMoveMaterialRow(idx, 'up')}
                           disabled={idx === 0}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Up"
                         >
                           <MoveUp className="w-3.5 h-3.5" />
@@ -1969,7 +2500,7 @@ export default function Step2Manager({
                           type="button"
                           onClick={() => handleMoveMaterialRow(idx, 'down')}
                           disabled={idx === currentMaterials.length - 1}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Down"
                         >
                           <MoveDown className="w-3.5 h-3.5" />
@@ -1977,7 +2508,7 @@ export default function Step2Manager({
                         <button
                           type="button"
                           onClick={() => handleInsertMaterialRowBelow(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-500/10 dark:hover:bg-amber-500/20 transition"
                           title="Insert Material Just Below"
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -1985,7 +2516,7 @@ export default function Step2Manager({
                         <button
                           type="button"
                           onClick={() => handleDuplicateMaterialRow(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-500/10 dark:hover:bg-amber-500/20 transition"
                           title="Duplicate Item"
                         >
                           <Copy className="w-3.5 h-3.5" />
@@ -2017,7 +2548,7 @@ export default function Step2Manager({
       </div>
 
       {/* 2. STRUCTURE & FRAME MATERIALS SECTION (WITH TOGGLE MODE & SQUIRE PIPE DROPDOWN) */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
           <div className="flex items-center gap-3">
             <div className={`p-2.5 rounded-xl ${isFrameIncluded ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400' : 'bg-slate-100 dark:bg-slate-700 text-slate-400'}`}>
@@ -2323,7 +2854,7 @@ export default function Step2Manager({
       </div>
 
       {/* 3. LABOUR & OTHER CHARGES TABLE (WITH ADD, EDIT, DELETE) */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -2923,7 +3454,7 @@ export default function Step2Manager({
                           <button
                             type="button"
                             onClick={() => handleInsertLaborRowBelow(idx)}
-                            className="p-1 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                            className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-500/10 dark:hover:bg-amber-500/20 transition"
                             title="Insert New Charge Just Below"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -2964,13 +3495,13 @@ export default function Step2Manager({
       </div>
 
       {/* 4. SERVICE MARGIN & PROFIT CONTROLS */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-6">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md space-y-6">
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-700">
           <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Sliders className="w-5 h-5 text-amber-500" />
             4. Service Charge / Margin (%) & Profit Calculation
           </h3>
-          <span className="text-xs font-bold text-teal-600 dark:text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-full border border-teal-500/20">
+          <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
             Default Margin: 40%
           </span>
         </div>
@@ -3065,7 +3596,7 @@ export default function Step2Manager({
               </div>
               <div className="text-right">
                 <span className="text-slate-500 block text-[10px]">Service Charge ({((marginPercent || 0) - ((marginPercent || 0) * (15 / 40))).toFixed(1)}%):</span>
-                <span className="font-mono font-bold text-teal-600 dark:text-teal-400">₹{(currentProduct.service_charge_amount || 0).toLocaleString()}</span>
+                <span className="font-mono font-bold text-amber-600 dark:text-amber-400">₹{(currentProduct.service_charge_amount || 0).toLocaleString()}</span>
               </div>
             </div>
 
@@ -3074,9 +3605,9 @@ export default function Step2Manager({
       </div>
 
       {/* 6. FINANCIAL ESTIMATION SUMMARY */}
-      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-2 border-teal-500 shadow-lg space-y-4">
+      <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-amber-500/50 dark:border-amber-500/30 shadow-lg space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
-          <h3 className="text-xs uppercase font-extrabold tracking-widest text-teal-700 dark:text-teal-400">
+          <h3 className="text-xs uppercase font-extrabold tracking-widest text-amber-600 dark:text-amber-400">
             Financial Estimation Summary — <span className="text-slate-900 dark:text-white font-black">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
           </h3>
           <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
@@ -3097,14 +3628,14 @@ export default function Step2Manager({
 
           <div>
             <span className="text-slate-500 dark:text-slate-400 block text-[11px]">This Product Quoted LS:</span>
-            <span className="text-xl font-black font-mono text-teal-600 dark:text-teal-400 mt-0.5 block">₹{(currentProduct.rounded_total || 0).toLocaleString()}</span>
+            <span className="text-xl font-black font-mono text-amber-600 dark:text-amber-400 mt-0.5 block">₹{(currentProduct.rounded_total || 0).toLocaleString()}</span>
           </div>
 
-          <div className="col-span-2 bg-gradient-to-r from-teal-50 to-emerald-50 dark:from-slate-900 dark:to-slate-950 p-3 rounded-xl border border-teal-200 dark:border-teal-500/40 text-center shadow-sm">
-            <span className="text-teal-700 dark:text-teal-300 block text-[10px] font-bold uppercase tracking-wider">
+          <div className="col-span-2 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent dark:from-amber-950/30 dark:via-slate-900 dark:to-slate-950 p-3 rounded-xl border border-amber-500/30 text-center shadow-sm">
+            <span className="text-amber-700 dark:text-amber-400 block text-[10px] font-bold uppercase tracking-wider">
               ALL PRODUCTS COMBINED TOTAL ({products.length} Products):
             </span>
-            <span className="text-2xl font-black font-mono text-emerald-700 dark:text-emerald-400 mt-0.5 block">
+            <span className="text-2xl font-black font-mono text-amber-500 dark:text-amber-400 mt-0.5 block">
               ₹{(quoteData.rounded_total || 0).toLocaleString()}
             </span>
           </div>
@@ -3112,7 +3643,7 @@ export default function Step2Manager({
       </div>
 
       {vaultSuccessMsg && (
-        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-bold text-center animate-fadeIn">
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-bold text-center animate-fadeIn">
           {vaultSuccessMsg}
         </div>
       )}
@@ -3147,6 +3678,23 @@ export default function Step2Manager({
         </div>
       </div>
       </div>
+
+      {/* PROFESSIONAL IMAGE PREVIEW & ZOOM MODAL */}
+      <ImagePreviewModal
+        isOpen={imagePreviewState.isOpen}
+        onClose={() => setImagePreviewState(prev => ({ ...prev, isOpen: false }))}
+        images={allDesignerImages}
+        initialIndex={imagePreviewState.initialIndex}
+        productTitle={currentProduct.title || `Product ${activeIndex + 1}`}
+      />
+
+      {/* POWER SUPPLY DECISION CALCULATOR MODAL */}
+      <PowerSupplyCalculatorModal
+        isOpen={showPowerSupplyModal}
+        onClose={() => setShowPowerSupplyModal(false)}
+        materialItems={currentMaterials}
+        onApplyPowerSupplies={handleApplyPowerSupplies}
+      />
     </div>
   );
 }

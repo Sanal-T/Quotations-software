@@ -80,7 +80,7 @@ async function performTallySync(hostOverride, portOverride) {
                     });
 
                     db.run("INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                      [existing.id, existing.name, oldRate, rateVal, diff, pct, '⚡ Tally Cloud Auto-Sync']
+                      [existing.id, existing.name, oldRate, rateVal, diff, pct, 'Tally Cloud Auto-Sync']
                     );
                   }
                 }

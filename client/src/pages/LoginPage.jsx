@@ -202,7 +202,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-white flex items-center justify-center p-4 selection:bg-teal-500 selection:text-white relative overflow-hidden transition-colors duration-300">
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-white flex items-center justify-center p-4 selection:bg-amber-500 selection:text-white relative overflow-hidden transition-colors duration-300">
       {/* Theme Toggle Floating Button */}
       {toggleTheme && (
         <button
@@ -215,7 +215,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
       )}
 
       {/* Background Glow Orbs */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-teal-500/10 dark:bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-amber-500/10 dark:bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-amber-500/10 dark:bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="w-full max-w-md bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden backdrop-blur-xl transition-all relative z-10">
@@ -236,7 +236,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
             Quotation & Estimation System
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-center gap-1.5 font-medium">
-            <Building2 className="w-3.5 h-3.5 text-teal-500" />
+            <Building2 className="w-3.5 h-3.5 text-amber-500" />
             Signage, Interior & Exterior
           </p>
 
@@ -248,7 +248,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 onClick={() => { setActiveTab('login'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
                 className={`py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                   activeTab === 'login'
-                    ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+                    ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -261,7 +261,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 onClick={() => { setActiveTab('reset'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
                 className={`py-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                   activeTab === 'reset'
-                    ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+                    ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -280,8 +280,8 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
         )}
 
         {successMessage && (
-          <div className="px-6 py-3 bg-emerald-100 dark:bg-emerald-950/90 text-emerald-800 dark:text-emerald-200 text-xs font-semibold border-b border-emerald-300 dark:border-emerald-800 text-center flex items-center justify-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div className="px-6 py-3 bg-amber-100 dark:bg-amber-950/90 text-amber-800 dark:text-amber-200 text-xs font-semibold border-b border-amber-300 dark:border-amber-800 text-center flex items-center justify-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />
             <span>{successMessage}</span>
           </div>
         )}
@@ -291,7 +291,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
           <form onSubmit={handleLoginSubmit} className="p-6 space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Select Your Name <span className="text-teal-500">*</span>
+                Select Your Name <span className="text-amber-500">*</span>
               </label>
               <div className="relative">
                 <select
@@ -300,7 +300,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                     setSelectedEmployeeName(e.target.value);
                     setResetName(e.target.value);
                   }}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm focus:border-teal-500 outline-none appearance-none cursor-pointer pr-10"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm focus:border-amber-500 outline-none appearance-none cursor-pointer pr-10"
                 >
                   {employees.map(emp => (
                     <option key={emp.id} value={emp.name}>
@@ -316,7 +316,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
               <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 space-y-1 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Department Role:</span>
-                  <span className="font-bold text-teal-700 dark:text-teal-300 px-2.5 py-0.5 rounded-md bg-teal-500/10 border border-teal-500/20">
+                  <span className="font-bold text-amber-700 dark:text-amber-300 px-2.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20">
                     {selectedEmployeeObj.designation} ({selectedEmployeeObj.department})
                   </span>
                 </div>
@@ -334,14 +334,14 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Password <span className="text-teal-500">*</span>
+                  Password <span className="text-amber-500">*</span>
                 </label>
                 <button
                   type="button"
                   onClick={() => { setActiveTab('reset'); setError(''); setSuccessMessage(''); setOtpSent(false); }}
-                  className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1"
+                  className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-amber-500" />
                   <span>Forgot Password?</span>
                 </button>
               </div>
@@ -352,7 +352,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full pl-10 pr-10 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-teal-500 outline-none"
+                  className="w-full pl-10 pr-10 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-amber-500 outline-none"
                 />
                 <button
                   type="button"
@@ -368,13 +368,13 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
             <button
               type="submit"
               disabled={loading || employees.length === 0}
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2"
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 cursor-pointer"
             >
               {loading ? 'Authenticating...' : 'Log In to Workspace'}
             </button>
 
             <p className="text-[11px] text-slate-400 text-center pt-2">
-              🔒 Account creation is restricted to Front Office Manager, System Admin & System Head.
+              Account creation is restricted to Front Office Manager, System Admin & System Head.
             </p>
           </form>
         )}
@@ -384,7 +384,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
           <div className="p-6 space-y-4">
             <div className="text-center pb-2 border-b border-slate-200 dark:border-slate-800">
               <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center justify-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-teal-500" />
+                <ShieldCheck className="w-4 h-4 text-amber-500" />
                 Email OTP Password Reset
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -397,13 +397,13 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
               <form onSubmit={handleSendOtp} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Select Staff Profile <span className="text-teal-500">*</span>
+                    Select Staff Profile <span className="text-amber-500">*</span>
                   </label>
                   <div className="relative">
                     <select
                       value={resetName || selectedEmployeeName}
                       onChange={(e) => setResetName(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-xs focus:border-teal-500 outline-none appearance-none cursor-pointer pr-10"
+                      className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-xs focus:border-amber-500 outline-none appearance-none cursor-pointer pr-10"
                     >
                       {employees.map(emp => (
                         <option key={emp.id} value={emp.name}>
@@ -415,8 +415,8 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-slate-700 dark:text-slate-300 text-xs space-y-1">
-                  <div className="font-extrabold text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-slate-700 dark:text-slate-300 text-xs space-y-1">
+                  <div className="font-extrabold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4" />
                     <span>Secure Direct Dispatch</span>
                   </div>
@@ -428,7 +428,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 flex items-center justify-center gap-2"
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   <span>{loading ? 'Sending OTP Email...' : 'Send Security OTP via Email'}</span>
@@ -447,40 +447,40 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value)}
                     placeholder="Enter 6-digit OTP code"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-teal-500 text-slate-900 dark:text-white font-mono font-extrabold text-base tracking-widest text-center focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-amber-500 text-slate-900 dark:text-white font-mono font-extrabold text-base tracking-widest text-center focus:border-amber-500 outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    New Password <span className="text-teal-500">*</span>
+                    New Password <span className="text-amber-500">*</span>
                   </label>
                   <input
                     type="password"
                     value={resetNewPassword}
                     onChange={(e) => setResetNewPassword(e.target.value)}
                     placeholder="Enter new password (min 4 characters)"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Confirm New Password <span className="text-teal-500">*</span>
+                    Confirm New Password <span className="text-amber-500">*</span>
                   </label>
                   <input
                     type="password"
                     value={resetConfirmPassword}
                     onChange={(e) => setResetConfirmPassword(e.target.value)}
                     placeholder="Re-enter new password"
-                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 flex items-center justify-center gap-2"
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{loading ? 'Verifying OTP...' : 'Verify OTP & Reset Password'}</span>
@@ -510,8 +510,9 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
         {/* INITIAL FIRST-TIME SETUP: Rendered ONLY when database has 0 employees */}
         {activeTab === 'initial_admin' && employees.length === 0 && (
           <form onSubmit={handleInitialAdminRegister} className="p-6 space-y-4">
-            <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/20 text-teal-800 dark:text-teal-200 text-xs text-center font-bold">
-              ⚙️ Initial Company Setup: Register Front Office Manager / Admin Account
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs text-center font-bold flex items-center justify-center gap-2">
+              <Building2 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              <span>Initial Company Setup: Register Front Office Manager / Admin Account</span>
             </div>
 
             <div>
@@ -523,7 +524,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
                 placeholder="e.g. Front Office Manager"
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               />
             </div>
 
@@ -534,7 +535,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
               <select
                 value={regDesignation}
                 onChange={(e) => setRegDesignation(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
               >
                 <option value="Developer">Developer (Admin & Full Control)</option>
                 <option value="System Admin">System Admin</option>
@@ -553,7 +554,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 value={regEmail}
                 onChange={(e) => setRegEmail(e.target.value)}
                 placeholder="e.g. admin@company.com"
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               />
             </div>
 
@@ -566,7 +567,7 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 value={regPhone}
                 onChange={(e) => setRegPhone(e.target.value)}
                 placeholder="e.g. +91 98470 12345"
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               />
             </div>
 
@@ -579,14 +580,14 @@ export default function LoginPage({ onLoginSuccess, theme, toggleTheme }) {
                 value={regPassword}
                 onChange={(e) => setRegPassword(e.target.value)}
                 placeholder="Create initial admin password"
-                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               />
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-black text-sm shadow-lg shadow-teal-500/25 disabled:opacity-50 mt-2"
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 disabled:opacity-50 mt-2"
             >
               {loading ? 'Setting up...' : 'Create Admin Account & Launch'}
             </button>

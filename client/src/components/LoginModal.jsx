@@ -150,7 +150,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
               onClick={() => { setActiveTab('login'); setError(''); }}
               className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                 activeTab === 'login'
-                  ? 'bg-teal-600 text-white shadow-md'
+                  ? 'bg-amber-600 text-white shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -163,7 +163,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
               onClick={() => { setActiveTab('register'); setError(''); }}
               className={`py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                 activeTab === 'register'
-                  ? 'bg-teal-600 text-white shadow-md'
+                  ? 'bg-amber-600 text-white shadow-md'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -184,13 +184,13 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
           <form onSubmit={handleLoginSubmit} className="p-6 space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Select Your Name <span className="text-teal-600 dark:text-teal-400">*</span>
+                Select Your Name <span className="text-amber-600 dark:text-amber-400">*</span>
               </label>
               <div className="relative">
                 <select
                   value={selectedEmployeeName}
                   onChange={(e) => setSelectedEmployeeName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm focus:border-teal-500 outline-none appearance-none cursor-pointer pr-10"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm focus:border-amber-500 outline-none appearance-none cursor-pointer pr-10"
                 >
                   {employees.length === 0 ? (
                     <option value="" disabled>-- No Registered Employees --</option>
@@ -209,7 +209,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
             {selectedEmployeeObj && (
               <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">Department Role:</span>
-                <span className="font-bold text-teal-700 dark:text-teal-300 px-2.5 py-0.5 rounded-md bg-teal-500/10 border border-teal-500/20">
+                <span className="font-bold text-amber-700 dark:text-amber-300 px-2.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20">
                   {selectedEmployeeObj.designation} ({selectedEmployeeObj.department})
                 </span>
               </div>
@@ -217,7 +217,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Password <span className="text-teal-600 dark:text-teal-400">*</span>
+                Password <span className="text-amber-600 dark:text-amber-400">*</span>
               </label>
               <div className="relative">
                 <input
@@ -225,7 +225,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-teal-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:border-amber-500 outline-none"
                 />
                 <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-3" />
               </div>
@@ -234,7 +234,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
             <button
               type="submit"
               disabled={loading || employees.length === 0}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-white font-extrabold text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2"
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black font-extrabold text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2"
             >
               {loading ? 'Authenticating...' : 'Log In to Workspace'}
             </button>
@@ -253,7 +253,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
                 placeholder="e.g. Abhishek Kumar"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               />
             </div>
 
@@ -264,7 +264,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
               <select
                 value={regDesignation}
                 onChange={(e) => setRegDesignation(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               >
                 {designationGroups.map(grp => (
                   <optgroup key={grp.group} label={`-- ${grp.group} --`}>
@@ -285,14 +285,14 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 value={regPassword}
                 onChange={(e) => setRegPassword(e.target.value)}
                 placeholder="Create password"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
               />
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-white font-extrabold text-sm shadow-lg shadow-teal-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2"
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black font-extrabold text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.01] active:scale-95 disabled:opacity-50 mt-2"
             >
               {loading ? 'Creating Account...' : 'Create Account & Log In'}
             </button>

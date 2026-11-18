@@ -93,6 +93,193 @@ export function getDefaultDimUnit(unit = 'SQFT') {
 }
 
 /**
+ * Detects if a material represents the "Wire - letter width x 7.5" automated calculation
+ */
+export function isWireLetterWidthItem(name = '') {
+  if (!name || typeof name !== 'string') return false;
+  const n = name.toLowerCase().trim();
+  return (n.includes('wire') && n.includes('letter width')) || n.includes('letter width x 7.5');
+}
+
+/**
+ * Automates Wire quantity in meters from input letter width in inches:
+ * Equation: Math.ceil((((value * 7.5) / 12) / 3.281) * 1.5)
+ * Any decimal is rounded up to the next whole number (ceiling)
+ */
+export function calculateWireMeters(valInInches) {
+  const num = parseFloat(valInInches) || 0;
+  if (num <= 0) return 0;
+  return Math.ceil((((num * 7.5) / 12) / 3.281) * 1.5);
+}
+
+/**
+ * Human-readable wire calculation formula display
+ */
+export function getWireEquationText(valInInches, calculatedMeters) {
+  const v = parseFloat(valInInches) || 0;
+  if (v <= 0) return '';
+  const m = calculatedMeters !== undefined && calculatedMeters !== '' && calculatedMeters !== null
+    ? calculatedMeters
+    : calculateWireMeters(v);
+  return `(((${v}" × 7.5) ÷ 12) ÷ 3.281) × 1.5 = ${m} Mtr`;
+}
+
+/**
+ * Detects if a material is a Silicon Curve Length item
+ * e.g. "Silicon - 12 m/ curve length", "Silicone - 12 m/ curve length"
+ */
+export function isSiliconCurveLengthItem(name = '') {
+  if (!name || typeof name !== 'string') return false;
+  const n = name.toLowerCase().trim();
+  return (n.includes('silicon') || n.includes('silicone')) && (n.includes('curve') || n.includes('12 m') || n.includes('12m'));
+}
+
+/**
+ * Automates Silicon quantity (number of tubes/NOS) from input curve length in meters:
+ * Equation: Math.ceil(curve_length / 12)
+ * Any minute decimal is rounded up to the next whole number (ceiling).
+ */
+export function calculateSiliconQty(curveLengthMeters) {
+  const val = parseFloat(curveLengthMeters) || 0;
+  if (val <= 0) return 0;
+  return Math.ceil(val / 12);
+}
+
+/**
+ * Human-readable silicon calculation formula display
+ */
+export function getSiliconEquationText(curveLengthMeters, calculatedQty) {
+  const v = parseFloat(curveLengthMeters) || 0;
+  if (v <= 0) return '';
+  const q = calculatedQty !== undefined && calculatedQty !== '' && calculatedQty !== null
+    ? calculatedQty
+    : calculateSiliconQty(v);
+  return `(${v}m ÷ 12) = ${q} NOS`;
+}
+
+/**
+ * Detects if a material is Gum Curve Length item (e.g. "Gum - 30 m/ curve length")
+ */
+export function isGumCurveLengthItem(name = '') {
+  if (!name || typeof name !== 'string') return false;
+  const n = name.toLowerCase().trim();
+  return n.includes('gum') && (n.includes('curve') || n.includes('30 m') || n.includes('30m'));
+}
+
+export function calculateGumQty(curveLengthMeters) {
+  const val = parseFloat(curveLengthMeters) || 0;
+  if (val <= 0) return 0;
+  return Math.ceil(val / 30);
+}
+
+/**
+ * Human-readable gum calculation formula display
+ */
+export function getGumEquationText(curveLengthMeters, calculatedQty) {
+  const v = parseFloat(curveLengthMeters) || 0;
+  if (v <= 0) return '';
+  const q = calculatedQty !== undefined && calculatedQty !== '' && calculatedQty !== null
+    ? calculatedQty
+    : calculateGumQty(v);
+  return `(${v}m ÷ 30) = ${q} NOS`;
+}
+
+export function isCurveLengthMaterialItem(name = '') {
+  return isSiliconCurveLengthItem(name) || isGumCurveLengthItem(name);
+}
+
+/**
+ * Detects if a material name represents a standard 8x4 / 8*4 sheet product
+ * e.g. "10MM Clear 8 X 4 AST", "17MM Bestwood 8 X 4", "16MM Plywood Prestige 8 X 4", "8X4X1.0MM Greenlam",
+ * "3MM LEDSpecial 040 (437) AST", "3MM LED Special Yellow 236 Ast", "3MM LED Special Red 139 AST", "3MM LED Special Orange 268 AST", etc.
+ */
+export function is8x4SheetItem(name = '') {
+  if (!name || typeof name !== 'string') return false;
+  const n = name.trim();
+
+  // 1. Explicit 8x4 or 4x8 dimension in title (e.g. "8x4", "8*4", "8 X 4", "8 X4", "8' x 4'", etc.)
+  if (/(?:\b8\s*(?:'|ft)?\s*[*xX]\s*4(?![0-9])|\b4\s*(?:'|ft)?\s*[*xX]\s*8(?![0-9]))/i.test(n)) {
+    return true;
+  }
+
+  // 2. LED Special / LEDSpecial acrylic sheet materials (standard 8*4 full sheets)
+  // Covers "3MM LEDSpecial 040 (437) AST", "3MM LED Special Yellow 236 Ast",
+  // "3MM LED Special Red 139 AST", "3MM LED Special Orange 268 AST", etc.
+  if (/led\s*special/i.test(n)) {
+    return true;
+  }
+
+  // 3. Known AST cast acrylic sheets (all AST cast acrylic sheets are standard 8x4 / 32 Sq.Ft)
+  // e.g. "3MM ... AST", "2MM ... AST", "10MM ... AST"
+  if (/\bast\b/i.test(n) && /\b\d+(?:\.\d+)?\s*mm\b/i.test(n)) {
+    return true;
+  }
+
+  // 4. Exact normalized matching for target materials
+  const clean = n.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targets = [
+    '3mmledspecial040437ast',
+    '3mmledspecialyellow236ast',
+    '3mmledspecialred139ast',
+    '3mmledspecialorange268ast'
+  ];
+  return targets.some(t => clean.includes(t) || t.includes(clean));
+}
+
+/**
+ * Calculates converted rate when changing unit between Piece/Full Sheet (NOS, PCS) and Sq.Ft (SQFT)
+ * Standard 8x4 full sheet is 8 ft × 4 ft = 32 Sq.Ft.
+ * Full piece rate ÷ 32 = Sq.Ft rate
+ * Sq.Ft rate × 32 = Full piece rate
+ */
+export function convertSheetRateOnUnitChange(itemName = '', currentRate = 0, fromUnit = 'NOS', toUnit = 'SQFT', masterMaterials = []) {
+  const normFrom = normalizeUnit(fromUnit);
+  const normTo = normalizeUnit(toUnit);
+
+  if (!is8x4SheetItem(itemName) || normFrom === normTo) {
+    return currentRate;
+  }
+
+  const rateNum = parseFloat(currentRate) || 0;
+  if (rateNum <= 0) return 0;
+
+  const isFromArea = isAreaUnit(normFrom);
+  const isToArea = isAreaUnit(normTo);
+
+  // Look up master material for canonical reference rate if available
+  const matchedMat = Array.isArray(masterMaterials)
+    ? masterMaterials.find(m => (m.name || m.item || '').trim().toLowerCase() === itemName.trim().toLowerCase())
+    : null;
+  const masterDefaultRate = matchedMat ? (matchedMat.default_rate !== undefined ? matchedMat.default_rate : (matchedMat.rate !== undefined ? matchedMat.rate : null)) : null;
+  const masterUnit = matchedMat?.unit ? normalizeUnit(matchedMat.unit) : 'NOS';
+
+  // Case 1: Switching from Non-Area (e.g. NOS, PCS) -> Area (e.g. SQFT)
+  // Divide full piece price by 32
+  if (!isFromArea && isToArea) {
+    if (masterDefaultRate && masterUnit !== 'SQFT') {
+      if (Math.abs(rateNum - masterDefaultRate) < 0.05) {
+        return Number((masterDefaultRate / 32).toFixed(2));
+      }
+    }
+    return Number((rateNum / 32).toFixed(2));
+  }
+
+  // Case 2: Switching from Area (e.g. SQFT) -> Non-Area (e.g. NOS, PCS)
+  // Multiply sqft price by 32 (or restore canonical master full piece rate)
+  if (isFromArea && !isToArea) {
+    if (masterDefaultRate && masterUnit !== 'SQFT') {
+      const expectedSqft = masterDefaultRate / 32;
+      if (Math.abs(rateNum - expectedSqft) < 0.05) {
+        return masterDefaultRate;
+      }
+    }
+    return Number((rateNum * 32).toFixed(2));
+  }
+
+  return currentRate;
+}
+
+/**
  * Returns configuration metadata for dimensions based on material unit & selected dimension unit:
  * - placeholders, unit symbol, description for tooltips
  */

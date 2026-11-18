@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Layers, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Sparkles, FileText, Wrench, AlertCircle, Save, X, Hash, FileSpreadsheet, Download } from 'lucide-react';
+import { ChevronDown, Layers, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Sparkles, FileText, Wrench, AlertCircle, Save, X, Hash, FileSpreadsheet, Download } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import SearchableSelect from '../components/SearchableSelect';
 import PresetExcelImportModal from '../components/PresetExcelImportModal';
-import { isAreaUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, STANDARD_UNITS, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit } from '../utils/unitUtils';
+import { isAreaUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, STANDARD_UNITS, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, convertSheetRateOnUnitChange, normalizeUnit, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText } from '../utils/unitUtils';
 import { PRESET_CATEGORIES, getCategoryInfo } from '../utils/presetUtils';
 import { PRODUCTION_LABOUR_PRESETS, CNC_CUTTING_THICKNESS_PRESETS, isCncCuttingCharge, matchCncPreset, STANDARD_OPERATIONAL_CHARGES, labourUnitOptions } from '../components/Step2Manager';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
+import { useDialog } from '../context/DialogContext';
 
-export default function PresetsPage() {
+export default function PresetsPage({ onUpdateUndoState }) {
   const navigate = useNavigate();
+  const { confirm, alert } = useDialog();
   const [presets, setPresets] = useState([]);
   const [materialsList, setMaterialsList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -18,6 +20,96 @@ export default function PresetsPage() {
   const [selectedCategory, setSelectedCategory] = useState(() => {
     return localStorage.getItem('interext_presets_category') || 'ALL';
   });
+
+  const [past, setPast] = useState([]);
+  const [future, setFuture] = useState([]);
+  const [actionMsg, setActionMsg] = useState('');
+
+  const undo = async () => {
+    if (past.length === 0) return;
+    const action = past[past.length - 1];
+    const newPast = past.slice(0, past.length - 1);
+
+    try {
+      if (action.type === 'ADD') {
+        await axios.delete(`/api/presets/${action.item.id}`);
+        setActionMsg(`↩️ Reverted: Deleted preset "${action.item.title}"`);
+      } else if (action.type === 'EDIT') {
+        await axios.put(`/api/presets/${action.id}`, action.oldPreset);
+        setActionMsg(`↩️ Reverted changes to preset "${action.oldPreset.title}"`);
+      } else if (action.type === 'DELETE') {
+        await axios.post('/api/presets', action.item);
+        setActionMsg(`↩️ Restored preset "${action.item.title}"`);
+      } else if (action.type === 'IMPORT') {
+        for (const item of (action.items || [])) {
+          try { await axios.delete(`/api/presets/${item.id}`); } catch (e) {}
+        }
+        setActionMsg(`↩️ Reverted imported presets`);
+      }
+
+      setPast(newPast);
+      setFuture(prev => [action, ...prev]);
+      fetchPresets();
+      setTimeout(() => setActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Presets undo error:', err);
+    }
+  };
+
+  const redo = async () => {
+    if (future.length === 0) return;
+    const action = future[0];
+    const newFuture = future.slice(1);
+
+    try {
+      if (action.type === 'ADD') {
+        await axios.post('/api/presets', action.item);
+        setActionMsg(`↪️ Redone: Re-added preset "${action.item.title}"`);
+      } else if (action.type === 'EDIT') {
+        await axios.put(`/api/presets/${action.id}`, action.newPreset);
+        setActionMsg(`↪️ Redone changes to preset "${action.newPreset.title}"`);
+      } else if (action.type === 'DELETE') {
+        await axios.delete(`/api/presets/${action.item.id}`);
+        setActionMsg(`↪️ Redone: Deleted preset "${action.item.title}"`);
+      } else if (action.type === 'IMPORT') {
+        for (const item of (action.items || [])) {
+          try { await axios.post('/api/presets', item); } catch (e) {}
+        }
+        setActionMsg(`↪️ Redone imported presets`);
+      }
+
+      setFuture(newFuture);
+      setPast(prev => [...prev, action]);
+      fetchPresets();
+      setTimeout(() => setActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Presets redo error:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (onUpdateUndoState) {
+      onUpdateUndoState({
+        canUndo: past.length > 0,
+        canRedo: future.length > 0,
+        undo,
+        redo
+      });
+    }
+  }, [past, future]);
+
+  useEffect(() => {
+    return () => {
+      if (onUpdateUndoState) {
+        onUpdateUndoState({
+          canUndo: false,
+          canRedo: false,
+          undo: () => {},
+          redo: () => {}
+        });
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (selectedCategory) {
@@ -48,6 +140,8 @@ export default function PresetsPage() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [showQuickAddLabour, setShowQuickAddLabour] = useState(false);
   const [error, setError] = useState('');
 
   const fetchPresets = async () => {
@@ -73,13 +167,29 @@ export default function PresetsPage() {
     ...PRESET_CATEGORIES
   ], []);
 
-  // Filtered presets (matches Title, Specs, or ID: 1, 2, 3...)
+  // Calculate sequential number per department / category starting from 1
+  const categoryIndexMap = useMemo(() => {
+    const map = new Map();
+    const countByCat = {};
+    const sorted = [...presets].sort((a, b) => (parseInt(a.id) || 0) - (parseInt(b.id) || 0));
+    sorted.forEach(p => {
+      const cat = getCategoryInfo(p.category).fullLabel;
+      countByCat[cat] = (countByCat[cat] || 0) + 1;
+      map.set(p.id, countByCat[cat]);
+    });
+    return map;
+  }, [presets]);
+
+  // Filtered presets (matches Title, Specs, or Department # or ID)
   const filteredPresets = useMemo(() => {
     return presets.filter(p => {
       const catInfo = getCategoryInfo(p.category);
       const matchCat = selectedCategory === 'ALL' || catInfo.fullLabel === selectedCategory || catInfo.label === selectedCategory || catInfo.code === selectedCategory;
       const q = searchQuery.trim().toLowerCase();
+      const deptNum = categoryIndexMap.get(p.id);
       const matchSearch = !q ||
+        String(deptNum) === q ||
+        `#${deptNum}`.toLowerCase() === q ||
         String(p.id).toLowerCase() === q ||
         String(p.id).toLowerCase().includes(q) ||
         `#${p.id}`.toLowerCase().includes(q) ||
@@ -91,17 +201,20 @@ export default function PresetsPage() {
         (p.description && p.description.toLowerCase().includes(q));
       return matchCat && matchSearch;
     });
-  }, [presets, selectedCategory, searchQuery]);
+  }, [presets, selectedCategory, searchQuery, categoryIndexMap]);
 
   // Open Create Modal
   const handleOpenCreate = () => {
     const maxId = presets.reduce((max, p) => Math.max(max, parseInt(p.id) || 0), 0);
     const nextSuggestedId = maxId + 1;
+    const targetCat = selectedCategory !== 'ALL' ? selectedCategory : 'Signage (BS)';
+    const catPresets = presets.filter(p => getCategoryInfo(p.category).fullLabel === targetCat);
     setEditingPreset(null);
     setFormData({
       id: nextSuggestedId,
+      catNumber: catPresets.length + 1,
       title: '',
-      category: 'Signage (BS)',
+      category: targetCat,
       description: '',
       material_items: [],
       frame_items: [],
@@ -114,10 +227,12 @@ export default function PresetsPage() {
   // Open Edit Modal
   const handleOpenEdit = (preset) => {
     setEditingPreset(preset);
+    const catLabel = getCategoryInfo(preset.category).fullLabel;
     setFormData({
       id: preset.id,
+      catNumber: categoryIndexMap.get(preset.id) || preset.id,
       title: preset.title || '',
-      category: getCategoryInfo(preset.category).fullLabel,
+      category: catLabel,
       description: preset.description || '',
       material_items: Array.isArray(preset.material_items) ? [...preset.material_items] : [],
       frame_items: Array.isArray(preset.frame_items) ? [...preset.frame_items] : [],
@@ -136,15 +251,44 @@ export default function PresetsPage() {
     setShowEditorModal(true);
   };
 
+  // When category changes in modal, re-calculate department sequence number starting from 1
+  const handleCategoryChange = (newCat) => {
+    const catPresets = presets.filter(p => getCategoryInfo(p.category).fullLabel === newCat);
+    setFormData(prev => ({
+      ...prev,
+      category: newCat,
+      catNumber: catPresets.length + 1
+    }));
+  };
+
   // Delete Preset
   const handleDeletePreset = async (id, title) => {
-    if (!window.confirm(`Delete preset "${title}" (ID: #${id})?`)) return;
+    const isConfirmed = await confirm({
+      title: `Delete Preset "${title}"?`,
+      message: `Are you sure you want to delete preset "${title}" (ID: #${id})?`,
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
     try {
+      const presetToDelete = presets.find(p => p.id === id);
       await axios.delete(`/api/presets/${id}`);
+      if (presetToDelete) {
+        setPast(prev => [...prev, { type: 'DELETE', item: presetToDelete }]);
+        setFuture([]);
+        setActionMsg(`Deleted preset "${title}"`);
+        setTimeout(() => setActionMsg(''), 5000);
+      }
       fetchPresets();
     } catch (err) {
       console.error('Delete error:', err);
-      alert('Failed to delete preset template.');
+      await alert({
+        title: 'Error Deleting Preset',
+        message: 'Failed to delete preset template from database.',
+        type: 'danger'
+      });
     }
   };
 
@@ -155,17 +299,15 @@ export default function PresetsPage() {
       setError('Preset Title is required.');
       return;
     }
-    if (formData.id === '' || isNaN(parseInt(formData.id)) || parseInt(formData.id) <= 0) {
-      setError('Valid numeric Preset ID (e.g. 1, 2, 3...) is required.');
-      return;
-    }
 
     try {
       setSaving(true);
       setError('');
+      const maxGlobalId = presets.reduce((max, p) => Math.max(max, parseInt(p.id) || 0), 0);
+      const assignedId = editingPreset ? editingPreset.id : (formData.id && !isNaN(parseInt(formData.id)) ? parseInt(formData.id) : (maxGlobalId + 1));
       const payload = {
         ...formData,
-        id: parseInt(formData.id),
+        id: assignedId,
         labour_items: (formData.labour_items || []).map(l => {
           const rateVal = parseFloat(l.rate !== undefined && l.rate !== '' ? l.rate : l.cost) || 0;
           return {
@@ -180,9 +322,17 @@ export default function PresetsPage() {
 
       if (editingPreset) {
         await axios.put(`/api/presets/${editingPreset.id}`, payload);
+        setPast(prev => [...prev, { type: 'EDIT', id: editingPreset.id, oldPreset: editingPreset, newPreset: payload }]);
+        setFuture([]);
+        setActionMsg(` Updated preset "${payload.title}"`);
       } else {
-        await axios.post('/api/presets', payload);
+        const res = await axios.post('/api/presets', payload);
+        const created = res.data || payload;
+        setPast(prev => [...prev, { type: 'ADD', item: created }]);
+        setFuture([]);
+        setActionMsg(`Created preset "${payload.title}"`);
       }
+      setTimeout(() => setActionMsg(''), 5000);
       setShowEditorModal(false);
       fetchPresets();
     } catch (err) {
@@ -195,15 +345,31 @@ export default function PresetsPage() {
 
   // Resequence all preset IDs (1, 2, 3...)
   const handleResequencePresets = async () => {
-    if (!window.confirm('Renumber all presets sequentially starting from 1 (1, 2, 3...)? This will clean up all preset IDs.')) return;
+    const isConfirmed = await confirm({
+      title: 'Renumber All Presets?',
+      message: 'Renumber all presets sequentially starting from 1 (1, 2, 3...)? This will clean up all preset IDs.',
+      confirmText: 'Renumber Presets',
+      cancelText: 'Cancel',
+      type: 'warning',
+      icon: 'warning'
+    });
+    if (!isConfirmed) return;
     try {
       setLoading(true);
       const res = await axios.post('/api/presets/resequence');
-      alert(res.data.message || 'Presets renumbered successfully!');
+      await alert({
+        title: 'Presets Renumbered',
+        message: res.data.message || 'Presets renumbered sequentially starting from 1.',
+        type: 'success'
+      });
       fetchPresets();
     } catch (err) {
       console.error('Resequence error:', err);
-      alert(err.response?.data?.error || 'Failed to renumber presets.');
+      await alert({
+        title: 'Renumbering Failed',
+        message: err.response?.data?.error || 'Failed to renumber presets.',
+        type: 'danger'
+      });
     } finally {
       setLoading(false);
     }
@@ -239,10 +405,41 @@ export default function PresetsPage() {
       }
     }
 
-    const unitHasDimensions = isDimensionApplicable(currentItem.unit);
+    if (field === 'unit') {
+      const prevUnit = editingPreset.material_items[index]?.unit || 'Sq.Ft';
+      currentItem.rate = convertSheetRateOnUnitChange(currentItem.name, currentItem.rate, prevUnit, val, materialsList);
+      currentItem.dim_unit = getDefaultDimUnit(val);
+    }
+
+    const isWire = isWireLetterWidthItem(currentItem.name);
+    const isSilicon = isSiliconCurveLengthItem(currentItem.name);
+    const unitHasDimensions = !isWire && !isSilicon && isDimensionApplicable(currentItem.unit);
     const rate = parseFloat(currentItem.rate) || 0;
 
-    if (unitHasDimensions) {
+    if (isWire) {
+      currentItem.unit = 'MTR';
+      currentItem.height = '';
+      if (field === 'letter_width_in' || field === 'width') {
+        currentItem.letter_width_in = val;
+        currentItem.width = val;
+        const rawVal = val === '' ? 0 : (parseFloat(val) || 0);
+        currentItem.sqft = rawVal > 0 ? calculateWireMeters(rawVal) : 0;
+      } else if (field === 'sqft') {
+        currentItem.sqft = val === '' ? '' : (parseFloat(val) || 0);
+      }
+    } else if (isSilicon) {
+      currentItem.unit = 'NOS';
+      currentItem.height = '';
+      currentItem.dim_unit = 'm';
+      if (field === 'curve_length' || field === 'width') {
+        currentItem.curve_length = val;
+        currentItem.width = val;
+        const rawVal = val === '' ? 0 : (parseFloat(val) || 0);
+        currentItem.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : 0;
+      } else if (field === 'sqft') {
+        currentItem.sqft = val === '' ? '' : (parseFloat(val) || 0);
+      }
+    } else if (unitHasDimensions) {
       const w = parseFloat(currentItem.width) || 0;
       const h = parseFloat(currentItem.height) || 0;
       const dimUnit = currentItem.dim_unit || getDefaultDimUnit(currentItem.unit);
@@ -254,7 +451,7 @@ export default function PresetsPage() {
       } else if (field === 'width' || field === 'height' || field === 'unit' || field === 'dim_unit') {
         currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, dimUnit);
       } else {
-        currentItem.sqft = 1;
+        currentItem.sqft = 0;
       }
     } else {
       // Non-dimension unit (nos, PC, Kg, Ltr, etc.): Clear unnecessary W & H
@@ -263,11 +460,11 @@ export default function PresetsPage() {
       if (field === 'sqft') {
         currentItem.sqft = val === '' ? '' : (parseFloat(val) || 0);
       } else if (currentItem.sqft === undefined || currentItem.sqft === '' || currentItem.sqft === 0) {
-        currentItem.sqft = 1;
+        currentItem.sqft = 0;
       }
     }
 
-    const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined) ? parseFloat(currentItem.sqft) : 1;
+    const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     currentItem.total = Number((qty * rate).toFixed(2));
 
     updated[idx] = currentItem;
@@ -279,28 +476,45 @@ export default function PresetsPage() {
       ...prev,
       material_items: [
         ...prev.material_items,
-        { id: Date.now(), name: '', description: '', width: '', height: '', dim_unit: 'in', sqft: 1, unit: 'Sq.Ft', rate: '', total: 0 }
+        { id: Date.now(), name: '', description: '', width: '', height: '', dim_unit: 'in', sqft: 0, unit: 'SQFT', rate: '', total: 0 }
       ]
     }));
   };
 
+  const handleCreateCustomMaterial = async (idx, nameToCreate) => {
+    if (!nameToCreate || !nameToCreate.trim()) return;
+    const cleanName = nameToCreate.trim();
+    try {
+      await axios.post('/api/materials/custom', {
+        name: cleanName,
+        unit: 'SQFT',
+        rate: 0,
+        category: 'Custom / Preset'
+      });
+      setMaterialsList(prev => [...prev, { name: cleanName, unit: 'SQFT', default_rate: 0, rate: 0, is_custom: true }]);
+    } catch (e) {
+      console.warn('Custom material save error:', e);
+    }
+    handleMaterialChange(idx, 'name', cleanName);
+    handleMaterialChange(idx, 'unit', 'SQFT');
+  };
+
   const handleAddPowerSupply = () => {
-    const defaultPs = POWER_SUPPLY_OPTIONS[0];
     setFormData(prev => ({
       ...prev,
       material_items: [
         ...prev.material_items,
         {
           id: Date.now(),
-          name: defaultPs.name,
-          description: `${defaultPs.wattage} - ${defaultPs.warranty}`,
+          name: 'Power Supply',
+          description: '',
           width: '',
           height: '',
           dim_unit: 'in',
-          sqft: 1,
+          sqft: 0,
           unit: 'nos',
-          rate: defaultPs.rate,
-          total: defaultPs.rate
+          rate: 0,
+          total: 0
         }
       ]
     }));
@@ -318,10 +532,10 @@ export default function PresetsPage() {
           width: '',
           height: '',
           dim_unit: 'in',
-          sqft: 1,
+          sqft: 0,
           unit: 'MTR',
           rate: 55,
-          total: 55
+          total: 0
         }
       ]
     }));
@@ -339,10 +553,10 @@ export default function PresetsPage() {
           width: '',
           height: '',
           dim_unit: 'in',
-          sqft: 1,
+          sqft: 0,
           unit: 'NOS',
           rate: 11,
-          total: 11
+          total: 0
         }
       ]
     }));
@@ -357,15 +571,57 @@ export default function PresetsPage() {
         ...prev.material_items,
         {
           id: Date.now(),
-          name: 'Eco solvent + lamination',
+          name: 'Vinyl Print',
           description: '',
           width: '',
           height: '',
           dim_unit: 'in',
-          sqft: 1,
-          unit: 'Sq.Ft',
-          rate: 41,
-          total: 41
+          sqft: 0,
+          unit: 'SQFT',
+          rate: 0,
+          total: 0
+        }
+      ]
+    }));
+  };
+
+  const handleAddFlex = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'Flex Print',
+          description: '',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 0,
+          unit: 'SQFT',
+          rate: 0,
+          total: 0
+        }
+      ]
+    }));
+  };
+
+  const handleAddAcp = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'ACP',
+          description: '',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 0,
+          unit: 'SQFT',
+          rate: 0,
+          total: 0
         }
       ]
     }));
@@ -393,36 +649,39 @@ export default function PresetsPage() {
     }
     if (field === 'name') {
       const cleanVal = (val || '').toLowerCase().trim();
-      const matched = PRODUCTION_LABOUR_PRESETS.find(
-        p => p.label.toLowerCase() === cleanVal || p.size.toLowerCase() === cleanVal
-      );
-      if (matched) {
-        if (!current.rate && current.rate !== 0) {
-          current.rate = matched.rate;
-          current.cost = matched.rate;
+      if (current.type !== 'custom') {
+        const matched = PRODUCTION_LABOUR_PRESETS.find(
+          p => p.label.toLowerCase() === cleanVal || p.size.toLowerCase() === cleanVal
+        );
+        if (matched) {
+          if (!current.rate && current.rate !== 0) {
+            current.rate = matched.rate;
+            current.cost = matched.rate;
+          }
+          if (!current.size || current.size === '-') current.size = matched.size;
+          if (!current.unit) current.unit = 'LS';
         }
-        if (!current.size || current.size === '-') current.size = matched.size;
-        if (!current.unit) current.unit = 'LS';
-      }
-      if (isCncCuttingCharge(cleanVal)) {
-        if (!current.size || current.size === '-') current.size = '3 mm';
-        if (!current.rate) {
-          current.rate = 15;
-          current.cost = 15;
+        if (cleanVal === 'cnc cutting charge' || cleanVal === 'cnc cutting') {
+          if (!current.size || current.size === '-') current.size = '3 mm';
+          if (!current.rate) {
+            current.rate = 15;
+            current.cost = 15;
+          }
+          current.unit = 'Sq.Ft';
+          current.type = 'cnc';
         }
-        current.unit = 'Sq.Ft';
-      }
-      const matchedOp = STANDARD_OPERATIONAL_CHARGES.find(
-        o => o.name.toLowerCase() === cleanVal || o.id === cleanVal || cleanVal.includes(o.id)
-      );
-      if (matchedOp) {
-        if (!current.rate && current.rate !== 0) {
-          current.rate = matchedOp.rate;
-          current.cost = matchedOp.rate;
+        const matchedOp = STANDARD_OPERATIONAL_CHARGES.find(
+          o => o.name.toLowerCase() === cleanVal || o.id === cleanVal || cleanVal.includes(o.id)
+        );
+        if (matchedOp) {
+          if (!current.rate && current.rate !== 0) {
+            current.rate = matchedOp.rate;
+            current.cost = matchedOp.rate;
+          }
+          if (matchedOp.unit) current.unit = matchedOp.unit;
+          if (matchedOp.hint) current.hint = matchedOp.hint;
+          if (matchedOp.size) current.size = matchedOp.size;
         }
-        if (matchedOp.unit) current.unit = matchedOp.unit;
-        if (matchedOp.hint) current.hint = matchedOp.hint;
-        if (matchedOp.size) current.size = matchedOp.size;
       }
     }
     updated[idx] = current;
@@ -434,7 +693,7 @@ export default function PresetsPage() {
       ...prev,
       labour_items: [
         ...prev.labour_items,
-        { id: Date.now(), name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0, cost: 0, hint: 'Per job' }
+        { id: Date.now(), name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0, cost: 0, type: 'production', hint: 'Per job' }
       ]
     }));
   };
@@ -444,7 +703,7 @@ export default function PresetsPage() {
       ...prev,
       labour_items: [
         ...prev.labour_items,
-        { id: Date.now(), name: 'CNC Cutting Charge', size: '3 mm', unit: 'Sq.Ft', rate: 15, cost: 15, hint: '15/sqft - 3 mm' }
+        { id: Date.now(), name: 'CNC Cutting Charge', size: '3 mm', unit: 'Sq.Ft', rate: 15, cost: 15, type: 'cnc', hint: '15/sqft - 3 mm' }
       ]
     }));
   };
@@ -454,7 +713,7 @@ export default function PresetsPage() {
       ...prev,
       labour_items: [
         ...prev.labour_items,
-        { id: Date.now(), name: '', size: '-', unit: 'Job', rate: '', cost: '', hint: 'Per job' }
+        { id: Date.now(), name: '', size: '-', unit: 'Job', rate: '', cost: '', type: 'custom', hint: 'Per job' }
       ]
     }));
   };
@@ -515,9 +774,9 @@ export default function PresetsPage() {
           <button
             onClick={() => setShowExcelModal(true)}
             title="Import or update presets in bulk from Excel (.xlsx / .csv)"
-            className="px-3.5 py-2.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-sm"
+            className="px-3.5 py-2.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-sm"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <FileSpreadsheet className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             <span>Import from Excel</span>
           </button>
 
@@ -589,7 +848,7 @@ export default function PresetsPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2 py-0.5 text-xs font-mono font-black bg-amber-500 text-slate-950 rounded-lg shadow-sm">
-                      #{preset.id}
+                      #{categoryIndexMap.get(preset.id) || preset.id}
                     </span>
                     <h3 className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-amber-500 transition-colors">
                       {preset.title}
@@ -618,7 +877,7 @@ export default function PresetsPage() {
 
               <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-700/80 flex items-center justify-between">
                 <span className="text-xs text-amber-700 dark:text-amber-300 font-mono font-bold bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
-                  ID: #{preset.id}
+                  ID: #{categoryIndexMap.get(preset.id) || preset.id}
                 </span>
 
                 <div className="flex items-center gap-2">
@@ -685,17 +944,11 @@ export default function PresetsPage() {
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                 <div className="md:col-span-2">
                   <label className="block text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wide mb-1">
-                    Preset ID *
+                    Preset #
                   </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={formData.id !== undefined ? formData.id : ''}
-                    onChange={(e) => setFormData({ ...formData, id: e.target.value })}
-                    placeholder="e.g. 1"
-                    className="w-full bg-amber-500/10 dark:bg-slate-900 border border-amber-400 dark:border-amber-600/70 rounded-xl px-3 py-2 text-xs font-mono font-black text-amber-800 dark:text-amber-300 focus:ring-2 focus:ring-amber-500 text-center outline-none"
-                  />
+                  <div className="w-full bg-amber-500/10 dark:bg-slate-900 border border-amber-400 dark:border-amber-600/70 rounded-xl px-3 py-2 text-xs font-mono font-black text-amber-800 dark:text-amber-300 text-center">
+                    #{editingPreset ? (categoryIndexMap.get(editingPreset.id) || editingPreset.id) : (formData.catNumber || (presets.filter(p => getCategoryInfo(p.category).fullLabel === (formData.category || 'Signage (BS)')).length + 1))}
+                  </div>
                 </div>
 
                 <div className="md:col-span-6">
@@ -714,11 +967,11 @@ export default function PresetsPage() {
 
                 <div className="md:col-span-4">
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
-                    Category
+                    Category / Department
                   </label>
                   <select
                     value={formData.category || 'Signage (BS)'}
-                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    onChange={(e) => handleCategoryChange(e.target.value)}
                     className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-amber-500 font-medium cursor-pointer"
                   >
                     {PRESET_CATEGORIES.map(c => (
@@ -744,52 +997,48 @@ export default function PresetsPage() {
 
               {/* Materials Grid */}
               <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-3">
+                  <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap">
                     <FileText className="w-4 h-4" />
                     <span>Default Material Items ({formData.material_items.length})</span>
                   </h4>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleAddLedStrip}
-                      className="px-2.5 py-1 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 text-xs font-semibold rounded-lg transition flex items-center gap-1 border border-cyan-500/30"
-                      title="Quick add LED Strip"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>LED Strip</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAddLedModule}
-                      className="px-2.5 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold rounded-lg transition flex items-center gap-1 border border-emerald-500/30"
-                      title="Quick add LED Module"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>LED Module</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAddVinyl}
-                      className="px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-semibold rounded-lg transition flex items-center gap-1 border border-rose-500/30"
-                      title="Quick add Vinyl Print / Substrate"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Vinyl</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAddPowerSupply}
-                      className="px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold rounded-lg transition flex items-center gap-1 border border-amber-500/30"
-                      title="Add Power Supply with warranty & wattage options"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Power Supply</span>
-                    </button>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowQuickAdd(v => !v)}
+                        className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-600 transition flex items-center gap-1.5 shadow-sm"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Quick Add</span>
+                        <ChevronDown className="w-3 h-3" />
+                      </button>
+                      {showQuickAdd && (
+                        <div className="absolute right-0 top-full mt-1 w-44 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 py-1">
+                          {[
+                            ['LED Strip', handleAddLedStrip],
+                            ['LED Module', handleAddLedModule],
+                            ['Vinyl Print', handleAddVinyl],
+                            ['Flex Print', handleAddFlex],
+                            ['ACP', handleAddAcp],
+                            ['Power Supply', handleAddPowerSupply]
+                          ].map(([label, fn]) => (
+                            <button
+                              key={label}
+                              type="button"
+                              onClick={() => { fn(); setShowQuickAdd(false); }}
+                              className="w-full text-left px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 transition"
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={handleAddMaterial}
-                      className="px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold rounded-lg transition flex items-center gap-1"
+                      className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg transition flex items-center gap-1.5 shadow-sm"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Add Item</span>
@@ -800,8 +1049,8 @@ export default function PresetsPage() {
                 {formData.material_items.length > 0 && (
                   <div className="grid grid-cols-12 gap-2 px-3 py-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-lg text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                     <div className="col-span-3">Material / Item Name</div>
-                    <div className="col-span-2 text-center">W (Width/Qty)</div>
-                    <div className="col-span-2 text-center">H (Height)</div>
+                    <div className="col-span-2 text-center">W (Width/Qty/Inches)</div>
+                    <div className="col-span-2 text-center">H (Height/Calc Mtr)</div>
                     <div className="col-span-2 text-center">Unit</div>
                     <div className="col-span-2 text-right">Rate (₹)</div>
                     <div className="col-span-1 text-center">Del</div>
@@ -815,8 +1064,10 @@ export default function PresetsPage() {
                     </div>
                   ) : (
                     formData.material_items.map((mat, idx) => {
+                      const isWire = isWireLetterWidthItem(mat.name);
+                      const isSilicon = isSiliconCurveLengthItem(mat.name);
                       const dimConfig = getUnitDimensionConfig(mat.unit, mat.dim_unit);
-                      const isDim = isDimensionApplicable(mat.unit);
+                      const isDim = !isWire && !isSilicon && isDimensionApplicable(mat.unit);
                       const isPs = isPowerSupplyItem(mat.name);
                       const matchedPs = isPs ? matchPowerSupply(mat.name, mat.description, mat.rate) : null;
 
@@ -827,6 +1078,7 @@ export default function PresetsPage() {
                               options={materialsList}
                               value={mat.name || ''}
                               onChange={(val) => handleMaterialChange(idx, 'name', val)}
+                              onCreateCustomMaterial={(val) => handleCreateCustomMaterial(idx, val)}
                               placeholder="Select/Search Material..."
                             />
                             {isPs && (
@@ -846,7 +1098,7 @@ export default function PresetsPage() {
                                       curr.unit = opt.unit || 'nos';
                                       curr.width = '';
                                       curr.height = '';
-                                      const qty = (curr.sqft !== '' && curr.sqft !== undefined) ? parseFloat(curr.sqft) : 1;
+                                      const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
                                       curr.total = Number((qty * opt.rate).toFixed(2));
                                       updated[idx] = curr;
                                       setFormData(prev => ({ ...prev, material_items: updated }));
@@ -855,7 +1107,7 @@ export default function PresetsPage() {
                                   className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5 text-amber-700 dark:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
                                   title="Select Power Supply Model"
                                 >
-                                  <option value="" disabled>-- Select Option --</option>
+                                  <option value="">Choose option</option>
                                   <optgroup label="1: 2 Year Warranty Impex">
                                     {IMPEX_POWER_SUPPLIES.map(p => (
                                       <option key={p.id} value={p.id}>{p.name} (₹{p.rate})</option>
@@ -872,7 +1124,39 @@ export default function PresetsPage() {
                           </div>
 
                           <div className="col-span-2">
-                            {isDim ? (
+                            {isWire ? (
+                              <div className="relative flex items-center">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder='Value (")'
+                                  title='Enter letter width in inches (")'
+                                  value={mat.letter_width_in !== undefined && mat.letter_width_in !== '' ? mat.letter_width_in : (mat.width !== undefined && mat.width !== '' ? mat.width : '')}
+                                  onChange={(e) => handleMaterialChange(idx, 'letter_width_in', e.target.value)}
+                                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 pr-11 text-xs text-slate-900 dark:text-slate-100 text-center font-mono font-bold focus:ring-1 focus:ring-amber-500"
+                                />
+                                <span className="absolute right-1 text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800 rounded px-1.5 py-0.5 border border-slate-200 dark:border-slate-700 pointer-events-none select-none">
+                                  in (")
+                                </span>
+                              </div>
+                            ) : isSilicon ? (
+                              <div className="relative flex items-center">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder='Curve (m)'
+                                  title='Enter curve length in meters (m) - calculates Silicon & Channel Bending'
+                                  value={mat.curve_length !== undefined && mat.curve_length !== '' ? mat.curve_length : (mat.width !== undefined && mat.width !== '' ? mat.width : '')}
+                                  onChange={(e) => handleMaterialChange(idx, 'curve_length', e.target.value)}
+                                  className="w-full bg-slate-50 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-1 pr-11 text-xs text-slate-900 dark:text-slate-100 text-center font-mono font-bold focus:ring-1 focus:ring-amber-500"
+                                />
+                                <span className="absolute right-1 text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-slate-800 rounded px-1.5 py-0.5 border border-amber-200 dark:border-slate-700 pointer-events-none select-none">
+                                  m
+                                </span>
+                              </div>
+                            ) : isDim ? (
                               <div className="relative flex items-center">
                                 <input
                                   type="number"
@@ -910,7 +1194,39 @@ export default function PresetsPage() {
                           </div>
 
                           <div className="col-span-2">
-                            {isDim ? (
+                            {isWire ? (
+                              <div className="relative flex items-center" title="Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="0 m"
+                                  title='Calculated: (((value * 7.5)/12)/3.281)*1.5'
+                                  value={mat.sqft !== undefined && mat.sqft !== null && mat.sqft !== '' && mat.sqft !== 0 ? mat.sqft : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                                  className="w-full bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-700 rounded-lg px-2 py-1 pr-8 text-xs text-amber-900 dark:text-amber-300 text-center font-mono font-extrabold focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                />
+                                <span className="absolute right-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-400 bg-amber-100/90 dark:bg-amber-900/40 rounded px-1 py-0.5 pointer-events-none select-none">
+                                  m
+                                </span>
+                              </div>
+                            ) : isSilicon ? (
+                              <div className="relative flex items-center" title="Calculated Silicon: Math.ceil(curve length / 12)">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="0 NOS"
+                                  title={getSiliconEquationText(mat.curve_length || mat.width, mat.sqft) || 'Calculated: Math.ceil(curve length / 12)'}
+                                  value={mat.sqft !== undefined && mat.sqft !== null && mat.sqft !== '' && mat.sqft !== 0 ? mat.sqft : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                                  className="w-full bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-700 rounded-lg px-2 py-1 pr-11 text-xs text-amber-900 dark:text-amber-300 text-center font-mono font-extrabold focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                />
+                                <span className="absolute right-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-400 bg-amber-100/90 dark:bg-amber-900/40 rounded px-1 py-0.5 pointer-events-none select-none">
+                                  NOS
+                                </span>
+                              </div>
+                            ) : isDim ? (
                               <div className="relative flex items-center">
                                 <input
                                   type="number"
@@ -988,44 +1304,54 @@ export default function PresetsPage() {
 
                   return (
                     <>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
-                        <div>
-                          <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <div className="flex items-center justify-between gap-3 pb-1">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap">
                             <Wrench className="w-4 h-4" />
-                            <span>Default Labour & Processing Charges ({formData.labour_items.length})</span>
+                            <span>Default Labour &amp; Processing Charges ({formData.labour_items.length})</span>
                           </h4>
                           <p className="text-[10px] text-slate-400 mt-0.5">
-                            Add the default labour charge (with letter size dropdown for quotes) or any operational charges.
+                            Add the default labour charge, CNC cutting, or any operational charge.
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={handleAddDefaultLabour}
-                            className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 text-xs font-bold rounded-lg border border-amber-400/40 transition flex items-center gap-1.5 shadow-sm"
-                            title="Add Labour Charge (Default) with size & cost dropdown for quotes"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Labour Charge (Default)</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleAddCncCutting}
-                            className="px-2.5 py-1.5 bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-bold rounded-lg border border-sky-400/40 transition flex items-center gap-1.5 shadow-sm"
-                            title="Add CNC Cutting Charge with thickness dropdown (3mm, 4mm, 5mm, etc.)"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>CNC Cutting Charge</span>
-                          </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => setShowQuickAddLabour(v => !v)}
+                              className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-600 transition flex items-center gap-1.5 shadow-sm"
+                            >
+                              <Layers className="w-3.5 h-3.5" />
+                              <span>Quick Add</span>
+                              <ChevronDown className="w-3 h-3" />
+                            </button>
+                            {showQuickAddLabour && (
+                              <div className="absolute right-0 top-full mt-1 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 py-1">
+                                {[
+                                  ['Labour Charge (Default)', handleAddDefaultLabour],
+                                  ['CNC Cutting Charge', handleAddCncCutting]
+                                ].map(([label, fn]) => (
+                                  <button
+                                    key={label}
+                                    type="button"
+                                    onClick={() => { fn(); setShowQuickAddLabour(false); }}
+                                    className="w-full text-left px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-800 transition"
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                           <button
                             type="button"
                             onClick={handleAddOtherCharge}
-                            className="px-2.5 py-1.5 bg-slate-200/80 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-600 transition flex items-center gap-1.5 shadow-sm"
+                            className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg transition flex items-center gap-1.5 shadow-sm"
                             title="Add custom charge (Bending, Painting, Transportation, etc.)"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Add Other Charge</span>
+                            <span>Add Charge</span>
                           </button>
                         </div>
                       </div>
@@ -1033,7 +1359,7 @@ export default function PresetsPage() {
                       <div className="space-y-2">
                         {formData.labour_items.length === 0 ? (
                           <div className="py-4 px-3 text-center text-xs text-slate-400 dark:text-slate-500 italic bg-white dark:bg-slate-800/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
-                            No labour charges added yet. Click <span className="text-amber-500 font-bold">Labour Charge (Default)</span>, <span className="text-sky-600 dark:text-sky-400 font-bold">CNC Cutting</span>, or <span className="font-bold text-slate-700 dark:text-slate-300">Add Other Charge</span> above.
+                            No labour charges added yet. Use <span className="font-bold text-slate-700 dark:text-slate-300">Quick Add</span> or <span className="text-amber-500 font-bold">Add Charge</span> above.
                           </div>
                         ) : (
                           <>
@@ -1045,7 +1371,7 @@ export default function PresetsPage() {
                               <div className="col-span-1"></div>
                             </div>
                             {formData.labour_items.map((lab, idx) => {
-                              const isCnc = isCncCuttingCharge(lab.name);
+                              const isCnc = (lab.type === 'cnc' || (lab.name && lab.name.toLowerCase().trim() === 'cnc cutting charge')) && lab.type !== 'custom';
                               const matchedCnc = isCnc ? matchCncPreset(lab.size, lab.rate) : null;
 
                               return (
@@ -1053,49 +1379,62 @@ export default function PresetsPage() {
                                 <div className="col-span-4">
                                   <input
                                     type="text"
-                                    list="preset_labour_options"
-                                    placeholder="Expense Name (e.g. CNC Cutting)"
+                                    placeholder="Expense Name (e.g. Scaffolding, Bending, Transport)"
                                     value={lab.name || ''}
                                     onChange={(e) => handleLabourChange(idx, 'name', e.target.value)}
                                     className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 font-semibold outline-none focus:border-amber-500"
                                   />
                                 </div>
                                 <div className="col-span-3">
-                                  {isCnc ? (
-                                    <select
-                                      value={matchedCnc?.id || (lab.size === '-' || !lab.size ? 'none' : 'custom')}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val === 'custom') {
-                                          handleLabourChange(idx, 'size', '');
-                                        } else if (val === 'none') {
-                                          handleMultipleLabourFields(idx, { size: '-', rate: 15, cost: 15, unit: 'Sq.Ft' });
-                                        } else {
-                                          const p = CNC_CUTTING_THICKNESS_PRESETS.find(x => x.id === val);
-                                          if (p) {
-                                            handleMultipleLabourFields(idx, { size: p.size, rate: p.rate, cost: p.rate, unit: 'Sq.Ft' });
+                                  {isCnc && !lab.is_custom_size ? (
+                                    <div className="flex items-center gap-1">
+                                      <select
+                                        value={matchedCnc?.id || (lab.size === '-' || !lab.size ? 'none' : 'custom')}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          if (val === 'custom') {
+                                            handleMultipleLabourFields(idx, { is_custom_size: true });
+                                          } else if (val === 'none') {
+                                            handleMultipleLabourFields(idx, { size: '-', rate: 15, cost: 15, unit: 'Sq.Ft' });
+                                          } else {
+                                            const p = CNC_CUTTING_THICKNESS_PRESETS.find(x => x.id === val);
+                                            if (p) {
+                                              handleMultipleLabourFields(idx, { size: p.size, rate: p.rate, cost: p.rate, unit: 'Sq.Ft' });
+                                            }
                                           }
-                                        }
-                                      }}
-                                      className="w-full bg-slate-50 dark:bg-slate-900 border border-sky-400 dark:border-sky-600 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-200 font-mono font-semibold text-center outline-none focus:border-sky-500 cursor-pointer shadow-sm"
-                                      title="Select CNC cutting thickness"
-                                    >
-                                      <option value="none">- Select Thickness -</option>
-                                      {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
-                                        <option key={p.id} value={p.id}>
-                                          {p.size} (₹{p.rate}/sqft)
-                                        </option>
-                                      ))}
-                                      <option value="custom">✏️ Custom...</option>
-                                    </select>
+                                        }}
+                                        className="w-full bg-slate-50 dark:bg-slate-900 border border-sky-400 dark:border-sky-600 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-200 font-mono font-semibold text-center outline-none focus:border-sky-500 cursor-pointer shadow-sm"
+                                        title="Select CNC cutting thickness"
+                                      >
+                                        <option value="none">- Select Thickness -</option>
+                                        {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
+                                          <option key={p.id} value={p.id}>
+                                            {p.size} (₹{p.rate}/sqft)
+                                          </option>
+                                        ))}
+                                        <option value="custom">Custom...</option>
+                                      </select>
+                                    </div>
                                   ) : (
-                                    <input
-                                      type="text"
-                                      placeholder="Size / Spec (e.g. 3 mm)"
-                                      value={lab.size !== undefined ? lab.size : '-'}
-                                      onChange={(e) => handleLabourChange(idx, 'size', e.target.value)}
-                                      className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-200 font-mono text-center outline-none focus:border-amber-500"
-                                    />
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        placeholder="-"
+                                        value={lab.size && lab.size !== '-' ? lab.size : ''}
+                                        onChange={(e) => handleLabourChange(idx, 'size', e.target.value)}
+                                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-200 font-mono text-center outline-none focus:border-amber-500 placeholder:text-slate-400/40 dark:placeholder:text-slate-500/40 placeholder:opacity-30 placeholder:font-light"
+                                      />
+                                      {isCnc && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMultipleLabourFields(idx, { is_custom_size: false })}
+                                          className="p-1 text-sky-600 hover:text-sky-700 dark:text-sky-400 text-[10px] font-bold shrink-0"
+                                          title="Switch back to thickness presets dropdown"
+                                        >
+                                          Presets
+                                        </button>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                                 <div className="col-span-2">
@@ -1112,7 +1451,7 @@ export default function PresetsPage() {
                                 <div className="col-span-2">
                                   <input
                                     type="number"
-                                    step="1"
+                                    step="any"
                                     min="0"
                                     placeholder="Rate ₹"
                                     value={lab.rate !== undefined && lab.rate !== '' ? lab.rate : (lab.cost !== undefined ? lab.cost : '')}
@@ -1135,26 +1474,6 @@ export default function PresetsPage() {
                             })}
                           </>
                         )}
-                        <datalist id="preset_labour_options">
-                          <option value="Labour Charge (Default)" label="Size & Rate Dropdown in Quotation (Below 12&quot;, 12-14&quot;, etc.)" />
-                          <option value="CNC Cutting Charge" label="₹15/sqft - 3 mm thickness" />
-                          <option value="Channel Bending Charge" label="₹10/m" />
-                          <option value="Fiber Laser Cutting Charge" label="₹75-100/sqft" />
-                          <option value="SS Titanium Bending" label="₹15/m" />
-                          <option value="SS Titanium Welding" label="₹250/m" />
-                          <option value="Erection Labour" label="₹1500" />
-                          <option value="Transportation" label="₹40/km" />
-                          <option value="Transportation Charges" label="₹40/km" />
-                          <option value='Labour Charge Below 12"' label="₹250" />
-                          <option value='Labour Charge 12" - 14"' label="₹300" />
-                          <option value='Labour Charge 15" - 20"' label="₹350" />
-                          <option value='Labour Charge 20" x 30"' label="₹400" />
-                          <option value="Powder Coating Charge" />
-                          <option value="Painting & Finishing" />
-                          <option value="Site Visit & Recce" />
-                          <option value="Packing & Forwarding" />
-                          <option value="Crane / Scaffolding Lift" />
-                        </datalist>
                       </div>
                     </>
                   );

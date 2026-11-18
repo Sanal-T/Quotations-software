@@ -26,32 +26,45 @@ import {
   Sun,
   Moon,
   Lock,
-  Unlock
+  Unlock,
+  Zap,
+  Check,
+  Eye,
+  Maximize2
 } from 'lucide-react';
 import SearchableSelect from './SearchableSelect';
-import UndoRedoButtons from './UndoRedoButtons';
 import PresetSelector from './PresetSelector';
+import OptionTabs from './OptionTabs';
 import ProductTabs from './ProductTabs';
-import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS } from '../utils/unitUtils';
-import { PRESET_CATEGORIES } from '../utils/presetUtils';
-import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
+import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
+import AddCustomMaterialModal from './AddCustomMaterialModal';
+import ImagePreviewModal from './ImagePreviewModal';
+import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem } from '../utils/unitUtils';
+import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
+import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
 import axios from 'axios';
+import { useDialog } from '../context/DialogContext';
 
 export default function Step1Designer({
   currentUser,
   quoteData,
   updateQuoteData,
   materialsList = [],
+  onRefreshMaterials,
   onNextStep,
   canUndo,
   canRedo,
   undo,
   redo,
+  undoCount = 0,
+  redoCount = 0,
+  onOpenUndoHistory = null,
   isLocked,
   onUnlockQuote
 }) {
   const navigate = useNavigate();
+  const { alert } = useDialog();
   const [uploadingCategory, setUploadingCategory] = useState(null);
   const [uploadError, setUploadError] = useState('');
 
@@ -79,6 +92,419 @@ export default function Step1Designer({
   const currentMaterials = Array.isArray(currentProduct.material_items) ? currentProduct.material_items : [];
   const currentFrameItems = Array.isArray(currentProduct.frame_items) ? currentProduct.frame_items : [];
 
+  const [showPowerSupplyModal, setShowPowerSupplyModal] = useState(false);
+  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
+  const [customModalInitialData, setCustomModalInitialData] = useState(null);
+  const [customModalTargetRow, setCustomModalTargetRow] = useState(null);
+  const [customModalTargetSection, setCustomModalTargetSection] = useState('material');
+
+  const handleOpenAddCustomModal = (initialName = '', rowIndex = null, section = 'material') => {
+    setCustomModalInitialData({ name: initialName });
+    setCustomModalTargetRow(rowIndex);
+    setCustomModalTargetSection(section);
+    setShowAddCustomModal(true);
+  };
+
+  const handleCustomMaterialSaved = (savedMaterial) => {
+    if (typeof onRefreshMaterials === 'function') {
+      onRefreshMaterials();
+    }
+
+    if (savedMaterial.target_section === 'structure') {
+      // Structure material handling if needed
+    } else {
+      if (customModalTargetRow !== null && currentMaterials[customModalTargetRow]) {
+        const updatedItems = [...currentMaterials];
+        const curr = { ...updatedItems[customModalTargetRow] };
+        curr.name = savedMaterial.name;
+        curr.unit = savedMaterial.unit || curr.unit || 'SQFT';
+        curr.rate = savedMaterial.rate !== undefined ? savedMaterial.rate : (savedMaterial.default_rate || curr.rate || 0);
+        if (savedMaterial.description) curr.description = savedMaterial.description;
+        
+        const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+        const r = parseFloat(curr.rate) || 0;
+        curr.total = Number((qty * r).toFixed(2));
+        updatedItems[customModalTargetRow] = curr;
+        updateQuoteData({ material_items: updatedItems });
+      } else {
+        const newItem = {
+          id: Date.now(),
+          name: savedMaterial.name,
+          description: savedMaterial.description || '',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 0,
+          unit: savedMaterial.unit || 'SQFT',
+          rate: savedMaterial.rate !== undefined ? savedMaterial.rate : (savedMaterial.default_rate || 0),
+          total: 0
+        };
+        updateQuoteData({ material_items: [...currentMaterials, newItem] });
+        scrollToRowElement('tbody tr[data-material-row="true"]', true);
+      }
+    }
+  };
+
+  // Electrical Load & Power Supply Decision Engine (Watts * Meter * 2 -> Next 100W)
+  const lightingLoad = useMemo(() => {
+    return calculateTotalLightingLoad(currentMaterials);
+  }, [currentMaterials]);
+
+  const psRecommendations = useMemo(() => {
+    return recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+  }, [lightingLoad.targetWatts]);
+
+  const handleApplyPowerSupplies = (newRows = []) => {
+    if (!newRows || newRows.length === 0) return;
+
+    // Remove any existing default/placeholder or uncalculated power supplies
+    const cleanList = currentMaterials.filter(item => !isPowerSupplyItem(item.name));
+
+    // Find index of the last lighting / LED strip item
+    let lastLightingIndex = -1;
+    for (let i = cleanList.length - 1; i >= 0; i--) {
+      if (isLightingItem(cleanList[i])) {
+        lastLightingIndex = i;
+        break;
+      }
+    }
+
+    let updatedList = [];
+    if (lastLightingIndex !== -1) {
+      // Insert right below the last lighting item
+      updatedList = [
+        ...cleanList.slice(0, lastLightingIndex + 1),
+        ...newRows,
+        ...cleanList.slice(lastLightingIndex + 1)
+      ];
+    } else {
+      updatedList = [...cleanList, ...newRows];
+    }
+
+    updateQuoteData({ material_items: updatedList });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  // Dynamic Custom Dropdowns & Variant Configurations (Power Supply, LED Modules, Vinyl Print, Flex Print, etc.)
+  const [customDropdownConfigs, setCustomDropdownConfigs] = useState([]);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const quickMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (quickMenuRef.current && !quickMenuRef.current.contains(event.target)) {
+        setQuickAddOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    axios.get('/api/custom-dropdowns')
+      .then(res => setCustomDropdownConfigs(res.data || []))
+      .catch(err => console.error('Error fetching custom dropdown configs in Step1:', err));
+  }, []);
+
+  const matchCustomDropdown = (itemOrName, section = 'all') => {
+    if (!itemOrName || !customDropdownConfigs || customDropdownConfigs.length === 0) return null;
+    const materialName = typeof itemOrName === 'string' ? itemOrName : (itemOrName.name || '');
+    const cleanName = materialName.toLowerCase().trim();
+    const dropdownId = typeof itemOrName === 'object' ? itemOrName.custom_dropdown_id : null;
+    const dropdownName = typeof itemOrName === 'object' ? itemOrName.custom_dropdown_name : null;
+
+    if (!cleanName && !dropdownId && !dropdownName) return null;
+
+    // Filter candidate configs by target_section FIRST
+    const validConfigs = customDropdownConfigs.filter(config => {
+      if (!config.target_section || config.target_section === 'all' || section === 'all') return true;
+      return config.target_section === section;
+    });
+
+    if (dropdownId) {
+      const found = validConfigs.find(c => String(c.id) === String(dropdownId));
+      if (found) {
+        if (!cleanName) return found;
+        const belongs = Array.isArray(found.options) && found.options.some(opt => {
+          const optName = (opt.name || '').toLowerCase().trim();
+          return optName && (cleanName === optName || optName.includes(cleanName) || cleanName.includes(optName));
+        });
+        if (belongs) return found;
+      }
+    }
+    if (dropdownName) {
+      const found = validConfigs.find(c => (c.name || '').toLowerCase() === dropdownName.toLowerCase());
+      if (found) {
+        if (!cleanName) return found;
+        const belongs = Array.isArray(found.options) && found.options.some(opt => {
+          const optName = (opt.name || '').toLowerCase().trim();
+          return optName && (cleanName === optName || optName.includes(cleanName) || cleanName.includes(optName));
+        });
+        if (belongs) return found;
+      }
+    }
+
+    if (!cleanName) return null;
+
+    for (const config of validConfigs) {
+
+      const hasMatchingOption = Array.isArray(config.options) && config.options.some(opt => {
+        const optName = (opt.name || '').toLowerCase().trim();
+        return optName && (cleanName === optName || (cleanName.length >= 6 && optName.length >= 6 && (cleanName.startsWith(optName) || optName.startsWith(cleanName))));
+      });
+      if (hasMatchingOption) {
+        return config;
+      }
+
+      const keywords = (config.trigger_keywords || config.name || '')
+        .toLowerCase()
+        .split(/[,;]+/)
+        .map(k => k.trim())
+        .filter(Boolean);
+
+      const matchedKeyword = keywords.some(k => {
+        if (!k) return false;
+        if (['led', 'strip', 'sheet', 'pipe', 'supply', 'print', 'film'].includes(k)) return false;
+        if (k.length <= 3) {
+          const reg = new RegExp(`(^|[^a-zA-Z0-9])${k}([^a-zA-Z0-9]|$)`, 'i');
+          return reg.test(cleanName);
+        }
+        return cleanName.includes(k);
+      });
+      if (matchedKeyword) {
+        return config;
+      }
+    }
+    return null;
+  };
+
+  const getDropdownColorClass = (color = 'indigo') => {
+    switch (color) {
+      case 'amber':
+        return {
+          box: 'bg-amber-500/10 dark:bg-slate-950/80 border-amber-500/40',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
+        };
+      case 'cyan':
+        return {
+          box: 'bg-cyan-500/10 dark:bg-slate-950/80 border-cyan-500/40',
+          label: 'text-cyan-600 dark:text-cyan-400',
+          select: 'text-cyan-700 dark:text-cyan-300 focus:ring-cyan-500'
+        };
+      case 'emerald':
+        return {
+          box: 'bg-amber-500/10 dark:bg-slate-950/80 border-amber-500/40',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
+        };
+      case 'purple':
+        return {
+          box: 'bg-purple-500/10 dark:bg-slate-950/80 border-purple-500/40',
+          label: 'text-purple-600 dark:text-purple-400',
+          select: 'text-purple-700 dark:text-purple-300 focus:ring-purple-500'
+        };
+      case 'violet':
+        return {
+          box: 'bg-violet-500/10 dark:bg-slate-950/80 border-violet-500/40',
+          label: 'text-violet-600 dark:text-violet-400',
+          select: 'text-violet-700 dark:text-violet-300 focus:ring-violet-500'
+        };
+      case 'blue':
+        return {
+          box: 'bg-amber-500/10 dark:bg-slate-950/80 border-amber-500/40',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
+        };
+      case 'rose':
+        return {
+          box: 'bg-rose-500/10 dark:bg-slate-950/80 border-rose-500/40',
+          label: 'text-rose-600 dark:text-rose-400',
+          select: 'text-rose-700 dark:text-rose-300 focus:ring-rose-500'
+        };
+      default:
+        return {
+          box: 'bg-amber-500/10 dark:bg-slate-950/80 border-amber-500/40',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
+        };
+    }
+  };
+
+  const renderCustomDropdownPicker = (matchedDropdown, item, itemIdx) => {
+    if (!matchedDropdown) return null;
+    const colorStyles = getDropdownColorClass(matchedDropdown.badge_color || 'indigo');
+    const optionsList = Array.isArray(matchedDropdown.options) ? matchedDropdown.options : [];
+    if (optionsList.length === 0) return null;
+
+    const handleSelectOption = (opt) => {
+      if (!opt) return;
+      const updatedItems = [...currentMaterials];
+      const curr = { ...updatedItems[itemIdx] };
+      curr.name = opt.name;
+      curr.custom_dropdown_id = matchedDropdown.id;
+      curr.custom_dropdown_name = matchedDropdown.name;
+      if (opt.specs || opt.description) {
+        curr.description = opt.specs || opt.description;
+      }
+      curr.custom_dropdown_option_name = opt.name;
+      if (opt.specs || opt.description) {
+        curr.description = opt.specs || opt.description;
+      }
+      if (opt.unit) {
+        curr.unit = opt.unit;
+      }
+      if (opt.rate !== undefined && opt.rate > 0) {
+        curr.rate = opt.rate;
+      }
+      const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
+      const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
+      curr.total = Number((qty * r).toFixed(2));
+      updatedItems[itemIdx] = curr;
+      updateQuoteData({ material_items: updatedItems });
+    };
+
+    const handleClearOption = () => {
+      const baseName = matchedDropdown.name || item.name || '';
+      const updatedItems = [...currentMaterials];
+      const curr = { ...updatedItems[itemIdx] };
+      curr.name = baseName;
+      curr.custom_dropdown_option_name = '';
+      curr.description = '';
+      curr.rate = 0;
+      curr.total = 0;
+      updatedItems[itemIdx] = curr;
+      updateQuoteData({ material_items: updatedItems });
+    };
+
+    const cleanItemName = (item.name || '').trim().toLowerCase();
+    const cleanItemDesc = (item.description || '').trim().toLowerCase();
+
+    // Check if the current item name is just the generic category/parent name
+    const isGenericPlaceholder = () => {
+      if (!cleanItemName) return true;
+      // If no option was explicitly chosen and rate is 0/empty/not set, always treat as placeholder
+      if (!item.custom_dropdown_option_name && (!item.rate || parseFloat(item.rate) === 0)) {
+        return true;
+      }
+      const ddName = (matchedDropdown.name || '').toLowerCase().trim();
+      if (cleanItemName === ddName) return true;
+
+      const triggers = (matchedDropdown.trigger_keywords || '')
+        .toLowerCase()
+        .split(/[,;]+/)
+        .map(t => t.trim())
+        .filter(Boolean);
+      if (triggers.includes(cleanItemName)) return true;
+
+      const genericList = [
+        'squire pipe', 'square pipe', 'ms pipe', 'ms flat', 'ms channel', 'ms channel / joist',
+        'ms angle', 'acp', 'acp sheet', 'vinyl', 'vinyl print', 'flex', 'flex print',
+        'aluminium section', 'aluminum section', 'aluminium angle', 'aluminum angle',
+        'led strip', 'led module', 'power supply', 'multiwood'
+      ];
+      return genericList.includes(cleanItemName);
+    };
+
+    let matchedOpt = null;
+
+    // 1. Explicitly recorded option from previous selection
+    if (item.custom_dropdown_option_name) {
+      matchedOpt = optionsList.find(o => o.name && o.name.trim().toLowerCase() === item.custom_dropdown_option_name.trim().toLowerCase());
+    }
+
+    // 2. Only match by name or spec if NOT a generic category placeholder!
+    if (!matchedOpt && !isGenericPlaceholder()) {
+      // Exact name match
+      matchedOpt = optionsList.find(o => o.name && o.name.trim().toLowerCase() === cleanItemName);
+
+      // Match if item.name is longer and contains the option name exactly
+      if (!matchedOpt && cleanItemName) {
+        matchedOpt = optionsList.find(o => {
+          const oName = (o.name || '').trim().toLowerCase();
+          return oName && oName.length >= 4 && cleanItemName.includes(oName);
+        });
+      }
+
+      // Match by unique non-generic description/specs
+      if (!matchedOpt && cleanItemDesc) {
+        const genericSpecs = ['mtr', 'sqft', 'sq.ft', 'sqft.', 'nos', 'pcs', 'kg', 'ls', 'ft', 'rft', 'pc', 'pkt', 'roll', 'set', 'box', '-', ''];
+        if (!genericSpecs.includes(cleanItemDesc)) {
+          matchedOpt = optionsList.find(o => {
+            const oSpec = (o.specs || '').trim().toLowerCase();
+            return oSpec && oSpec === cleanItemDesc;
+          });
+        }
+      }
+    }
+
+    const groupedOptions = {};
+    const ungroupedOptions = [];
+    optionsList.forEach(o => {
+      const grp = (o.group || o.tier1 || '').trim();
+      if (grp && grp !== 'Standard Options' && grp !== 'Custom Preset') {
+        if (!groupedOptions[grp]) groupedOptions[grp] = [];
+        groupedOptions[grp].push(o);
+      } else {
+        ungroupedOptions.push(o);
+      }
+    });
+
+    const getOptName = (p) => p.name || (p.tier1 ? `${p.tier1} ${p.tier2 || ''}`.trim() : (p.specs || 'Option'));
+
+    return (
+      <div className={`mt-1 flex items-center gap-1 ${colorStyles.box} p-1 rounded-lg border`}>
+        <span className={`text-[10px] font-bold ${colorStyles.label} shrink-0`}>
+          {matchedDropdown.label || 'Select:'}
+        </span>
+        <select
+          value={matchedOpt ? getOptName(matchedOpt) : ''}
+          onChange={(e) => {
+            const selName = e.target.value;
+            if (!selName) {
+              handleClearOption();
+              return;
+            }
+            const opt = optionsList.find(o => getOptName(o) === selName || o.name === selName);
+            if (opt) handleSelectOption(opt);
+          }}
+          className={`w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 ${colorStyles.select} focus:outline-none focus:ring-1 cursor-pointer`}
+          title={`Select ${matchedDropdown.name} Option`}
+        >
+          <option value="">Choose option</option>
+          {ungroupedOptions.map((p, pIdx) => {
+            const optVal = getOptName(p);
+            const cleanSpecs = (p.specs || p.tier2 || '').trim();
+            const cleanName = optVal.toLowerCase();
+            const cleanSpecAlpha = cleanSpecs.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const isRedundant = cleanSpecAlpha && cleanName.replace(/[^a-z0-9]/g, '').includes(cleanSpecAlpha);
+            return (
+              <option key={`ungrouped-${pIdx}`} value={optVal}>
+                {optVal} {cleanSpecs && !isRedundant ? `(${cleanSpecs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+              </option>
+            );
+          })}
+          {Object.entries(groupedOptions).map(([grpName, groupOpts]) => (
+            <optgroup key={grpName} label={grpName}>
+              {groupOpts.map((p, pIdx) => {
+                const optVal = getOptName(p);
+                const cleanSpecs = (p.specs || p.tier2 || '').trim();
+                const cleanName = optVal.toLowerCase();
+                const cleanSpecAlpha = cleanSpecs.toLowerCase().replace(/[^a-z0-9]/g, '');
+                const isRedundant = cleanSpecAlpha && cleanName.replace(/[^a-z0-9]/g, '').includes(cleanSpecAlpha);
+                return (
+                  <option key={`grp-${pIdx}`} value={optVal}>
+                    {optVal} {cleanSpecs && !isRedundant ? `(${cleanSpecs})` : ''} {p.rate > 0 ? `(₹${p.rate})` : ''}
+                  </option>
+                );
+              })}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+    );
+  };
+
   // Update top-level metadata fields
   const handleMetaChange = (field, value) => {
     updateQuoteData({ [field]: value });
@@ -100,7 +526,7 @@ export default function Step1Designer({
       }
     }
 
-    const clientName = quoteData.client_name || 'Signature Foam';
+    const clientName = quoteData.client_name || 'Client Unspecified';
     const projectName = quoteData.project_name || 'Signage Project';
 
     try {
@@ -109,20 +535,24 @@ export default function Step1Designer({
         quote_id: currentId || `QT-${Date.now()}`,
         client_name: clientName,
         project_name: projectName,
-        status: 'Forwarded to Cost Manager'
+        status: 'Estimator Part'
       };
       updateQuoteData({
         quote_id: updatedQuote.quote_id,
         client_name: clientName,
         project_name: projectName,
-        status: 'Forwarded to Cost Manager'
+        status: 'Estimator Part'
       });
       await axios.post('/api/quotes', {
         ...updatedQuote,
         currentUser
       });
       if (currentUser?.department === 'Designers') {
-        alert(`Quote ${updatedQuote.quote_id} forwarded to Cost Manager successfully!`);
+        await alert({
+          title: 'Quotation Forwarded',
+          message: `Quote #${updatedQuote.quote_id} has been successfully forwarded to Cost Manager!`,
+          type: 'success'
+        });
         navigate('/dashboard');
       } else if (onNextStep) {
         onNextStep();
@@ -132,7 +562,11 @@ export default function Step1Designer({
     } catch (err) {
       console.error('Forward quote error:', err);
       const errMsg = err.response?.data?.error || err.message || 'Failed to forward quote to Cost Manager.';
-      alert(`Forward Error: ${errMsg}`);
+      await alert({
+        title: 'Forwarding Error',
+        message: errMsg,
+        type: 'danger'
+      });
     }
   };
 
@@ -157,18 +591,27 @@ export default function Step1Designer({
           currentItem.rate = matchedPs.rate !== undefined ? matchedPs.rate : currentItem.rate;
           currentItem.unit = matchedPs.unit || 'nos';
         } else {
-          const defaultPs = POWER_SUPPLY_OPTIONS[0];
-          currentItem.name = defaultPs.name;
-          currentItem.description = `${defaultPs.wattage} - ${defaultPs.warranty}`;
-          currentItem.rate = defaultPs.rate;
-          currentItem.unit = defaultPs.unit || 'nos';
+          currentItem.name = value || 'Power Supply';
+          currentItem.description = '';
+          currentItem.rate = 0;
+          currentItem.unit = 'nos';
+          currentItem.custom_dropdown_option_name = '';
         }
       } else {
         const matchedMat = materialsList.find(m => (m.name || '').trim().toLowerCase() === (value || '').trim().toLowerCase());
         if (matchedMat) {
           const selectedRate = matchedMat.default_rate !== undefined ? matchedMat.default_rate : (matchedMat.rate !== undefined ? matchedMat.rate : currentItem.rate);
-          currentItem.rate = selectedRate;
-          currentItem.unit = matchedMat.unit || currentItem.unit || 'SQFT';
+          const masterUnit = matchedMat.unit || 'NOS';
+          const targetUnit = currentItem.unit || masterUnit;
+
+          // If current row is already set to an Area unit (e.g. SQFT) and the 8x4 sheet item has a full-sheet master rate in NOS, convert to SQFT rate immediately
+          if (is8x4SheetItem(value) && isAreaUnit(targetUnit) && !isAreaUnit(masterUnit)) {
+            currentItem.rate = Number((selectedRate / 32).toFixed(2));
+            currentItem.unit = targetUnit;
+          } else {
+            currentItem.rate = selectedRate;
+            currentItem.unit = masterUnit;
+          }
 
           // Auto-extract width & height from material title e.g. "8 X 4", "144" x 48"", "10x4", "8x4"
           const dimMatch = value.match(/(\d+(?:\.\d+)?)\s*(?:"|'|ft|in)?\s*[\*xX]\s*(\d+(?:\.\d+)?)/);
@@ -182,16 +625,136 @@ export default function Step1Designer({
                 currentItem.description = `${parsedW}' x ${parsedH}'`;
               }
             }
+          } else if (is8x4SheetItem(value)) {
+            if (!currentItem.description || currentItem.description.trim() === '') {
+              currentItem.description = "8' x 4'";
+            }
+          } else if (isSiliconCurveLengthItem(value) || isGumCurveLengthItem(value)) {
+            currentItem.unit = 'NOS';
+            currentItem.dim_unit = 'm';
+            currentItem.height = '';
+            // Auto-inherit curve length from any already-filled curve length item in the product
+            const existingCurve = updatedItems.find((it, i) => i !== index && (isSiliconCurveLengthItem(it.name) || isGumCurveLengthItem(it.name)) && (it.curve_length || it.width));
+            if (existingCurve && (existingCurve.curve_length || existingCurve.width)) {
+              const cVal = existingCurve.curve_length || existingCurve.width;
+              const rawCVal = parseFloat(cVal) || 0;
+              currentItem.width = cVal;
+              currentItem.curve_length = cVal;
+              if (isSiliconCurveLengthItem(value)) {
+                currentItem.sqft = rawCVal > 0 ? calculateSiliconQty(rawCVal) : '';
+              } else {
+                currentItem.sqft = rawCVal > 0 ? calculateGumQty(rawCVal) : '';
+              }
+            }
           }
         }
       }
     }
 
+    if (field === 'unit') {
+      const prevUnit = updatedItems[index]?.unit || 'SQFT';
+      currentItem.rate = convertSheetRateOnUnitChange(currentItem.name, currentItem.rate, prevUnit, value, materialsList);
+      currentItem.dim_unit = getDefaultDimUnit(value);
+    }
+
     // Auto-calculate Quantity and Total Amount based on standard equations
-    const applicable = isDimensionApplicable(currentItem.unit);
+    const isWire = isWireLetterWidthItem(currentItem.name);
+    const isSilicon = isSiliconCurveLengthItem(currentItem.name);
+    const isGum = isGumCurveLengthItem(currentItem.name);
+    const isCurve = isSilicon || isGum;
+    const applicable = !isWire && !isCurve && isDimensionApplicable(currentItem.unit);
     const rate = parseFloat(currentItem.rate) || 0;
 
-    if (applicable) {
+    let updatedExpenses = quoteData.expenses;
+    let expensesChanged = false;
+
+    if (isWire) {
+      currentItem.unit = 'MTR';
+      currentItem.height = '';
+      if (field === 'width' || field === 'letter_width_in') {
+        currentItem.width = value;
+        currentItem.letter_width_in = value;
+        const rawVal = value === '' ? 0 : (parseFloat(value) || 0);
+        currentItem.sqft = rawVal > 0 ? calculateWireMeters(rawVal) : 0;
+      } else if (field === 'sqft') {
+        currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
+      }
+    } else if (isCurve) {
+      currentItem.unit = 'NOS';
+      currentItem.height = '';
+      currentItem.dim_unit = 'm';
+      if (field === 'width' || field === 'curve_length') {
+        const rawVal = value === '' ? 0 : (parseFloat(value) || 0);
+        const cleanVal = value === '' ? '' : value;
+
+        // Synchronize curve length across ALL curve length items (Silicon & Gum) in the product
+        updatedItems.forEach((it) => {
+          const itSilicon = isSiliconCurveLengthItem(it.name);
+          const itGum = isGumCurveLengthItem(it.name);
+          if (itSilicon || itGum) {
+            it.width = cleanVal;
+            it.curve_length = cleanVal;
+            it.unit = 'NOS';
+            it.dim_unit = 'm';
+            it.height = '';
+            if (itSilicon) {
+              it.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+            } else if (itGum) {
+              it.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+            }
+            const itRate = parseFloat(it.rate) || 0;
+            const itQty = (it.sqft !== '' && it.sqft !== undefined && it.sqft !== null) ? (parseFloat(it.sqft) || 0) : 0;
+            it.total = Number((itQty * itRate).toFixed(2));
+          }
+        });
+
+        // Also ensure currentItem reflects updated fields
+        currentItem.width = cleanVal;
+        currentItem.curve_length = cleanVal;
+        currentItem.unit = 'NOS';
+        currentItem.dim_unit = 'm';
+        currentItem.height = '';
+        if (isSilicon) {
+          currentItem.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+        } else if (isGum) {
+          currentItem.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+        }
+
+        // Auto-calculate channel bending charge in expenses
+        if (updatedExpenses) {
+          if (Array.isArray(updatedExpenses)) {
+            updatedExpenses = updatedExpenses.map(exp => {
+              const k = (exp.key || exp.name || '').toLowerCase();
+              if (k.includes('channel_bending') || k.includes('channel bending')) {
+                const expRate = parseFloat(exp.rate) || 10;
+                expensesChanged = true;
+                return { ...exp, qty: rawVal, amount: Number((rawVal * expRate).toFixed(2)) };
+              }
+              return exp;
+            });
+          } else if (typeof updatedExpenses === 'object') {
+            const expObj = updatedExpenses.channel_bending_charge || updatedExpenses.channel_bending;
+            if (expObj) {
+              const expRate = parseFloat(expObj.rate) || 10;
+              updatedExpenses = {
+                ...updatedExpenses,
+                channel_bending_charge: {
+                  ...expObj,
+                  name: expObj.name || 'Channel Bending Charge',
+                  unit: expObj.unit || 'Mtr',
+                  qty: rawVal,
+                  rate: expRate,
+                  amount: Number((rawVal * expRate).toFixed(2))
+                }
+              };
+              expensesChanged = true;
+            }
+          }
+        }
+      } else if (field === 'sqft') {
+        currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
+      }
+    } else if (applicable) {
       const w = parseFloat(currentItem.width) || 0;
       const h = parseFloat(currentItem.height) || 0;
       const dimUnit = currentItem.dim_unit || getDefaultDimUnit(currentItem.unit);
@@ -218,7 +781,11 @@ export default function Step1Designer({
     currentItem.total = Number((qtyOrSqft * rate).toFixed(2));
     updatedItems[index] = currentItem;
 
-    updateQuoteData({ material_items: updatedItems });
+    const quotePayload = { material_items: updatedItems };
+    if (expensesChanged) {
+      quotePayload.expenses = updatedExpenses;
+    }
+    updateQuoteData(quotePayload);
   };
 
   const scrollToRowElement = (selectorOrIndex, andFocus = false) => {
@@ -276,52 +843,79 @@ export default function Step1Designer({
   };
 
   const handleAddPowerSupplyRow = () => {
-    const defaultPs = POWER_SUPPLY_OPTIONS[0];
+    if (lightingLoad.hasLighting && lightingLoad.targetWatts > 0) {
+      const recs = recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+      if (recs.length > 0) {
+        const newRows = recs.map(p => createPowerSupplyMaterialRow(p, p.count || 1));
+        handleApplyPowerSupplies(newRows);
+        return;
+      }
+    }
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('power supply') || kw.includes('smps') || kw.includes('driver');
+    });
     const newItem = {
       id: Date.now(),
-      name: defaultPs.name,
-      description: `${defaultPs.wattage} - ${defaultPs.warranty}`,
-      width: '',
-      height: '',
-      dim_unit: 'in',
-      sqft: 0,
-      unit: 'nos',
-      rate: defaultPs.rate,
-      total: 0
-    };
-    updateQuoteData({ material_items: [...currentMaterials, newItem] });
-    scrollToRowElement('tbody tr[data-material-row="true"]', false);
-  };
-
-  const handleAddLedStripRow = () => {
-    const newItem = {
-      id: Date.now(),
-      name: 'LED Strip White 14000 K - 9W',
-      description: '9W 12V 14000K',
+      name: 'Power Supply',
+      description: '',
       width: '',
       height: '',
       dim_unit: 'in',
       sqft: 1,
+      unit: 'nos',
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null,
+      custom_dropdown_option_name: ''
+    };
+    handleApplyPowerSupplies([newItem]);
+  };
+
+  const handleAddLedStripRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('strip') || kw.includes('led strip');
+    });
+
+    const newItem = {
+      id: Date.now(),
+      name: 'LED Strip',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
       unit: 'MTR',
-      rate: 55,
-      total: 55
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
   };
 
   const handleAddLedModuleRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('module') || kw.includes('led module');
+    });
+
     const newItem = {
       id: Date.now(),
-      name: 'LED Module 1.5 W',
-      description: '1.5W 12V Standard',
+      name: 'LED Module',
+      description: '',
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: 1,
+      sqft: 0,
       unit: 'NOS',
-      rate: 11,
-      total: 11
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
@@ -330,17 +924,144 @@ export default function Step1Designer({
   const handleAddLedRow = handleAddLedStripRow;
 
   const handleAddVinylRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('vinyl') || kw.includes('print') || kw.includes('radium') || kw.includes('film');
+    });
+
     const newItem = {
       id: Date.now(),
-      name: 'Eco solvent + lamination',
+      name: 'Vinyl Print',
       description: '',
       width: '',
       height: '',
       dim_unit: 'in',
-      sqft: 1,
+      sqft: 0,
       unit: 'SQFT',
-      rate: 41,
-      total: 41
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddFlexRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('flex') || kw.includes('hoarding') || kw.includes('star');
+    });
+
+    const newItem = {
+      id: Date.now(),
+      name: 'Flex Print',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'SQFT',
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddAcpRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('acp') || kw.includes('archer') || kw.includes('eurobond') || kw.includes('alstone');
+    });
+
+    const newItem = {
+      id: Date.now(),
+      name: 'ACP',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'SQFT',
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddMultiwoodRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('multiwood') || kw.includes('bestwood') || kw.includes('thomson');
+    });
+
+    const newItem = {
+      id: Date.now(),
+      name: 'Multiwood',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'NOS',
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddAluminiumRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('aluminium section') || kw.includes('aluminum section') || kw.includes('alu section');
+    });
+
+    const newItem = {
+      id: Date.now(),
+      name: 'Aluminium Section',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'NOS',
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
+    };
+    updateQuoteData({ material_items: [...currentMaterials, newItem] });
+    scrollToRowElement('tbody tr[data-material-row="true"]', false);
+  };
+
+  const handleAddAluminiumAngleRow = () => {
+    const matchedConfig = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('aluminium angle') || kw.includes('aluminum angle') || kw.includes('alu angle');
+    });
+
+    const newItem = {
+      id: Date.now(),
+      name: 'Aluminium Angle',
+      description: '',
+      width: '',
+      height: '',
+      dim_unit: 'in',
+      sqft: 0,
+      unit: 'NOS',
+      rate: 0,
+      total: 0,
+      custom_dropdown_id: matchedConfig?.id || null,
+      custom_dropdown_name: matchedConfig?.name || null
     };
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', false);
@@ -399,7 +1120,7 @@ export default function Step1Designer({
     const updatedItems = [...currentFrameItems];
     const currentItem = { ...updatedItems[index], [field]: value };
     const rate = parseFloat(currentItem.rate) || 0;
-    const qty = parseFloat(currentItem.sqft) || 1;
+    const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
 
     currentItem.total = Number((qty * rate).toFixed(2));
     updatedItems[index] = currentItem;
@@ -426,7 +1147,23 @@ export default function Step1Designer({
     updateQuoteData({ frame_items: updated });
   };
 
-  const [previewModalUrl, setPreviewModalUrl] = useState(null);
+  const [imagePreviewState, setImagePreviewState] = useState({
+    isOpen: false,
+    initialIndex: 0
+  });
+
+  const allDesignerImages = useMemo(() => {
+    const list = [];
+    if (images.signage) list.push({ url: images.signage, title: 'Signage Proof' });
+    if (images.day_view) list.push({ url: images.day_view, title: 'Day Placement' });
+    if (images.night_view) list.push({ url: images.night_view, title: 'Night View' });
+    if (Array.isArray(images.consumption)) {
+      images.consumption.forEach((cImg, i) => {
+        if (cImg) list.push({ url: cImg, title: `CAD Diagram #${i + 1}` });
+      });
+    }
+    return list;
+  }, [images]);
 
   // Helper to process and upload a single file, returning image URL
   const uploadSingleFile = async (file, category) => {
@@ -649,19 +1386,26 @@ export default function Step1Designer({
       {/* STEP 1 MAIN CONTENT WRAPPER */}
       <div className={`space-y-8 ${locked ? 'pointer-events-none opacity-80 select-none' : ''}`}>
         {/* 1. PROJECT METADATA CARD */}
-        <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md dark:shadow-xl transition-colors">
-        <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-200 dark:border-slate-700/80">
-          <div className="flex items-center gap-2">
-            <Layers className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-wide">
-              Designer Section — Project Specifications & Metadata
-            </h2>
+        <div className="card-elevated p-5 sm:p-6 transition-colors">
+        <div className="flex items-center justify-between gap-3 mb-5 pb-3.5 border-b border-slate-200/80 dark:border-slate-800">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 text-slate-950 font-black flex items-center justify-center shadow-md shadow-amber-500/25 shrink-0">
+              <Layers className="w-6 h-6 stroke-[2.2]" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                Designer Section — Project Specifications & Metadata
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium">
+                Enter client information, quote identifiers, and key project metadata.
+              </p>
+            </div>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
             <button
               onClick={handleForwardToCostManager}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition hover:scale-[1.02] active:scale-95"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               <Send className="w-4 h-4" />
               <span>Forward to Cost Manager</span>
@@ -669,22 +1413,22 @@ export default function Step1Designer({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Quote ID <span className="text-teal-600 dark:text-teal-400 font-bold">*</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Quote ID <span className="text-amber-500 font-bold">*</span>
             </label>
             <input
               type="text"
               value={quoteData.quote_id || ''}
               onChange={(e) => handleMetaChange('quote_id', e.target.value)}
               placeholder="e.g. 201"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-teal-700 dark:text-teal-300 font-mono text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-amber-700 dark:text-amber-400 font-mono text-xs font-bold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Client Name <span className="text-rose-500 font-bold">*</span>
             </label>
             <input
@@ -692,12 +1436,12 @@ export default function Step1Designer({
               value={quoteData.client_name || ''}
               onChange={(e) => handleMetaChange('client_name', e.target.value)}
               placeholder="e.g. Signature Foam"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium focus:border-teal-500 outline-none"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Contact Number
             </label>
             <input
@@ -705,12 +1449,12 @@ export default function Step1Designer({
               value={quoteData.contact_number || ''}
               onChange={(e) => handleMetaChange('contact_number', e.target.value)}
               placeholder="e.g. +91 98470 12345"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono focus:border-teal-500 outline-none"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono font-bold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Place / Location
             </label>
             <input
@@ -718,31 +1462,50 @@ export default function Step1Designer({
               value={quoteData.place || ''}
               onChange={(e) => handleMetaChange('place', e.target.value)}
               placeholder="e.g. Kalayanthani"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Date
             </label>
             <input
               type="date"
               value={quoteData.quote_date || ''}
               onChange={(e) => handleMetaChange('quote_date', e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
             />
           </div>
         </div>
       </div>
 
-      {/* MULTI-PRODUCT TABS MANAGER */}
-      <div data-no-enter-nav="true">
+      {/* MULTI-QUOTATION OPTIONS & PRODUCTS NAVIGATION */}
+      <div className="space-y-3" data-no-enter-nav="true">
+        <OptionTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          readOnly={false}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
+        />
         <ProductTabs
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           showAmounts={false}
           readOnly={false}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
         />
       </div>
 
@@ -752,19 +1515,21 @@ export default function Step1Designer({
       </div>
 
       {/* ACTIVE PRODUCT HEADER & SPECIFICATION CARD */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-5 border border-slate-200 dark:border-slate-700/80 shadow-sm space-y-3">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-700/60">
           <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded-lg bg-teal-600 text-white font-mono font-black text-xs flex items-center justify-center">
+            <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 text-slate-950 font-mono font-black text-xs flex items-center justify-center shadow-xs">
               {activeIndex + 1}
             </span>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Configuring Product: <span className="text-teal-600 dark:text-teal-400 font-extrabold">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
+              Configuring Product: <span className="text-amber-600 dark:text-amber-400 font-extrabold">{currentProduct.title || `Product ${activeIndex + 1}`}</span>
             </h3>
           </div>
-          <span className="text-xs text-slate-400 font-medium">
-            Product {activeIndex + 1} of {products.length}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-400 font-medium hidden sm:inline">
+              Product {activeIndex + 1} of {products.length}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -792,7 +1557,7 @@ export default function Step1Designer({
               value={currentProduct.title || ''}
               onChange={(e) => updateQuoteData({ title: e.target.value })}
               placeholder="e.g. Main Entrance ACP Sign Board"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:border-teal-500 outline-none"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold focus:border-amber-500 outline-none"
             />
           </div>
 
@@ -805,7 +1570,7 @@ export default function Step1Designer({
               value={currentProduct.designer_name !== undefined ? currentProduct.designer_name : (quoteData.designer_name || '')}
               onChange={(e) => updateQuoteData({ designer_name: e.target.value })}
               placeholder="e.g. Designer Name"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
 
@@ -818,7 +1583,7 @@ export default function Step1Designer({
               value={currentProduct.estimator_name !== undefined ? currentProduct.estimator_name : (quoteData.estimator_name || '')}
               onChange={(e) => updateQuoteData({ estimator_name: e.target.value })}
               placeholder="e.g. Estimator Name"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
 
@@ -831,18 +1596,20 @@ export default function Step1Designer({
               value={currentProduct.specification || ''}
               onChange={(e) => updateQuoteData({ specification: e.target.value })}
               placeholder="e.g. 144&quot; x 48&quot; ACP Backing with 3D Acrylic LED Letters..."
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
         </div>
       </div>
 
+      {!isAcpWorkCategory(currentProduct.category) && (
+      <>
       {/* 2. CATEGORIZED MULTI-IMAGE PROOF UPLOADER GRID */}
-      <div data-no-enter-nav="true" className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md dark:shadow-xl space-y-6 transition-colors">
+      <div data-no-enter-nav="true" className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl space-y-6 transition-colors">
         <div className="pb-3 border-b border-slate-200 dark:border-slate-700/80">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-wide flex items-center gap-2">
-            <ImageIcon className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-            <span>Visual Proof & Images — <span className="text-teal-600 dark:text-teal-400">{currentProduct.title || `Product ${activeIndex + 1}`}</span></span>
+            <ImageIcon className="w-5 h-5 text-amber-500" />
+            <span>Visual Proof & Images — <span className="text-amber-600 dark:text-amber-400">{currentProduct.title || `Product ${activeIndex + 1}`}</span></span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Upload single visual proofs (Signage Render, Day View, Night View) and multiple dynamic Material Consumption CAD cutting diagrams.
@@ -871,29 +1638,56 @@ export default function Step1Designer({
                 <div
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => handleSingleDrop(e, cat.key)}
-                  className="relative min-h-[160px] flex flex-col items-center justify-center border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-teal-500 rounded-xl bg-white dark:bg-slate-900 p-2.5 transition group"
+                  className="relative min-h-[160px] flex flex-col items-center justify-center rounded-2xl bg-white dark:bg-slate-900 transition group"
                 >
                   {imgUrl ? (
-                    <div className="relative w-full h-36 flex flex-col items-center justify-center bg-slate-100 dark:bg-slate-950 rounded-lg p-2 border border-slate-200 dark:border-slate-800">
-                      <img
-                        src={imgUrl}
-                        alt={cat.title}
-                        onClick={() => setPreviewModalUrl(imgUrl)}
-                        className="max-h-24 max-w-full object-contain rounded cursor-zoom-in hover:scale-105 transition-transform duration-200"
-                        title="Click to view full screen"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveSingleImage(cat.key)}
-                        className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white hover:bg-rose-500 shadow-md z-10"
-                        title="Remove Image"
+                    <div className="relative w-full h-44 rounded-2xl overflow-hidden bg-slate-50 dark:bg-slate-950/70 border border-slate-200/90 dark:border-slate-800 shadow-sm flex flex-col group/card transition-all duration-200 hover:border-amber-500/50 hover:shadow-lg">
+                      {/* Image Viewer Area */}
+                      <div
+                        onClick={() => {
+                          const foundIdx = allDesignerImages.findIndex(i => i.url === imgUrl);
+                          setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, foundIdx) });
+                        }}
+                        className="relative w-full flex-1 flex items-center justify-center p-3 cursor-pointer overflow-hidden"
+                        title="Click to expand & preview in high resolution"
                       >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-[10px] text-teal-600 dark:text-teal-400 font-bold mt-1">✓ Attached (Click to expand)</span>
+                        <img
+                          src={imgUrl}
+                          alt={cat.title}
+                          className="max-h-28 max-w-full object-contain rounded-lg drop-shadow-sm group-hover/card:scale-105 transition-transform duration-300"
+                        />
+                        {/* Hover Overlay with Frosted Pill */}
+                        <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/card:opacity-100 transition-opacity duration-200 flex items-center justify-center backdrop-blur-[2px]">
+                          <span className="px-3 py-1.5 rounded-full bg-slate-900/95 text-white text-xs font-bold shadow-lg border border-white/10 flex items-center gap-1.5 transform scale-90 group-hover/card:scale-100 transition-transform duration-200">
+                            <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Preview</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Card Footer Bar */}
+                      <div className="px-3 py-2 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between z-10">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300 truncate">
+                          <Eye className="w-3 h-3 text-amber-500 shrink-0" />
+                          <span className="truncate">{cat.title}</span>
+                        </div>
+
+                        {/* Sleek Delete Action */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveSingleImage(cat.key);
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition cursor-pointer"
+                          title="Remove Image"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer p-3 text-center">
+                    <label className="w-full h-44 flex flex-col items-center justify-center cursor-pointer p-4 text-center border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-amber-500 rounded-2xl bg-white dark:bg-slate-900 transition">
                       <input
                         type="file"
                         accept="image/*"
@@ -917,13 +1711,13 @@ export default function Step1Designer({
         <div className="bg-slate-50 dark:bg-slate-900/60 p-5 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2 border-b border-slate-200 dark:border-slate-700/80">
             <div className="flex items-center gap-2">
-              <div className="p-2 rounded-lg text-emerald-500 bg-emerald-500/10">
+              <div className="p-2 rounded-lg text-amber-500 bg-amber-500/10">
                 <Grid className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   Material Consumption Images (Customizable Multiple Diagrams)
-                  <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
                     {images.consumption.length} Attached
                   </span>
                 </h3>
@@ -933,7 +1727,7 @@ export default function Step1Designer({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 cursor-pointer transition hover:scale-[1.02] active:scale-95">
+            <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 cursor-pointer transition hover:scale-[1.02] active:scale-95">
               <input
                 type="file"
                 accept="image/*"
@@ -949,31 +1743,59 @@ export default function Step1Designer({
           {/* Grid of Uploaded Consumption Images */}
           {images.consumption.length === 0 ? (
             <div className="p-8 text-center border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-slate-400 text-xs">
-              <Grid className="w-8 h-8 mx-auto mb-2 opacity-30 text-emerald-500" />
+              <Grid className="w-8 h-8 mx-auto mb-2 opacity-30 text-amber-500" />
               <span>No Material Consumption diagrams attached yet.</span>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {images.consumption.map((imgUrl, cIdx) => (
-                <div key={cIdx} className="relative group bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col items-center">
-                  <div className="relative w-full h-52 flex items-center justify-center bg-slate-50 dark:bg-slate-950 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800">
+                <div
+                  key={cIdx}
+                  className="relative group/cad bg-gradient-to-b from-white to-slate-50 dark:from-slate-900 dark:to-slate-950 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col transition-all duration-300 hover:shadow-xl hover:border-amber-500/50"
+                >
+                  {/* Image Viewer Area */}
+                  <div
+                    onClick={() => {
+                      const foundIdx = allDesignerImages.findIndex(i => i.url === imgUrl);
+                      setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, foundIdx) });
+                    }}
+                    className="relative w-full h-48 flex items-center justify-center p-3 cursor-pointer overflow-hidden bg-slate-50/50 dark:bg-slate-950/50"
+                    title={`Click to preview & zoom Diagram #${cIdx + 1}`}
+                  >
                     <img
                       src={imgUrl}
                       alt={`Consumption Diagram ${cIdx + 1}`}
-                      className="w-full h-full object-contain p-1"
+                      className="max-h-full max-w-full object-contain drop-shadow-sm group-hover/cad:scale-105 transition-transform duration-300"
                     />
+
+                    {/* Hover Overlay with Frosted Pill */}
+                    <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover/cad:opacity-100 transition-opacity duration-200 flex items-center justify-center backdrop-blur-[2px]">
+                      <span className="px-3.5 py-1.5 rounded-full bg-slate-900/95 text-white text-xs font-bold shadow-lg border border-white/10 flex items-center gap-1.5 transform scale-90 group-hover/cad:scale-100 transition-transform duration-200">
+                        <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Preview</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Card Footer Bar */}
+                  <div className="px-3.5 py-2 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between z-10">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200 truncate font-mono">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                      <span>CAD Diagram #{cIdx + 1}</span>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => handleRemoveConsumptionImage(cIdx)}
-                      className="absolute top-1 right-1 p-1 rounded-full bg-rose-600 text-white hover:bg-rose-500 shadow transition"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveConsumptionImage(cIdx);
+                      }}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition cursor-pointer"
                       title="Remove Diagram"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 mt-2 font-mono">
-                    Diagram #{cIdx + 1}
-                  </span>
                 </div>
               ))}
             </div>
@@ -985,65 +1807,229 @@ export default function Step1Designer({
         )}
       </div>
 
+      </>
+      )}
+
       {/* 3. MAIN SIGNAGE MATERIAL BOQ GRID */}
-      <div className="bg-white dark:bg-slate-800/90 rounded-2xl p-6 border border-slate-200 dark:border-slate-700/80 shadow-md dark:shadow-xl space-y-4 transition-colors">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl space-y-4 transition-colors">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700/80">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-wide flex items-center gap-2">
-              <Calculator className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-              <span>Material Specification Grid — <span className="text-teal-600 dark:text-teal-400">{currentProduct.title || `Product ${activeIndex + 1}`}</span></span>
+              <Calculator className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+              <span>Material Specification Grid — <span className="text-amber-600 dark:text-amber-400">{currentProduct.title || `Product ${activeIndex + 1}`}</span></span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Specify component sizes (Width x Height), materials, and quantities for Cost Manager estimation.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {/* 1. Sleek Quick-Add Presets Dropdown */}
+            <div className="relative" ref={quickMenuRef}>
+              <button
+                type="button"
+                onClick={() => setQuickAddOpen(prev => !prev)}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition shadow-xs cursor-pointer select-none ${
+                  quickAddOpen
+                    ? 'bg-amber-500 text-slate-950 border-amber-400 ring-2 ring-amber-400/30'
+                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200'
+                }`}
+                title="Quick insert predefined materials & custom dropdown presets"
+              >
+                <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>+ Quick Material Presets</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${quickAddOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {quickAddOpen && (
+                <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl z-50 p-2.5 space-y-2.5 animate-in fade-in zoom-in-95 duration-150">
+                  {/* Category 1: Lighting & Electrical */}
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-2 py-0.5">
+                      Lighting & Power
+                    </div>
+                    <div className="grid grid-cols-1 gap-1 mt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => { handleAddLedStripRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 hover:text-cyan-700 dark:hover:text-cyan-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-cyan-500"></span>
+                          <span>LED Strip</span>
+                        </span>
+                        <span className="text-[10px] text-cyan-600 dark:text-cyan-400 font-mono bg-cyan-500/10 px-1.5 py-0.5 rounded">Preset</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleAddLedModuleRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                          <span>LED Module</span>
+                        </span>
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded">Preset</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleAddPowerSupplyRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                          <span>Power Supply</span>
+                        </span>
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded">Impex / Osram</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="h-px bg-slate-100 dark:bg-slate-800" />
+
+                  {/* Category 2: Printing */}
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-2 py-0.5">
+                      Printing & Media
+                    </div>
+                    <div className="grid grid-cols-1 gap-1 mt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => { handleAddVinylRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                          <span>Vinyl Print</span>
+                        </span>
+                        <span className="text-[10px] text-rose-600 dark:text-rose-400 font-mono bg-rose-500/10 px-1.5 py-0.5 rounded">Eco / Latex</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleAddFlexRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                          <span>Flex Print</span>
+                        </span>
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded">Star / Backlit</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="h-px bg-slate-100 dark:bg-slate-800" />
+
+                  {/* Category 3: Cladding & Aluminium */}
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-2 py-0.5">
+                      Sheets & Profiles
+                    </div>
+                    <div className="grid grid-cols-1 gap-1 mt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => { handleAddAcpRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                          <span>ACP Sheet</span>
+                        </span>
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded">Euro / Viva / Alstone</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleAddAluminiumRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 hover:text-cyan-700 dark:hover:text-cyan-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-cyan-500"></span>
+                          <span>Aluminium Section</span>
+                        </span>
+                        <span className="text-[10px] text-cyan-600 dark:text-cyan-400 font-mono bg-cyan-500/10 px-1.5 py-0.5 rounded">40x25 / 50x25</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { handleAddAluminiumAngleRow(); setQuickAddOpen(false); }}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 hover:text-amber-700 dark:hover:text-amber-300 transition text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                          <span>Aluminium Angle</span>
+                        </span>
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono bg-amber-500/10 px-1.5 py-0.5 rounded">25x25</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Custom Material Modal Trigger */}
             <button
               type="button"
-              onClick={handleAddLedStripRow}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
-              title="Quick Add LED Strip"
+              onClick={() => handleOpenAddCustomModal('', null, 'material')}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition shadow-xs cursor-pointer"
+              title="Add and save new custom material to system catalog"
             >
-              <Plus className="w-4 h-4 text-cyan-500" />
-              <span>LED Strip</span>
+              <Plus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>+ Custom Material</span>
             </button>
-            <button
-              type="button"
-              onClick={handleAddLedModuleRow}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
-              title="Quick Add LED Module"
-            >
-              <Plus className="w-4 h-4 text-emerald-500" />
-              <span>LED Module</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleAddVinylRow}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
-              title="Quick Add Vinyl Print / Substrate"
-            >
-              <Plus className="w-4 h-4 text-rose-500" />
-              <span>Vinyl</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleAddPowerSupplyRow}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold transition-all transform hover:scale-[1.02] active:scale-95"
-              title="Add Power Supply with warranty & wattage options"
-            >
-              <Plus className="w-4 h-4 text-amber-500" />
-              <span>Power Supply</span>
-            </button>
+
+            {/* 3. Primary Add Material Row */}
             <button
               onClick={handleAddRow}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-semibold shadow-md shadow-teal-600/20 transition-all transform hover:scale-[1.02] active:scale-95"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/25 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Item Row</span>
+              <span>Add Material Item</span>
             </button>
           </div>
         </div>
+
+        {/* Smart Power Supply Load & Recommendation Banner */}
+        {lightingLoad.hasLighting && (
+          <div className="p-3 px-4 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-amber-500/5 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
+                <Zap className="w-4 h-4" />
+              </div>
+              <div className="text-xs">
+                <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                  Electrical Load: <strong className="text-amber-600 dark:text-amber-400 font-mono">{lightingLoad.totalRawWatts}W</strong>
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1.5 font-medium">
+                  ({lightingLoad.detectedItems.map(d => `${d.watts}W × ${d.meters}m × 2`).join(' + ')})
+                </span>
+                <span className="text-xs font-bold text-amber-700 dark:text-amber-300 ml-2">
+                  → Required Ceiling: <strong className="font-mono">{lightingLoad.targetWatts}W</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAddPowerSupplyRow}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-white font-bold text-xs shadow-xs transition hover:scale-105 active:scale-95 cursor-pointer"
+                title="Add recommended power supply directly to materials table"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add {psRecommendations.map(p => `${p.count}x ${p.wattage}`).join(' + ')} PSU</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPowerSupplyModal(true)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs border border-slate-300 dark:border-slate-700 transition cursor-pointer shadow-xs"
+                title="Open detailed power supply calculation tool"
+              >
+                <Calculator className="w-3.5 h-3.5 text-amber-500" />
+                <span>Decision Tool</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Material Table */}
         <div ref={containerRef} className="overflow-x-auto min-h-[360px] pb-36 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60">
@@ -1056,13 +2042,13 @@ export default function Step1Designer({
                 <th className="p-2.5 w-36 min-w-[135px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">W (DIM)</span>
-                    <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 lowercase">unit selectable</span>
+                    <span className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
                 <th className="p-2.5 w-36 min-w-[135px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">H (DIM)</span>
-                    <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 lowercase">unit selectable</span>
+                    <span className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
                 <th className="p-2.5 w-44 min-w-[160px] text-center">
@@ -1079,14 +2065,19 @@ export default function Step1Designer({
               {currentMaterials.length === 0 ? (
                 <tr>
                   <td colSpan="8" className="p-8 text-center text-slate-400">
-                    No items added yet. Click <span className="text-teal-600 dark:text-teal-400 font-semibold">"Add Item Row"</span>, <span className="text-cyan-600 dark:text-cyan-400 font-semibold">"+ LED"</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">"+ Vinyl"</span>, or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
+                    No items added yet. Click <span className="text-amber-600 dark:text-amber-400 font-semibold">"Add Item Row"</span>, <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Custom Material"</span>, <span className="text-cyan-600 dark:text-cyan-400 font-semibold">"+ LED"</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">"+ Vinyl Print"</span>, <span className="text-blue-600 dark:text-blue-400 font-semibold">"+ Flex Print"</span>, or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
                   </td>
                 </tr>
               ) : (
                 currentMaterials.map((item, idx) => {
                   const dimConfig = getUnitDimensionConfig(item.unit, item.dim_unit);
-                  const isPs = isPowerSupplyItem(item.name);
+                  const matchedCustomDropdown = matchCustomDropdown(item, 'material');
+                  const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
+                  const isWire = isWireLetterWidthItem(item.name);
+                  const isSilicon = isSiliconCurveLengthItem(item.name);
+                  const isGum = isGumCurveLengthItem(item.name);
+                  const isCurve = isSilicon || isGum;
 
                   return (
                     <tr key={item.id || idx} data-material-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition group">
@@ -1098,8 +2089,10 @@ export default function Step1Designer({
                           options={materialsList}
                           value={item.name || ''}
                           onChange={(val) => handleGridChange(idx, 'name', val)}
+                          onCreateCustomMaterial={(term) => handleOpenAddCustomModal(term, idx, 'material')}
                           placeholder="Select Material"
                         />
+                        {matchedCustomDropdown && renderCustomDropdownPicker(matchedCustomDropdown, item, idx)}
                         {isPs && (
                           <div className="mt-1 flex items-center gap-1 bg-amber-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-amber-500/40">
                             <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 shrink-0">Select:</span>
@@ -1126,7 +2119,7 @@ export default function Step1Designer({
                               className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-amber-700 dark:text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
                               title="Select Power Supply Model"
                             >
-                              <option value="" disabled>-- Select Option --</option>
+                              <option value="">Choose option</option>
                               <optgroup label="1: 2 Year Warranty Impex">
                                 {IMPEX_POWER_SUPPLIES.map(p => (
                                   <option key={p.id} value={p.id}>{p.name} (₹{p.rate})</option>
@@ -1147,73 +2140,113 @@ export default function Step1Designer({
                           value={item.description || ''}
                           onChange={(e) => handleGridChange(idx, 'description', e.target.value)}
                           placeholder='e.g. 48" x 12"'
-                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-teal-500 outline-none"
+                          className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-amber-500 outline-none"
                         />
                       </td>
-                      <td className="p-2 align-top">
-                        {isDimensionApplicable(item.unit) ? (
+                      {isWire ? (
+                        <td colSpan={2} className="p-2 align-top">
                           <div className="relative flex items-center h-[34px]">
                             <input
                               type="number"
                               step="any"
                               min="0"
-                              value={item.width !== undefined ? item.width : ''}
-                              onChange={(e) => handleGridChange(idx, 'width', e.target.value)}
-                              placeholder={dimConfig.wPlaceholder}
-                              className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-teal-500 outline-none shadow-xs"
-                              title={dimConfig.wTitle}
+                              value={item.letter_width_in !== undefined && item.letter_width_in !== '' ? item.letter_width_in : (item.width !== undefined && item.width !== '' ? item.width : '')}
+                              onChange={(e) => handleGridChange(idx, 'letter_width_in', e.target.value)}
+                              placeholder='Letter width in inches (")'
+                              className="w-full h-[34px] px-3 py-1.5 pr-14 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none shadow-xs"
+                              title='Enter letter width in inches (")'
                             />
-                            <select
-                              data-no-enter-nav="true"
-                              tabIndex={-1}
-                              value={dimConfig.dimUnit}
-                              onChange={(e) => handleGridChange(idx, 'dim_unit', e.target.value)}
-                              className="absolute right-1 text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
-                              title="Select dimension unit (in, ft, m, mm, cm)"
-                            >
-                              {DIMENSION_UNITS.map(d => (
-                                <option key={d.id} value={d.id}>{d.label}</option>
-                              ))}
-                            </select>
+                            <span className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-slate-100 dark:bg-slate-800 rounded px-2 py-0.5 border border-slate-200 dark:border-slate-700 pointer-events-none select-none">
+                              in (")
+                            </span>
                           </div>
-                        ) : (
-                          <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Width not applicable for count/bulk unit">
-                            -
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2 align-top">
-                        {isDimensionApplicable(item.unit) ? (
+                        </td>
+                      ) : isCurve ? (
+                        <td colSpan={2} className="p-2 align-top">
                           <div className="relative flex items-center h-[34px]">
                             <input
                               type="number"
                               step="any"
                               min="0"
-                              value={item.height !== undefined ? item.height : ''}
-                              onChange={(e) => handleGridChange(idx, 'height', e.target.value)}
-                              placeholder={dimConfig.hPlaceholder}
-                              className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-teal-500 outline-none shadow-xs"
-                              title={dimConfig.hTitle}
+                              value={item.curve_length !== undefined && item.curve_length !== '' ? item.curve_length : (item.width !== undefined && item.width !== '' ? item.width : '')}
+                              onChange={(e) => handleGridChange(idx, 'curve_length', e.target.value)}
+                              placeholder='Curve length in meters'
+                              className="w-full h-[34px] px-3 py-1.5 pr-11 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none shadow-xs"
+                              title='Enter curve length in meters (m) - calculates Silicon, Gum & Channel Bending'
                             />
-                            <select
-                              data-no-enter-nav="true"
-                              tabIndex={-1}
-                              value={dimConfig.dimUnit}
-                              onChange={(e) => handleGridChange(idx, 'dim_unit', e.target.value)}
-                              className="absolute right-1 text-[10px] font-bold text-teal-700 dark:text-teal-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
-                              title="Select dimension unit (in, ft, m, mm, cm)"
-                            >
-                              {DIMENSION_UNITS.map(d => (
-                                <option key={d.id} value={d.id}>{d.label}</option>
-                              ))}
-                            </select>
+                            <span className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-slate-800 rounded px-2 py-0.5 border border-amber-200 dark:border-slate-700 pointer-events-none select-none">
+                              m
+                            </span>
                           </div>
-                        ) : (
-                          <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Height not applicable for count/bulk unit">
-                            -
-                          </div>
-                        )}
-                      </td>
+                        </td>
+                      ) : (
+                        <>
+                          <td className="p-2 align-top">
+                            {isDimensionApplicable(item.unit) ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.width !== undefined ? item.width : ''}
+                                  onChange={(e) => handleGridChange(idx, 'width', e.target.value)}
+                                  placeholder={dimConfig.wPlaceholder}
+                                  className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none shadow-xs"
+                                  title={dimConfig.wTitle}
+                                />
+                                <select
+                                  data-no-enter-nav="true"
+                                  tabIndex={-1}
+                                  value={dimConfig.dimUnit}
+                                  onChange={(e) => handleGridChange(idx, 'dim_unit', e.target.value)}
+                                  className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
+                                  title="Select dimension unit (in, ft, m, mm, cm)"
+                                >
+                                  {DIMENSION_UNITS.map(d => (
+                                    <option key={d.id} value={d.id}>{d.label}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : (
+                              <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Width not applicable for count/bulk unit">
+                                -
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2 align-top">
+                            {isDimensionApplicable(item.unit) ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.height !== undefined ? item.height : ''}
+                                  onChange={(e) => handleGridChange(idx, 'height', e.target.value)}
+                                  placeholder={dimConfig.hPlaceholder}
+                                  className="w-full h-[34px] px-2.5 py-1.5 pr-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none shadow-xs"
+                                  title={dimConfig.hTitle}
+                                />
+                                <select
+                                  data-no-enter-nav="true"
+                                  tabIndex={-1}
+                                  value={dimConfig.dimUnit}
+                                  onChange={(e) => handleGridChange(idx, 'dim_unit', e.target.value)}
+                                  className="absolute right-1 text-[10px] font-bold text-amber-700 dark:text-amber-400 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded px-1.5 py-0.5 cursor-pointer outline-none border border-slate-200 dark:border-slate-700 transition"
+                                  title="Select dimension unit (in, ft, m, mm, cm)"
+                                >
+                                  {DIMENSION_UNITS.map(d => (
+                                    <option key={d.id} value={d.id}>{d.label}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            ) : (
+                              <div className="h-[34px] flex items-center justify-center font-mono text-xs text-slate-400 bg-slate-100 dark:bg-slate-900/50 rounded-lg border border-slate-200 dark:border-slate-800/80" title="Height not applicable for count/bulk unit">
+                                -
+                              </div>
+                            )}
+                          </td>
+                        </>
+                      )}
                       <td className="p-2 align-top">
                         <div className="flex flex-col items-center gap-1">
                           <input
@@ -1223,14 +2256,38 @@ export default function Step1Designer({
                             value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
                             onChange={(e) => handleGridChange(idx, 'sqft', e.target.value)}
                             placeholder="0"
-                            className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold text-teal-700 dark:text-teal-400 focus:border-teal-500 outline-none"
-                            title="Quantity calculated automatically from standard equations or enter manually"
+                            className={`w-full h-[34px] px-2.5 py-1.5 rounded-lg border text-center font-mono text-xs font-bold focus:border-amber-500 outline-none ${
+                              isWire || isCurve
+                                ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300' 
+                                : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+                            }`}
+                            title={isWire ? 'Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5' : (isSilicon ? 'Calculated Silicon: Math.ceil(curve length / 12)' : (isGum ? 'Calculated Gum: Math.ceil(curve length / 30)' : "Quantity calculated automatically from standard equations or enter manually"))}
                           />
-                          {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
-                            <span className="text-[9.5px] font-mono font-medium text-slate-500 dark:text-slate-400 truncate max-w-[155px] text-center block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
-                              {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
-                            </span>
-                          ) : null}
+                          {isWire ? (
+                            (item.letter_width_in || item.width) ? (
+                              <span className="text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-[155px] text-center block mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
+                                {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
+                              </span>
+                            ) : null
+                          ) : isSilicon ? (
+                            (item.curve_length || item.width) ? (
+                              <span className="text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-[155px] text-center block mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
+                                {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
+                              </span>
+                            ) : null
+                          ) : isGum ? (
+                            (item.curve_length || item.width) ? (
+                              <span className="text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-[155px] text-center block mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
+                                {getGumEquationText(item.curve_length || item.width, item.sqft)}
+                              </span>
+                            ) : null
+                          ) : (
+                            getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
+                              <span className="text-[9.5px] font-mono font-medium text-slate-500 dark:text-slate-400 truncate max-w-[155px] text-center block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
+                                {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                              </span>
+                            ) : null
+                          )}
                         </div>
                       </td>
                     <td className="p-2 align-top">
@@ -1238,7 +2295,7 @@ export default function Step1Designer({
                         data-no-enter-nav="true"
                         value={normalizeUnit(item.unit || 'SQFT')}
                         onChange={(e) => handleGridChange(idx, 'unit', normalizeUnit(e.target.value))}
-                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold focus:border-teal-500 outline-none cursor-pointer"
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold focus:border-amber-500 outline-none cursor-pointer"
                       >
                         {standardUnits.map(u => (
                           <option key={u} value={u}>{u}</option>
@@ -1251,7 +2308,7 @@ export default function Step1Designer({
                           type="button"
                           onClick={() => handleMoveRow(idx, 'up')}
                           disabled={idx === 0}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Up"
                         >
                           <MoveUp className="w-3.5 h-3.5" />
@@ -1260,7 +2317,7 @@ export default function Step1Designer({
                           type="button"
                           onClick={() => handleMoveRow(idx, 'down')}
                           disabled={idx === currentMaterials.length - 1}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Down"
                         >
                           <MoveDown className="w-3.5 h-3.5" />
@@ -1268,7 +2325,7 @@ export default function Step1Designer({
                         <button
                           type="button"
                           onClick={() => handleInsertRowBelow(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-500/10 transition"
                           title="Insert Material Just Below"
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -1276,7 +2333,7 @@ export default function Step1Designer({
                         <button
                           type="button"
                           onClick={() => handleDuplicateRow(idx)}
-                          className="p-1 rounded text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition"
+                          className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-500/10 transition"
                           title="Duplicate Item"
                         >
                           <Copy className="w-3.5 h-3.5" />
@@ -1300,10 +2357,10 @@ export default function Step1Designer({
       </div>
 
       {/* BOTTOM ACTION: FORWARD TO COST MANAGER */}
-      <div className="flex justify-end pt-4 no-print">
+      <div className="flex flex-wrap items-center justify-end gap-3 pt-4 no-print">
         <button
           onClick={handleForwardToCostManager}
-          className="flex items-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-bold text-sm shadow-lg shadow-teal-600/25 transition-all transform hover:scale-[1.02] active:scale-95"
+          className="flex items-center gap-2.5 px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm shadow-lg shadow-amber-500/25 transition-all transform hover:scale-[1.02] active:scale-95"
         >
           <Send className="w-4 h-4" />
           <span>Forward Design Specifications to Cost Manager</span>
@@ -1311,28 +2368,35 @@ export default function Step1Designer({
       </div>
       </div>
 
-      {/* FULL SCREEN LIGHTBOX IMAGE PREVIEW MODAL */}
-      {previewModalUrl && (
-        <div
-          onClick={() => setPreviewModalUrl(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 cursor-zoom-out animate-fadeIn"
-        >
-          <div className="relative max-w-5xl max-h-[90vh] bg-white dark:bg-slate-900 rounded-2xl p-2 shadow-2xl border border-slate-700 overflow-hidden flex flex-col items-center">
-            <button
-              onClick={() => setPreviewModalUrl(null)}
-              className="absolute top-3 right-3 p-2 rounded-full bg-slate-800 text-white hover:bg-rose-600 transition shadow"
-              title="Close Preview"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <img
-              src={previewModalUrl}
-              alt="Expanded Visual Proof"
-              className="max-h-[82vh] w-auto object-contain rounded-xl"
-            />
-          </div>
-        </div>
-      )}
+      {/* PROFESSIONAL IMAGE PREVIEW & ZOOM MODAL */}
+      <ImagePreviewModal
+        isOpen={imagePreviewState.isOpen}
+        onClose={() => setImagePreviewState(prev => ({ ...prev, isOpen: false }))}
+        images={allDesignerImages}
+        initialIndex={imagePreviewState.initialIndex}
+        productTitle={currentProduct.title || `Product ${activeIndex + 1}`}
+      />
+
+      {/* POWER SUPPLY DECISION CALCULATOR MODAL */}
+      <PowerSupplyCalculatorModal
+        isOpen={showPowerSupplyModal}
+        onClose={() => setShowPowerSupplyModal(false)}
+        materialItems={currentMaterials}
+        onApplyPowerSupplies={handleApplyPowerSupplies}
+      />
+
+      {/* ADD CUSTOM MATERIAL MODAL */}
+      <AddCustomMaterialModal
+        isOpen={showAddCustomModal}
+        onClose={() => {
+          setShowAddCustomModal(false);
+          setCustomModalInitialData(null);
+          setCustomModalTargetRow(null);
+        }}
+        initialData={customModalInitialData || {}}
+        onMaterialSaved={handleCustomMaterialSaved}
+        targetSection={customModalTargetSection}
+      />
     </div>
   );
 }

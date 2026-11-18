@@ -217,6 +217,345 @@ function numberToIndianRupeesWords(amount) {
   return finalWords.replace(/\s+/g, ' ');
 }
 
+// Extract transportation charges from quote or option
+function getTransportationCharges(quoteOrOption = {}) {
+  if (!quoteOrOption || typeof quoteOrOption !== 'object') return 0;
+
+  const lineItems = quoteOrOption.quotation_line_items || quoteOrOption.lineItems;
+  if (Array.isArray(lineItems) && lineItems.length > 0) {
+    let lineItemTransport = 0;
+    let foundLineItem = false;
+    lineItems.forEach(it => {
+      const t = (it.title || it.name || '').toLowerCase();
+      if (t.includes('transport')) {
+        foundLineItem = true;
+        const q = parseFloat(it.quantity !== undefined ? it.quantity : 1) || 1;
+        const r = parseFloat(it.rate !== undefined ? it.rate : 0) || 0;
+        const amt = it.amount !== undefined && it.amount !== null && it.amount !== ''
+          ? (parseFloat(it.amount) || 0)
+          : Math.round(q * r);
+        lineItemTransport += amt;
+      }
+    });
+    if (foundLineItem) {
+      return Number(lineItemTransport.toFixed(2));
+    }
+  }
+
+  let expensesTransport = 0;
+  const products = Array.isArray(quoteOrOption.products) ? quoteOrOption.products : [];
+  products.forEach(p => {
+    const exp = p.expenses;
+    if (Array.isArray(exp)) {
+      exp.forEach(item => {
+        if (typeof item === 'object' && item !== null) {
+          const k = (item.key || '').toLowerCase();
+          const n = (item.name || item.title || '').toLowerCase();
+          if (k.includes('transport') || n.includes('transport')) {
+            const q = parseFloat(item.qty !== undefined ? item.qty : 0) || 0;
+            const r = parseFloat(item.rate !== undefined ? item.rate : 0) || 0;
+            const amt = item.amount !== undefined && item.amount !== null && item.amount !== ''
+              ? (parseFloat(item.amount) || 0)
+              : Number((q * r).toFixed(2));
+            expensesTransport += amt;
+          }
+        }
+      });
+    } else if (typeof exp === 'object' && exp !== null) {
+      Object.entries(exp).forEach(([k, val]) => {
+        const key = k.toLowerCase();
+        if (typeof val === 'object' && val !== null) {
+          const n = (val.name || val.title || '').toLowerCase();
+          if (key.includes('transport') || n.includes('transport')) {
+            const q = parseFloat(val.qty !== undefined ? val.qty : 0) || 0;
+            const r = parseFloat(val.rate !== undefined ? val.rate : 0) || 0;
+            const amt = val.amount !== undefined && val.amount !== null && val.amount !== ''
+              ? (parseFloat(val.amount) || 0)
+              : Number((q * r).toFixed(2));
+            expensesTransport += amt;
+          }
+        } else if (key.includes('transport')) {
+          expensesTransport += (parseFloat(val) || 0);
+        }
+      });
+    }
+  });
+
+  if (expensesTransport > 0) return Number(expensesTransport.toFixed(2));
+
+  const topExp = quoteOrOption.expenses;
+  if (topExp) {
+    if (Array.isArray(topExp)) {
+      topExp.forEach(item => {
+        if (typeof item === 'object' && item !== null) {
+          const k = (item.key || '').toLowerCase();
+          const n = (item.name || item.title || '').toLowerCase();
+          if (k.includes('transport') || n.includes('transport')) {
+            const q = parseFloat(item.qty !== undefined ? item.qty : 0) || 0;
+            const r = parseFloat(item.rate !== undefined ? item.rate : 0) || 0;
+            const amt = item.amount !== undefined && item.amount !== null && item.amount !== ''
+              ? (parseFloat(item.amount) || 0)
+              : Number((q * r).toFixed(2));
+            expensesTransport += amt;
+          }
+        }
+      });
+    } else if (typeof topExp === 'object') {
+      Object.entries(topExp).forEach(([k, val]) => {
+        const key = k.toLowerCase();
+        if (typeof val === 'object' && val !== null) {
+          const n = (val.name || val.title || '').toLowerCase();
+          if (key.includes('transport') || n.includes('transport')) {
+            const q = parseFloat(val.qty !== undefined ? val.qty : 0) || 0;
+            const r = parseFloat(val.rate !== undefined ? val.rate : 0) || 0;
+            const amt = val.amount !== undefined && val.amount !== null && val.amount !== ''
+              ? (parseFloat(val.amount) || 0)
+              : Number((q * r).toFixed(2));
+            expensesTransport += amt;
+          }
+        } else if (key.includes('transport')) {
+          expensesTransport += (parseFloat(val) || 0);
+        }
+      });
+    }
+  }
+
+  return Number(expensesTransport.toFixed(2));
+}
+
+// Format date in Indian format (e.g. "10 Oct 2026")
+function formatIndianDate(dateStr) {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return String(dateStr);
+    return d.toLocaleDateString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
+  } catch (e) {
+    return String(dateStr);
+  }
+}
+
+// Helper to expand products into quotation line items (including separate MS Work product line)
+function getExportProductList(data) {
+  const rawProducts = (Array.isArray(data.products) && data.products.length > 0)
+    ? data.products
+    : [{
+        title: data.project_name || 'Product 1',
+        specification: data.specification || ((data.material_items && data.material_items[0])
+          ? `Size: ${data.material_items[0].description || `${data.material_items[0].width || 80}" x ${data.material_items[0].height || 190}"`}`
+          : ''),
+        show_specification: data.show_specification !== undefined ? data.show_specification : false,
+        rounded_total: data.rounded_total || Math.round(parseFloat(data.grand_total) || 0),
+        amount: data.rounded_total || Math.round(parseFloat(data.grand_total) || 0),
+        material_items: data.material_items,
+        expenses: data.expenses,
+        frame_items: data.frame_items,
+        include_frame: data.include_frame,
+        main_signage_total: data.main_signage_total,
+        total_frame_section: data.total_frame_section,
+        frame_total: data.frame_total,
+        images: data.images
+      }];
+
+  const isSeparateMsWork = data.ms_rate_mode !== 'combined';
+
+  if (Array.isArray(data.quotation_line_items) && data.quotation_line_items.length > 0) {
+    const hasFrameItem = data.quotation_line_items.some(item =>
+      item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')
+    );
+
+    const anyProdHasFrame = rawProducts.some(p => {
+      let fItems = [];
+      if (Array.isArray(p.frame_items)) fItems = p.frame_items;
+      else if (typeof p.frame_items === 'string') {
+        try { fItems = JSON.parse(p.frame_items || '[]'); } catch (e) {}
+      }
+      const isInc = p.include_frame !== undefined ? Boolean(p.include_frame) : (fItems.length > 0);
+      const fTot = isInc ? fItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0) : 0;
+      const tfs = p.total_frame_section !== undefined && p.total_frame_section > 0 ? parseFloat(p.total_frame_section) : (fTot + (p.frame_margin_amount || 0));
+      return isInc && (tfs > 0 || fItems.length > 0);
+    });
+
+    const isModeMismatch = (!isSeparateMsWork && hasFrameItem) || (isSeparateMsWork && anyProdHasFrame && !hasFrameItem);
+
+    if (!isModeMismatch) {
+      const validProductIds = new Set(rawProducts.map(p => p.id).filter(Boolean));
+      const validProductTitles = new Set(rawProducts.map(p => (p.title || '').trim().toLowerCase()).filter(Boolean));
+
+      const filtered = data.quotation_line_items.filter(item => {
+        if (item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')) return isSeparateMsWork;
+        if (item.is_manual || item.is_custom_item) return true;
+        if (item.id && validProductIds.has(item.id)) return true;
+        if (item.original_product_id && validProductIds.has(item.original_product_id)) return true;
+        const itemTitle = (item.title || '').trim().toLowerCase();
+        if (itemTitle && validProductTitles.has(itemTitle)) return true;
+        return false;
+      });
+
+      if (filtered.length > 0) {
+        return filtered.map(it => ({
+          title: (it.title || 'Product').toUpperCase(),
+          specification: it.specification || '',
+          show_specification: it.show_specification !== undefined ? it.show_specification : false,
+          units: it.units || 'LS',
+          quantity: parseFloat(it.quantity !== undefined ? it.quantity : 1) || 1,
+          rate: parseFloat(it.rate !== undefined ? it.rate : 0) || 0,
+          amount: parseFloat(it.amount !== undefined ? it.amount : 0) || 0
+        }));
+      }
+    }
+  }
+
+  // 1. Filter out any accidental duplicate MS Work rows from prior state saves
+  let seenFrameProduct = false;
+  const cleanProducts = rawProducts.filter(p => {
+    const isFrame = p.is_frame_product || (p.title && p.title.toLowerCase().trim() === 'ms work');
+    if (isFrame) {
+      if (!isSeparateMsWork) return false;
+      if (seenFrameProduct) return false;
+      seenFrameProduct = true;
+    }
+    return true;
+  });
+
+  const alreadyHasFrameProduct = seenFrameProduct;
+
+  const list = [];
+  cleanProducts.forEach((prod, pIdx) => {
+    if (prod.is_frame_product || (prod.title && prod.title.toLowerCase().trim() === 'ms work')) {
+      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+      const amt = parseFloat(prod.amount !== undefined ? prod.amount : (prod.rounded_total || prod.rate || 0)) || 0;
+      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
+      list.push({
+        title: (prod.title || 'MS WORK').toUpperCase(),
+        specification: prod.specification || '',
+        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        units: prod.units || 'LS',
+        quantity: q,
+        rate: r,
+        amount: amt
+      });
+      return;
+    }
+
+    if (alreadyHasFrameProduct) {
+      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+      let amt = 0;
+      if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
+        amt = parseFloat(prod.custom_rounded_total) || 0;
+      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
+        amt = parseFloat(prod.amount);
+      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
+        amt = parseFloat(prod.rounded_total);
+      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
+        amt = Math.round(parseFloat(prod.grand_total));
+      } else if (prod.rate !== undefined && parseFloat(prod.rate) > 0) {
+        amt = Math.round(q * parseFloat(prod.rate));
+      }
+      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
+
+      list.push({
+        title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
+        specification: prod.specification || '',
+        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        units: prod.units || 'LS',
+        quantity: q,
+        rate: r,
+        amount: amt
+      });
+      return;
+    }
+
+    let frameItems = [];
+    if (Array.isArray(prod.frame_items)) {
+      frameItems = prod.frame_items;
+    } else if (typeof prod.frame_items === 'string') {
+      try { frameItems = JSON.parse(prod.frame_items || '[]'); } catch (e) { frameItems = []; }
+    }
+    const isFrameIncluded = prod.include_frame !== undefined ? Boolean(prod.include_frame) : (frameItems.length > 0);
+    const frameTotal = isFrameIncluded ? frameItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0) : 0;
+    const totalFrameSection = prod.total_frame_section !== undefined && prod.total_frame_section > 0
+      ? parseFloat(prod.total_frame_section)
+      : (frameTotal + (prod.frame_margin_amount || 0));
+
+    if (isFrameIncluded && (totalFrameSection > 0 || frameItems.length > 0) && isSeparateMsWork) {
+      // Main Signage
+      let mainSignageAmt = 0;
+      if (prod.main_signage_total !== undefined && prod.main_signage_total > 0) {
+        mainSignageAmt = Math.round(parseFloat(prod.main_signage_total));
+      } else if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
+        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.custom_rounded_total) - totalFrameSection));
+      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
+        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.amount) - totalFrameSection));
+      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
+        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.rounded_total) - totalFrameSection));
+      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
+        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.grand_total) - totalFrameSection));
+      } else {
+        const matTot = (Array.isArray(prod.material_items) ? prod.material_items : []).reduce((sum, m) => sum + (parseFloat(m.total) || 0), 0);
+        mainSignageAmt = Math.round(matTot);
+      }
+
+      const mainQty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+      const mainRate = mainQty > 0 ? Number((mainSignageAmt / mainQty).toFixed(2)) : mainSignageAmt;
+
+      list.push({
+        title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
+        specification: prod.specification || '',
+        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        units: prod.units || 'LS',
+        quantity: mainQty,
+        rate: mainRate,
+        amount: mainSignageAmt
+      });
+
+      // MS Work (Separate Product)
+      const frameAmt = Math.round(totalFrameSection);
+      list.push({
+        title: 'MS WORK',
+        specification: '',
+        show_specification: false,
+        units: 'LS',
+        quantity: 1,
+        rate: frameAmt,
+        amount: frameAmt
+      });
+    } else {
+      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+      let amt = 0;
+      if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
+        amt = parseFloat(prod.custom_rounded_total) || 0;
+      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
+        amt = parseFloat(prod.amount);
+      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
+        amt = parseFloat(prod.rounded_total);
+      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
+        amt = Math.round(parseFloat(prod.grand_total));
+      } else if (prod.rate !== undefined && parseFloat(prod.rate) > 0) {
+        amt = Math.round(q * parseFloat(prod.rate));
+      }
+      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
+
+      list.push({
+        title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
+        specification: prod.specification || '',
+        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        units: prod.units || 'LS',
+        quantity: q,
+        rate: r,
+        amount: amt
+      });
+    }
+  });
+
+  return list;
+}
+
 // Multer Storage Configuration
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
@@ -280,18 +619,17 @@ router.post('/excel', async (req, res) => {
     const sheet = workbook.addWorksheet(isQuotation ? 'QUOTATION' : 'BOQ ESTIMATE');
 
     if (isQuotation) {
-      // --- FORMAT 1: OFFICIAL CLIENT QUOTATION EXCEL (EXACT MATCH FOR USER SCREENSHOT) ---
+      // --- FORMAT 1: OFFICIAL CLIENT QUOTATION EXCEL ---
       sheet.columns = [
-        { width: 7 },   // A - Sl No
-        { width: 62 },  // B - Description
-        { width: 9 },   // C - Units
-        { width: 11 },  // D - Quantity
-        { width: 13 },  // E - Rate
-        { width: 15 },  // F - Amount
-        { width: 2 }    // G - Far Right Accent Strip
+        { width: 6 },   // A - SL NO
+        { width: 36 },  // B - DESCRIPTION
+        { width: 6 },   // C - UNITS
+        { width: 8 },   // D - QUANTITY
+        { width: 18 },  // E - RATE (₹)
+        { width: 22 }   // F - AMOUNT (₹)
       ];
 
-      // 1. Header Company Info Block with Far Right Black/Orange Accent Strip
+      // 1. Header Company Info Block
       sheet.mergeCells('A1:B2');
       sheet.getRow(1).height = 26;
       sheet.getRow(2).height = 26;
@@ -300,7 +638,7 @@ router.post('/excel', async (req, res) => {
                       getImageBuffer(path.join(__dirname, '../../client/public/interext-logo.png'));
       if (logoBuf) {
         const logoId = workbook.addImage({ buffer: logoBuf, extension: 'png' });
-        const dim = getScaledDimensions(logoBuf, 160, 48);
+        const dim = getScaledDimensions(logoBuf, 170, 50);
         sheet.addImage(logoId, {
           tl: { col: 0.1, row: 0.1 },
           ext: dim
@@ -309,21 +647,18 @@ router.post('/excel', async (req, res) => {
 
       sheet.mergeCells('C1:F2');
       const addressCell = sheet.getCell('C1');
-      addressCell.value = 'Vengallor – Kolani Bypass Road, Manakkad P.O.\nThodupuzha, Idukki District, Kerala Pin: 685608\n📱 +91 4862 225 915  📱 +91 9562 112 224\n🌐 www.interext.in  ✉️ info@interext.in';
+      addressCell.value = 'Vengallor - Kolani Bypass Road, Manakkad P.O.\nThodupuzha, Idukki District, Kerala Pin: 685608\nMob: +91 4862 225 915 | +91 9562 112 224\nWeb: www.interext.in | Email: info@interext.in';
       addressCell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF000000' } };
       addressCell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
 
-      // Far Right Edge Accent Strip (Top Black G1, Bottom Orange G2)
-      sheet.getCell('G1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF000000' } };
-      sheet.getCell('G2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEA580C' } };
-
       sheet.addRow([]); // Blank Row 3
+      sheet.getRow(3).height = 8;
 
       // 2. PEACH QUOTATION BANNER (#F5D0A9) WITH SOLID BLACK BORDERS
       sheet.mergeCells('A4:F4');
-      sheet.getRow(4).height = 24;
+      sheet.getRow(4).height = 26;
       const bannerCell = sheet.getCell('A4');
-      bannerCell.value = 'QUOTATION';
+      bannerCell.value = data.document_title || 'QUOTATION';
       bannerCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF000000' } };
       bannerCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5D0A9' } };
       bannerCell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -338,261 +673,486 @@ router.post('/excel', async (req, res) => {
       });
 
       sheet.addRow([]); // Blank Row 5
+      sheet.getRow(5).height = 8;
 
-      // 3. CLIENT & SITE METADATA BLOCK (Rows 6-8)
-      sheet.getRow(6).height = 19;
-      sheet.getRow(7).height = 19;
-      sheet.getRow(8).height = 19;
+      // 3. CLIENT & SITE METADATA BLOCK (Rows 6-8: Exact 50% / 50% split)
+      sheet.getRow(6).height = 20;
+      sheet.getRow(7).height = 20;
+      sheet.getRow(8).height = 20;
 
-      sheet.mergeCells('B6:C6');
-      sheet.mergeCells('E6:F6');
-      sheet.mergeCells('B7:C7');
-      sheet.mergeCells('E7:F7');
-      sheet.mergeCells('B8:C8');
-      sheet.mergeCells('E8:F8');
+      sheet.mergeCells('A6:C6');
+      sheet.mergeCells('A7:C7');
+      sheet.mergeCells('A8:C8');
+      sheet.mergeCells('D6:F6');
+      sheet.mergeCells('D7:F7');
+      sheet.mergeCells('D8:F8');
 
-      sheet.getCell('A6').value = 'CLIENT NAME : ';
-      sheet.getCell('B6').value = (data.client_name || 'SIGNATURE FOAM').toUpperCase();
-      sheet.getCell('D6').value = 'DATE : ';
-      sheet.getCell('E6').value = data.quote_date || '2026–08–11';
-
-      sheet.getCell('A7').value = 'SITE ADDRESS : ';
-      sheet.getCell('B7').value = (data.site_address || data.place || 'MAIN ROAD, KALAYANTHANI JUNCTION').toUpperCase();
-      sheet.getCell('D7').value = 'SITE ID : ';
-      sheet.getCell('E7').value = `IEPL/26–27/${String(data.quote_id || '253').split('-').pop()}`;
-
-      sheet.getCell('A8').value = '';
-      sheet.getCell('B8').value = '';
-      sheet.getCell('D8').value = 'Quot No : ';
-      sheet.getCell('E8').value = String(data.quote_id || '253').split('-').pop();
-
+      sheet.getCell('A6').value = {
+        richText: [
+          { text: 'CLIENT NAME :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
+          { text: (data.client_name || '-').toUpperCase(), font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } }
+        ]
+      };
       sheet.getCell('A6').alignment = { horizontal: 'left', vertical: 'middle' };
-      sheet.getCell('B6').alignment = { horizontal: 'left', vertical: 'middle' };
-      sheet.getCell('D6').alignment = { horizontal: 'right', vertical: 'middle' };
-      sheet.getCell('E6').alignment = { horizontal: 'right', vertical: 'middle' };
 
+      sheet.getCell('A7').value = {
+        richText: [
+          { text: 'SITE ADDRESS :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
+          { text: (data.site_address || data.place || '-').toUpperCase(), font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } }
+        ]
+      };
       sheet.getCell('A7').alignment = { horizontal: 'left', vertical: 'middle' };
-      sheet.getCell('B7').alignment = { horizontal: 'left', vertical: 'middle' };
+
+      if (data.contact_number) {
+        sheet.getCell('A8').value = {
+          richText: [
+            { text: 'CONTACT :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
+            { text: String(data.contact_number).toUpperCase(), font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } }
+          ]
+        };
+      } else {
+        sheet.getCell('A8').value = '';
+      }
+      sheet.getCell('A8').alignment = { horizontal: 'left', vertical: 'middle' };
+
+      const formattedDate = formatIndianDate(data.quote_date) || data.quote_date || formatIndianDate(new Date());
+      sheet.getCell('D6').value = {
+        richText: [
+          { text: 'DATE :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
+          { text: formattedDate, font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } }
+        ]
+      };
+      sheet.getCell('D6').alignment = { horizontal: 'right', vertical: 'middle' };
+
+      const siteIdVal = data.site_id || (data.quote_id ? `IEPL/26-27/${String(data.quote_id).split('-').pop()}` : '-');
+      sheet.getCell('D7').value = {
+        richText: [
+          { text: 'SITE ID :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
+          { text: siteIdVal, font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } }
+        ]
+      };
       sheet.getCell('D7').alignment = { horizontal: 'right', vertical: 'middle' };
-      sheet.getCell('E7').alignment = { horizontal: 'right', vertical: 'middle' };
 
+      const quoteNoVal = data.quote_no || (data.quote_id ? String(data.quote_id).split('-').pop() : '-');
+      sheet.getCell('D8').value = {
+        richText: [
+          { text: 'Quot No :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
+          { text: quoteNoVal, font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } }
+        ]
+      };
       sheet.getCell('D8').alignment = { horizontal: 'right', vertical: 'middle' };
-      sheet.getCell('E8').alignment = { horizontal: 'right', vertical: 'middle' };
 
-      for (let r = 6; r <= 8; r++) {
-        sheet.getCell(`A${r}`).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } };
-        sheet.getCell(`B${r}`).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
-        sheet.getCell(`D${r}`).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } };
-        sheet.getCell(`E${r}`).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
+      for (let c = 1; c <= 6; c++) {
+        const colLetter = String.fromCharCode(64 + c);
+        sheet.getCell(`${colLetter}8`).border = {
+          bottom: { style: 'thin', color: { argb: 'FF000000' } }
+        };
+      }
 
+      sheet.addRow([]); // Blank Row 9
+      sheet.getRow(9).height = 8;
+
+      const isCombinedExcel = isQuotation && (data.optionsViewMode === 'combined' || data.optionsViewMode === 'all' || (!data.optionsViewMode && Array.isArray(data.options) && data.options.length > 1)) && Array.isArray(data.options) && data.options.length > 1;
+
+      if (isCombinedExcel) {
+        // --- MULTI-OPTION COMBINED STACKED TABLES (REQUIRED FORMAT) ---
+        data.options.forEach((opt, optIdx) => {
+          if (optIdx > 0) {
+            sheet.addRow([]); // Spacer between options
+            sheet.getRow(sheet.rowCount).height = 8;
+          }
+
+          // A. Soft Salmon/Peach Option Header Bar (#FAD4C0)
+          const optHeaderRow = sheet.addRow([(opt.title || `OPTION ${optIdx + 1}`).toUpperCase(), '', '', '', '', '']);
+          optHeaderRow.height = 24;
+          const optHNum = optHeaderRow.number;
+          sheet.mergeCells(`A${optHNum}:F${optHNum}`);
+          const optHCell = sheet.getCell(`A${optHNum}`);
+          optHCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF000000' } };
+          optHCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAD4C0' } };
+          optHCell.alignment = { horizontal: 'center', vertical: 'middle' };
+          ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
+            sheet.getCell(`${c}${optHNum}`).border = {
+              top: { style: 'thin', color: { argb: 'FF000000' } },
+              bottom: { style: 'thin', color: { argb: 'FF000000' } },
+              left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+              right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+            };
+          });
+
+          // B. Main Specifications Table Header (#0F2C59 Navy)
+          const thRow = sheet.addRow(['SL NO', 'DESCRIPTION', 'UNITS', 'QUANTITY', 'RATE (₹)', 'AMOUNT (₹)']);
+          thRow.height = 24;
+          thRow.eachCell((cell) => {
+            cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2C59' } };
+            cell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+          });
+          thRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+          thRow.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
+          thRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+          thRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+          thRow.getCell(5).alignment = { horizontal: 'right', vertical: 'middle' };
+          thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+
+          // C. Option Line Items
+          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items });
+
+          optExportProducts.forEach((p, pIdx) => {
+            const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
+            const pSpec = (p.specification && p.specification.trim() && p.show_specification !== false) ? p.specification.trim() : '';
+            const pUnits = p.units || 'LS';
+            const pQty = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
+            const pRate = parseFloat(p.rate !== undefined ? p.rate : (p.rounded_total || 0)) || 0;
+            const pAmt = parseFloat(p.amount !== undefined ? p.amount : (pQty * pRate)) || 0;
+
+            const itemRow = sheet.addRow([
+              pIdx + 1,
+              pTitle,
+              pUnits,
+              pQty,
+              `${pRate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+              `${pAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            ]);
+
+            const specLines = pSpec ? pSpec.split('\n').length : 0;
+            itemRow.height = pSpec ? Math.max(38, 22 + (specLines * 16)) : 28;
+
+            itemRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+            itemRow.getCell(2).alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
+            itemRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+            itemRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+            itemRow.getCell(5).alignment = { horizontal: 'right', vertical: 'middle' };
+            itemRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+
+            if (pSpec) {
+              itemRow.getCell(2).value = {
+                richText: [
+                  { text: `${pTitle}\n`, font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } },
+                  { text: pSpec, font: { name: 'Calibri', size: 8.5, bold: false, color: { argb: 'FF64748B' } } }
+                ]
+              };
+            } else {
+              itemRow.getCell(2).value = pTitle;
+              itemRow.getCell(2).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
+            }
+
+            itemRow.eachCell((cell) => {
+              cell.border = {
+                top: { style: 'thin', color: { argb: 'FF000000' } },
+                bottom: { style: 'thin', color: { argb: 'FF000000' } },
+                left: { style: 'thin', color: { argb: 'FF000000' } },
+                right: { style: 'thin', color: { argb: 'FF000000' } }
+              };
+            });
+            itemRow.getCell(1).font = { name: 'Calibri', size: 10, bold: true };
+            itemRow.getCell(3).font = { name: 'Calibri', size: 9.5, bold: true };
+            itemRow.getCell(4).font = { name: 'Calibri', size: 9.5, bold: true };
+            itemRow.getCell(5).font = { name: 'Calibri', size: 9.5, bold: true };
+            itemRow.getCell(6).font = { name: 'Calibri', size: 10, bold: true };
+          });
+
+          // D. Option Subtotal
+          const optSubtotal = optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+          const subtotalRow = sheet.addRow(['TOTAL AMOUNT', '', '', '', '', `₹${optSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          subtotalRow.height = 24;
+          const subtotalRowNum = subtotalRow.number;
+          sheet.mergeCells(`A${subtotalRowNum}:E${subtotalRowNum}`);
+          const subtotalLabelCell = sheet.getCell(`A${subtotalRowNum}`);
+          subtotalLabelCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+          subtotalLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          subtotalLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
+          subtotalLabelCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          const subtotalValCell = sheet.getCell(`F${subtotalRowNum}`);
+          subtotalValCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+          subtotalValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          subtotalValCell.alignment = { horizontal: 'right', vertical: 'middle' };
+          subtotalValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          // E. Option GST
+          const optIsTax = opt.include_tax !== undefined ? Boolean(opt.include_tax) : (data.include_tax !== false && !data.hide_tax);
+          const optTransportAmt = getTransportationCharges(opt);
+          const optTaxable = Math.max(0, optSubtotal - optTransportAmt);
+          const optGstAmount = optIsTax ? Math.round(optTaxable * 0.18) : 0;
+          if (optIsTax) {
+            const gstRow = sheet.addRow(['ADD 18% GST', '', '', '', '', `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+            gstRow.height = 20;
+            const gstRowNum = gstRow.number;
+            sheet.mergeCells(`A${gstRowNum}:E${gstRowNum}`);
+            const gstNoteCell = sheet.getCell(`A${gstRowNum}`);
+            gstNoteCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+            gstNoteCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+            gstNoteCell.alignment = { horizontal: 'left', vertical: 'middle' };
+            gstNoteCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+            const gstBadgeCell = sheet.getCell(`F${gstRowNum}`);
+            gstBadgeCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+            gstBadgeCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+            gstBadgeCell.alignment = { horizontal: 'right', vertical: 'middle' };
+            gstBadgeCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+          }
+
+          // F. Option Total (including Tax) (#6B21A8 Dark Purple)
+          const optTotalTax = optSubtotal + optGstAmount;
+          const gtRow = sheet.addRow(['TOTAL AMOUNT (INCLUDING TAX)', '', '', '', '', `₹${optTotalTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          gtRow.height = 26;
+          const gtRowNum = gtRow.number;
+          sheet.mergeCells(`A${gtRowNum}:E${gtRowNum}`);
+          const gtLabelCell = sheet.getCell(`A${gtRowNum}`);
+          gtLabelCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+          gtLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B21A8' } };
+          gtLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
+          gtLabelCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          const gtValCell = sheet.getCell(`F${gtRowNum}`);
+          gtValCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+          gtValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B21A8' } };
+          gtValCell.alignment = { horizontal: 'right', vertical: 'middle' };
+          gtValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          // G. Option Total Amount in Words
+          const optWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalTax);
+          const wordsRow = sheet.addRow([`TOTAL AMOUNT IN WORDS:  ${optWords}`, '', '', '', '', '']);
+          wordsRow.height = 24;
+          const wordsRowNum = wordsRow.number;
+          sheet.mergeCells(`A${wordsRowNum}:F${wordsRowNum}`);
+          const wordsCell = sheet.getCell(`A${wordsRowNum}`);
+          wordsCell.font = { name: 'Calibri', size: 9.5, bold: true, italic: true, color: { argb: 'FF3B0764' } };
+          wordsCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF5FF' } };
+          wordsCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+          ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
+            sheet.getCell(`${c}${wordsRowNum}`).border = {
+              top: { style: 'thin', color: { argb: 'FF000000' } },
+              bottom: { style: 'thin', color: { argb: 'FF000000' } },
+              left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+              right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+            };
+          });
+        });
+      } else {
+        // --- SINGLE OPTION TABLE (THE CURRENT WAY) ---
+        // 4. MAIN SPECIFICATIONS TABLE HEADER (#0F2C59 Navy)
+        sheet.getRow(10).height = 24;
+        const thRow = sheet.getRow(10);
+        thRow.values = ['SL NO', 'DESCRIPTION', 'UNITS', 'QUANTITY', 'RATE (₹)', 'AMOUNT (₹)'];
+        thRow.eachCell((cell) => {
+          cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2C59' } };
+          cell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+        });
+        thRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+        thRow.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
+        thRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+        thRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+        thRow.getCell(5).alignment = { horizontal: 'right', vertical: 'middle' };
+        thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+
+        // Multi-Product Specifications List
+        const exportProducts = getExportProductList(data);
+
+        exportProducts.forEach((p, pIdx) => {
+          const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
+          const pSpec = (p.specification && p.specification.trim() && p.show_specification === true) ? p.specification.trim() : '';
+          const pUnits = p.units || 'LS';
+          const pQty = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
+          const pRate = parseFloat(p.rate !== undefined ? p.rate : (p.rounded_total || 0)) || 0;
+          const pAmt = parseFloat(p.amount !== undefined ? p.amount : (pQty * pRate)) || 0;
+
+          const itemRow = sheet.addRow([
+            pIdx + 1,
+            pTitle,
+            pUnits,
+            pQty,
+            `${pRate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+            `${pAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+          ]);
+
+          const specLines = pSpec ? pSpec.split('\n').length : 0;
+          itemRow.height = pSpec ? Math.max(38, 22 + (specLines * 16)) : 28;
+
+          itemRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+          itemRow.getCell(2).alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
+          itemRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+          itemRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+          itemRow.getCell(5).alignment = { horizontal: 'right', vertical: 'middle' };
+          itemRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+
+          if (pSpec) {
+            itemRow.getCell(2).value = {
+              richText: [
+                { text: `${pTitle}\n`, font: { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } } },
+                { text: pSpec, font: { name: 'Calibri', size: 8.5, bold: false, color: { argb: 'FF64748B' } } }
+              ]
+            };
+          } else {
+            itemRow.getCell(2).value = pTitle;
+            itemRow.getCell(2).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
+          }
+
+          itemRow.eachCell((cell) => {
+            cell.border = {
+              top: { style: 'thin', color: { argb: 'FF000000' } },
+              bottom: { style: 'thin', color: { argb: 'FF000000' } },
+              left: { style: 'thin', color: { argb: 'FF000000' } },
+              right: { style: 'thin', color: { argb: 'FF000000' } }
+            };
+          });
+          itemRow.getCell(1).font = { name: 'Calibri', size: 10, bold: true };
+          itemRow.getCell(3).font = { name: 'Calibri', size: 9.5, bold: true };
+          itemRow.getCell(4).font = { name: 'Calibri', size: 9.5, bold: true };
+          itemRow.getCell(5).font = { name: 'Calibri', size: 9.5, bold: true };
+          itemRow.getCell(6).font = { name: 'Calibri', size: 10, bold: true };
+        });
+
+        // Calculate Subtotal, GST, Custom Adjustments, and Total
+        const subtotalAmount = exportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+
+        const isTaxEnabled = data.include_tax === true || (data.tax_enabled === true && !data.hide_tax && (data.gst_percent !== 0 && data.gst_percent !== '0'));
+        const transportTotal = getTransportationCharges(data);
+        const taxableSubtotal = Math.max(0, subtotalAmount - transportTotal);
+        const gstPercent = data.gst_percent !== undefined ? parseFloat(data.gst_percent) : 18;
+        const gstAmount = !isTaxEnabled
+          ? 0
+          : (data.gst_amount !== undefined && data._customGstAmount
+              ? parseFloat(data.gst_amount)
+              : Math.round(taxableSubtotal * (gstPercent / 100)));
+
+        const taxPrefix = data.tax_prefix || 'ADD';
+        const taxLabel = data.tax_label || 'GST';
+        const showSubtotal = data.show_subtotal !== false;
+        const subtotalLabel = data.subtotal_label || 'TOTAL AMOUNT';
+        const grandTotalLabel = data.grand_total_label || (isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING TAX)' : 'TOTAL AMOUNT (INCLUDING TAX)');
+
+        const customAdjustments = Array.isArray(data.custom_adjustments) ? data.custom_adjustments : [];
+        const adjustmentsTotal = customAdjustments.reduce((sum, adj) => {
+          const amt = parseFloat(adj.amount) || 0;
+          return adj.type === 'subtract' ? sum - amt : sum + amt;
+        }, 0);
+
+        const totalWithGst = subtotalAmount + gstAmount + adjustmentsTotal;
+
+        // 5. TOTAL AMOUNT (SUBTOTAL) ROW
+        if (showSubtotal) {
+          const subtotalRow = sheet.addRow([subtotalLabel, '', '', '', '', `₹${subtotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          subtotalRow.height = 24;
+          const subtotalRowNum = subtotalRow.number;
+          sheet.mergeCells(`A${subtotalRowNum}:E${subtotalRowNum}`);
+
+          const subtotalLabelCell = sheet.getCell(`A${subtotalRowNum}`);
+          subtotalLabelCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+          subtotalLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          subtotalLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
+          subtotalLabelCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          const subtotalValCell = sheet.getCell(`F${subtotalRowNum}`);
+          subtotalValCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+          subtotalValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          subtotalValCell.alignment = { horizontal: 'right', vertical: 'middle' };
+          subtotalValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+        }
+
+        // 5B. ADD GST ROW
+        if (isTaxEnabled) {
+          const gstRow = sheet.addRow([`${taxPrefix} ${gstPercent}% ${taxLabel}`, '', '', '', '', `₹${gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          gstRow.height = 20;
+          const gstRowNum = gstRow.number;
+          sheet.mergeCells(`A${gstRowNum}:E${gstRowNum}`);
+          const gstNoteCell = sheet.getCell(`A${gstRowNum}`);
+          gstNoteCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+          gstNoteCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          gstNoteCell.alignment = { horizontal: 'left', vertical: 'middle' };
+          gstNoteCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          const gstBadgeCell = sheet.getCell(`F${gstRowNum}`);
+          gstBadgeCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+          gstBadgeCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          gstBadgeCell.alignment = { horizontal: 'right', vertical: 'middle' };
+          gstBadgeCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+        }
+
+        // 5B-2. DISCOUNT ROWS (SPECIAL DISCOUNT / ROUND OFF)
+        customAdjustments.forEach(adj => {
+          const amt = parseFloat(adj.amount) || 0;
+          const adjRow = sheet.addRow([adj.label || 'Special Discount', '', '', '', '', `-₹${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          adjRow.height = 20;
+          const adjRowNum = adjRow.number;
+          sheet.mergeCells(`A${adjRowNum}:E${adjRowNum}`);
+          const adjLabelCell = sheet.getCell(`A${adjRowNum}`);
+          adjLabelCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+          adjLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDF2F8' } };
+          adjLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
+          adjLabelCell.border = { bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+          const adjValCell = sheet.getCell(`F${adjRowNum}`);
+          adjValCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
+          adjValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDF2F8' } };
+          adjValCell.alignment = { horizontal: 'right', vertical: 'middle' };
+          adjValCell.border = { bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+        });
+
+        // 5C. DARK PURPLE TOTAL AMOUNT ROW (#6B21A8)
+        const gtRow = sheet.addRow([grandTotalLabel, '', '', '', '', `₹${totalWithGst.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+        gtRow.height = 26;
+        const gtRowNum = gtRow.number;
+        sheet.mergeCells(`A${gtRowNum}:E${gtRowNum}`);
+
+        const gtLabelCell = sheet.getCell(`A${gtRowNum}`);
+        gtLabelCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
+        gtLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B21A8' } };
+        gtLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
+        gtLabelCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
+
+        const gtValCell = sheet.getCell(`F${gtRowNum}`);
+        gtValCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+        gtValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B21A8' } };
+        gtValCell.alignment = { horizontal: 'right', vertical: 'middle' };
+        gtValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+
+        // 5D. TOTAL AMOUNT IN WORDS
+        const wordsLabel = data.amount_in_words_label || 'TOTAL AMOUNT IN WORDS:';
+        const amountInWords = data.amount_in_words || numberToIndianRupeesWords(totalWithGst);
+        const wordsRow = sheet.addRow([`${wordsLabel}  ${amountInWords}`, '', '', '', '', '']);
+        wordsRow.height = 24;
+        const wordsRowNum = wordsRow.number;
+        sheet.mergeCells(`A${wordsRowNum}:F${wordsRowNum}`);
+        const wordsCell = sheet.getCell(`A${wordsRowNum}`);
+        wordsCell.font = { name: 'Calibri', size: 9.5, bold: true, italic: true, color: { argb: 'FF3B0764' } };
+        wordsCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF5FF' } };
+        wordsCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
-          sheet.getCell(`${c}${r}`).border = {
-            bottom: r === 8 ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+          sheet.getCell(`${c}${wordsRowNum}`).border = {
+            top: { style: 'thin', color: { argb: 'FF000000' } },
+            bottom: { style: 'thin', color: { argb: 'FF000000' } },
+            left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+            right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
           };
         });
       }
 
-      sheet.addRow([]); // Blank Row 9
-
-      // 4. MAIN SPECIFICATIONS TABLE HEADER (#0F2C59 Navy)
-      sheet.getRow(10).height = 22;
-      const thRow = sheet.getRow(10);
-      thRow.values = ['Sl No', 'Description', 'Units', 'Quantity', 'Rate', 'Amount'];
-      thRow.eachCell((cell) => {
-        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2C59' } };
-        cell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
-      });
-      thRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
-      thRow.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
-      thRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
-      thRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
-      thRow.getCell(5).alignment = { horizontal: 'right', vertical: 'middle' };
-      thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
-
-      // Multi-Product Specifications List or Single Product Fallback
-      const productList = (Array.isArray(data.products) && data.products.length > 0)
-        ? data.products
-        : [{
-            title: data.project_name || 'Product 1',
-            specification: (data.material_items && data.material_items[0])
-              ? `Size: ${data.material_items[0].description || `${data.material_items[0].width || 80}" x ${data.material_items[0].height || 190}"`}`
-              : '',
-            rounded_total: roundedTotal,
-            images: data.images
-          }];
-
-      productList.forEach((p, pIdx) => {
-        const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
-        const pRate = p.rounded_total || 0;
-
-        const itemRow = sheet.addRow([
-          pIdx + 1,
-          pTitle,
-          'LS',
-          1,
-          pRate,
-          `${pRate.toLocaleString()}.00`
-        ]);
-        itemRow.height = 28;
-
-        itemRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
-        itemRow.getCell(2).alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
-        itemRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
-        itemRow.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
-        itemRow.getCell(5).alignment = { horizontal: 'right', vertical: 'middle' };
-        itemRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
-
-        itemRow.eachCell((cell) => {
-          cell.font = { name: 'Calibri', size: 9 };
-          cell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
-        });
-        itemRow.getCell(1).font = { name: 'Calibri', size: 10, bold: true };
-        itemRow.getCell(2).font = { name: 'Calibri', size: 9.5, bold: true };
-        itemRow.getCell(3).font = { name: 'Calibri', size: 9.5, bold: true };
-        itemRow.getCell(4).font = { name: 'Calibri', size: 9.5, bold: true };
-        itemRow.getCell(5).font = { name: 'Calibri', size: 9.5, bold: true };
-        itemRow.getCell(6).font = { name: 'Calibri', size: 10, bold: true };
-      });
-
-      // Calculate Subtotal, GST, Custom Adjustments, and Total
-      const subtotalAmount = (Array.isArray(data.products) && data.products.length > 0)
-        ? data.products.reduce((sum, p) => sum + (parseFloat(p.amount !== undefined ? p.amount : p.rounded_total) || 0), 0)
-        : roundedTotal;
-
-      const isTaxEnabled = data.include_tax !== false && data.tax_enabled !== false && !data.hide_tax && (data.gst_percent !== 0 && data.gst_percent !== '0');
-      const gstPercent = data.gst_percent !== undefined ? parseFloat(data.gst_percent) : 18;
-      const gstAmount = !isTaxEnabled
-        ? 0
-        : (data.gst_amount !== undefined && data._customGstAmount
-            ? parseFloat(data.gst_amount)
-            : Math.round(subtotalAmount * (gstPercent / 100)));
-
-      const taxPrefix = data.tax_prefix || 'ADD';
-      const taxLabel = data.tax_label || 'GST';
-      const showSubtotal = data.show_subtotal !== false;
-      const subtotalLabel = data.subtotal_label || 'TOTAL AMOUNT';
-      const grandTotalLabel = data.grand_total_label || (isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING GST)' : 'TOTAL AMOUNT');
-
-      const customAdjustments = Array.isArray(data.custom_adjustments) ? data.custom_adjustments : [];
-      const adjustmentsTotal = customAdjustments.reduce((sum, adj) => {
-        const amt = parseFloat(adj.amount) || 0;
-        return adj.type === 'subtract' ? sum - amt : sum + amt;
-      }, 0);
-
-      const totalWithGst = subtotalAmount + gstAmount + adjustmentsTotal;
-
-      // 5. TOTAL AMOUNT (SUBTOTAL) ROW
-      if (showSubtotal) {
-        const subtotalRow = sheet.addRow([subtotalLabel, '', '', '', '', `${subtotalAmount.toLocaleString()}.00`]);
-        subtotalRow.height = 22;
-        const subtotalRowNum = subtotalRow.number;
-        sheet.mergeCells(`A${subtotalRowNum}:E${subtotalRowNum}`);
-
-        const subtotalLabelCell = sheet.getCell(`A${subtotalRowNum}`);
-        subtotalLabelCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
-        subtotalLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-        subtotalLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
-        subtotalLabelCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
-
-        const subtotalValCell = sheet.getCell(`F${subtotalRowNum}`);
-        subtotalValCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
-        subtotalValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-        subtotalValCell.alignment = { horizontal: 'right', vertical: 'middle' };
-        subtotalValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
-      }
-
-      // 5B. ADD GST ROW
-      if (isTaxEnabled) {
-        const gstRow = sheet.addRow([`${taxPrefix} ${gstPercent}% ${taxLabel}`, '', '', '', '', `${gstAmount.toLocaleString()}.00`]);
-        gstRow.height = 20;
-        const gstRowNum = gstRow.number;
-        sheet.mergeCells(`A${gstRowNum}:E${gstRowNum}`);
-        const gstNoteCell = sheet.getCell(`A${gstRowNum}`);
-        gstNoteCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
-        gstNoteCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
-        gstNoteCell.alignment = { horizontal: 'left', vertical: 'middle' };
-        gstNoteCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
-
-        const gstBadgeCell = sheet.getCell(`F${gstRowNum}`);
-        gstBadgeCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
-        gstBadgeCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
-        gstBadgeCell.alignment = { horizontal: 'right', vertical: 'middle' };
-        gstBadgeCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
-      }
-
-      // 5B-2. CUSTOM ADJUSTMENTS (DISCOUNTS / EXTRA CHARGES)
-      customAdjustments.forEach(adj => {
-        const amt = parseFloat(adj.amount) || 0;
-        const sign = adj.type === 'subtract' ? '-' : '+';
-        const adjRow = sheet.addRow([`${adj.label} ${adj.type === 'subtract' ? '(Discount)' : '(Extra Charge)'}`, '', '', '', '', `${sign}${amt.toLocaleString()}.00`]);
-        adjRow.height = 20;
-        const adjRowNum = adjRow.number;
-        sheet.mergeCells(`A${adjRowNum}:E${adjRowNum}`);
-        const adjLabelCell = sheet.getCell(`A${adjRowNum}`);
-        adjLabelCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
-        adjLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDF2F8' } };
-        adjLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
-        adjLabelCell.border = { bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
-
-        const adjValCell = sheet.getCell(`F${adjRowNum}`);
-        adjValCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF334155' } };
-        adjValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDF2F8' } };
-        adjValCell.alignment = { horizontal: 'right', vertical: 'middle' };
-        adjValCell.border = { bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
-      });
-
-      // 5C. DARK PURPLE TOTAL AMOUNT ROW (#6B21A8)
-      const gtRow = sheet.addRow([grandTotalLabel, '', '', '', '', `${totalWithGst.toLocaleString()}.00`]);
-      gtRow.height = 24;
-      const gtRowNum = gtRow.number;
-      sheet.mergeCells(`A${gtRowNum}:E${gtRowNum}`);
-
-      const gtLabelCell = sheet.getCell(`A${gtRowNum}`);
-      gtLabelCell.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } };
-      gtLabelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B21A8' } };
-      gtLabelCell.alignment = { horizontal: 'left', vertical: 'middle' };
-      gtLabelCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } } };
-
-      const gtValCell = sheet.getCell(`F${gtRowNum}`);
-      gtValCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
-      gtValCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6B21A8' } };
-      gtValCell.alignment = { horizontal: 'right', vertical: 'middle' };
-      gtValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
-
-      // 5D. TOTAL AMOUNT IN WORDS
-      const wordsLabel = data.amount_in_words_label || 'Total Amount in Words:';
-      const amountInWords = data.amount_in_words || numberToIndianRupeesWords(totalWithGst);
-      const wordsRow = sheet.addRow([`${wordsLabel} ${amountInWords}`, '', '', '', '', '']);
-      wordsRow.height = 24;
-      const wordsRowNum = wordsRow.number;
-      sheet.mergeCells(`A${wordsRowNum}:F${wordsRowNum}`);
-      const wordsCell = sheet.getCell(`A${wordsRowNum}`);
-      wordsCell.font = { name: 'Calibri', size: 9.5, bold: true, italic: true, color: { argb: 'FF3B0764' } };
-      wordsCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF5FF' } };
-      wordsCell.alignment = { horizontal: 'left', vertical: 'middle' };
-      wordsCell.border = {
-        top: { style: 'thin', color: { argb: 'FF000000' } },
-        bottom: { style: 'thin', color: { argb: 'FF000000' } },
-        left: { style: 'thin', color: { argb: 'FF000000' } },
-        right: { style: 'thin', color: { argb: 'FF000000' } }
-      };
-
       sheet.addRow([]); // Blank Row
+      sheet.getRow(sheet.rowCount).height = 10;
 
       // 6. LIGHT BLUE TERMS & CONDITIONS (#93C5FD)
       const termsHeaderRow = sheet.addRow(['TERMS & CONDITIONS', '', '', '', '', '']);
-      termsHeaderRow.height = 20;
+      termsHeaderRow.height = 22;
       const termsRowNum = termsHeaderRow.number;
       sheet.mergeCells(`A${termsRowNum}:F${termsRowNum}`);
       const termsHeaderCell = sheet.getCell(`A${termsRowNum}`);
       termsHeaderCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
       termsHeaderCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF93C5FD' } };
       termsHeaderCell.alignment = { horizontal: 'center', vertical: 'middle' };
-      termsHeaderCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, left: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
+      ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
+        sheet.getCell(`${c}${termsRowNum}`).border = {
+          top: { style: 'thin', color: { argb: 'FF000000' } },
+          bottom: { style: 'thin', color: { argb: 'FF000000' } },
+          left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+          right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+        };
+      });
 
       const defaultTerms = [
-        "The above mentioned rate is exclusive of all taxes.",
+        "The above mentioned rate is inclusive of all taxes.",
         "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
         "Purchase Order/ Work Order to be issued before the commencement of the works.",
         "80% of the BOQ value as advance, to be released along with the Purchase Order/ Work Order. Balance 20% to be released immediately after the site erection.",
@@ -600,16 +1160,23 @@ router.post('/excel', async (req, res) => {
         "Unloading Charges for trade union persons needs to be settled directly by Client."
       ];
 
-      defaultTerms.forEach((term, idx) => {
+      const termsList = Array.isArray(data.terms) && data.terms.length > 0
+        ? data.terms
+        : (typeof data.terms_conditions === 'string' && data.terms_conditions.startsWith('[')
+            ? (() => { try { return JSON.parse(data.terms_conditions); } catch(e) { return defaultTerms; } })()
+            : defaultTerms);
+
+      termsList.forEach((term, idx) => {
         const tRow = sheet.addRow([idx + 1, term, '', '', '', '']);
-        tRow.height = 18;
+        const approxLines = Math.max(1, Math.ceil(term.length / 85));
+        tRow.height = Math.max(20, approxLines * 16);
         const r = tRow.number;
         sheet.mergeCells(`B${r}:F${r}`);
 
         sheet.getCell(`A${r}`).font = { name: 'Calibri', size: 9, bold: true };
         sheet.getCell(`A${r}`).alignment = { horizontal: 'center', vertical: 'middle' };
         sheet.getCell(`B${r}`).font = { name: 'Calibri', size: 9 };
-        sheet.getCell(`B${r}`).alignment = { vertical: 'middle', horizontal: 'left' };
+        sheet.getCell(`B${r}`).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
 
         ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
           sheet.getCell(`${c}${r}`).border = {
@@ -621,28 +1188,208 @@ router.post('/excel', async (req, res) => {
         });
       });
 
-      // 7. Embed Visual Design Proofs for Products
-      productList.forEach((prod, pIdx) => {
-        const signageImg = prod.images?.signage || (pIdx === 0 ? (data.images?.signage || data.mockup_image) : null);
-        const signageBuf = getImageBuffer(signageImg);
-        if (signageBuf) {
-          sheet.addRow([]);
-          const proofTitleRow = sheet.addRow([`Item ${pIdx + 1}: ${prod.title || 'Product'} — Design Proof`, '', '', '', '', '']);
-          sheet.mergeCells(`A${proofTitleRow.number}:F${proofTitleRow.number}`);
-          proofTitleRow.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F2C59' } };
-          proofTitleRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+      // 7. VISUAL DESIGN PROOFS (EXACT 2-COLUMN SIDE-BY-SIDE GRID MATCHING BROWSER SCREENSHOT!)
+      const isAcpWork = (data.category || '').toLowerCase().includes('acp') ||
+                        (data.category_ref_no || '').startsWith('AW') ||
+                        (data.project_title || '').toLowerCase().includes('acp work') ||
+                        (data.title || '').toLowerCase().includes('acp work');
 
-          const imgId = workbook.addImage({
-            buffer: signageBuf,
-            extension: 'png'
-          });
-          const dim = getScaledDimensions(signageBuf, 360, 210);
-          sheet.addImage(imgId, {
-            tl: { col: 1, row: proofTitleRow.number + 0.2 },
-            ext: dim
-          });
+      if (!isAcpWork) {
+        let productsWithImages = [];
+
+        if (isCombinedExcel) {
+          productsWithImages = data.options.map((opt, oIdx) => {
+            const optProds = Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : [];
+            const primaryP = optProds.find(p => p.images?.signage || p.mockup_image);
+            const imgPath = primaryP?.images?.signage || primaryP?.mockup_image || opt.mockup_image;
+            const buf = getImageBuffer(imgPath);
+            const prodTitle = (primaryP?.title || opt.title || `Product 1`).trim().toUpperCase();
+            const displayTitle = `${(opt.title || `OPTION ${oIdx + 1}`).toUpperCase()} : ${prodTitle}`;
+            return { prod: primaryP || opt, idx: oIdx, buf, title: displayTitle };
+          }).filter(item => !!item.buf);
+        } else {
+          const visualProducts = (Array.isArray(data.products) && data.products.length > 0)
+            ? data.products
+            : [{ title: data.project_name || 'Product 1', images: data.images, mockup_image: data.mockup_image }];
+
+          productsWithImages = visualProducts.map((p, idx) => {
+            const imgPath = p.images?.signage || p.mockup_image || (idx === 0 ? (data.images?.signage || data.mockup_image) : null);
+            const buf = getImageBuffer(imgPath);
+            const matchingLine = (Array.isArray(data.quotation_line_items) ? data.quotation_line_items : []).find((l, lIdx) => l.original_index === idx || lIdx === idx);
+            const displayTitle = matchingLine?.title || p.title || p.product_name || `PRODUCT ${idx + 1}`;
+            return { prod: p, idx, buf, title: String(displayTitle).trim().toUpperCase() };
+          }).filter(item => !!item.buf);
         }
-      });
+
+        if (productsWithImages.length > 0) {
+          sheet.addRow([]); // Blank spacer
+          sheet.getRow(sheet.rowCount).height = 10;
+
+          // Main amber banner (exact match for browser VISUAL DESIGN PROOFS)
+          const proofsBanner = sheet.addRow(['VISUAL DESIGN PROOFS', '', '', '', '', '']);
+          sheet.mergeCells(`A${proofsBanner.number}:F${proofsBanner.number}`);
+          proofsBanner.height = 24;
+          const pBCell = proofsBanner.getCell(1);
+          pBCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF78350F' } };
+          pBCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+          pBCell.alignment = { horizontal: 'center', vertical: 'middle' };
+          ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
+            sheet.getCell(`${c}${proofsBanner.number}`).border = {
+              top: { style: 'thin', color: { argb: 'FF000000' } },
+              bottom: { style: 'thin', color: { argb: 'FF000000' } },
+              left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+              right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+            };
+          });
+
+          // Single product with image -> Full width card (Cols A..F)
+          if (productsWithImages.length === 1) {
+            sheet.addRow([]);
+            sheet.getRow(sheet.rowCount).height = 8;
+
+            const p1 = productsWithImages[0];
+            const headerRow = sheet.addRow([isCombinedExcel ? p1.title : `ITEM 1: ${p1.title}`, '', '', '', '', '']);
+            headerRow.height = 24;
+            const hRowNum = headerRow.number;
+            sheet.mergeCells(`A${hRowNum}:F${hRowNum}`);
+            const h1Cell = sheet.getCell(`A${hRowNum}`);
+            h1Cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
+            h1Cell.alignment = { horizontal: 'center', vertical: 'middle' };
+            ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
+              sheet.getCell(`${c}${hRowNum}`).border = {
+                top: { style: 'thin', color: { argb: 'FF000000' } },
+                bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+                right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+              };
+            });
+
+            const numCardRows = 14;
+            const startBodyRow = hRowNum + 1;
+            for (let r = 0; r < numCardRows; r++) {
+              const bRow = sheet.addRow(['', '', '', '', '', '']);
+              bRow.height = 18;
+              const bRowNum = bRow.number;
+              sheet.getCell(`A${bRowNum}`).border = { left: { style: 'thin', color: { argb: 'FF000000' } } };
+              sheet.getCell(`F${bRowNum}`).border = { right: { style: 'thin', color: { argb: 'FF000000' } } };
+              if (r === numCardRows - 1) {
+                ['A', 'B', 'C', 'D', 'E', 'F'].forEach(c => {
+                  sheet.getCell(`${c}${bRowNum}`).border = {
+                    bottom: { style: 'thin', color: { argb: 'FF000000' } },
+                    left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+                    right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+                  };
+                });
+              }
+            }
+            const endBodyRow = startBodyRow + numCardRows - 1;
+
+            const id1 = workbook.addImage({ buffer: p1.buf, extension: 'png' });
+            const dim1 = getScaledDimensions(p1.buf, 480, 230);
+            const pos1 = getCenteredPosition(1, 6, startBodyRow, endBodyRow, dim1.width, dim1.height, sheet);
+            sheet.addImage(id1, { tl: pos1, ext: dim1 });
+
+          } else {
+            // 2 or more products -> STRICT 2-COLUMN SIDE-BY-SIDE CARDS
+            for (let i = 0; i < productsWithImages.length; i += 2) {
+              sheet.addRow([]);
+              sheet.getRow(sheet.rowCount).height = 8;
+
+              const p1 = productsWithImages[i];
+              const p2 = productsWithImages[i + 1] || null;
+
+              const headerRow = sheet.addRow(['', '', '', '', '', '']);
+              headerRow.height = 24;
+              const hRowNum = headerRow.number;
+
+              // Card 1 Header (Cols A..C)
+              sheet.mergeCells(`A${hRowNum}:C${hRowNum}`);
+              const h1Cell = sheet.getCell(`A${hRowNum}`);
+              h1Cell.value = isCombinedExcel ? p1.title : `ITEM ${p1.idx + 1}: ${p1.title}`;
+              h1Cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
+              h1Cell.alignment = { horizontal: 'center', vertical: 'middle' };
+              ['A', 'B', 'C'].forEach(c => {
+                sheet.getCell(`${c}${hRowNum}`).border = {
+                  top: { style: 'thin', color: { argb: 'FF000000' } },
+                  bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                  left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+                  right: c === 'C' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+                };
+              });
+
+              // Card 2 Header (Cols D..F)
+              if (p2) {
+                sheet.mergeCells(`D${hRowNum}:F${hRowNum}`);
+                const h2Cell = sheet.getCell(`D${hRowNum}`);
+                h2Cell.value = isCombinedExcel ? p2.title : `ITEM ${p2.idx + 1}: ${p2.title}`;
+                h2Cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
+                h2Cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                ['D', 'E', 'F'].forEach(c => {
+                  sheet.getCell(`${c}${hRowNum}`).border = {
+                    top: { style: 'thin', color: { argb: 'FF000000' } },
+                    bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+                    left: c === 'D' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+                    right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+                  };
+                });
+              }
+
+              // Body rows for this pair (14 rows x 18pt = 252pt ~ 335px frame)
+              const numCardRows = 14;
+              const startBodyRow = hRowNum + 1;
+              for (let r = 0; r < numCardRows; r++) {
+                const bRow = sheet.addRow(['', '', '', '', '', '']);
+                bRow.height = 18;
+                const bRowNum = bRow.number;
+
+                // Card 1 side & bottom borders
+                sheet.getCell(`A${bRowNum}`).border = { left: { style: 'thin', color: { argb: 'FF000000' } } };
+                sheet.getCell(`C${bRowNum}`).border = { right: { style: 'thin', color: { argb: 'FF000000' } } };
+
+                // Card 2 side & bottom borders
+                if (p2) {
+                  sheet.getCell(`D${bRowNum}`).border = { left: { style: 'thin', color: { argb: 'FF000000' } } };
+                  sheet.getCell(`F${bRowNum}`).border = { right: { style: 'thin', color: { argb: 'FF000000' } } };
+                }
+
+                if (r === numCardRows - 1) {
+                  ['A', 'B', 'C'].forEach(c => {
+                    sheet.getCell(`${c}${bRowNum}`).border = {
+                      bottom: { style: 'thin', color: { argb: 'FF000000' } },
+                      left: c === 'A' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+                      right: c === 'C' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+                    };
+                  });
+                  if (p2) {
+                    ['D', 'E', 'F'].forEach(c => {
+                      sheet.getCell(`${c}${bRowNum}`).border = {
+                        bottom: { style: 'thin', color: { argb: 'FF000000' } },
+                        left: c === 'D' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined,
+                        right: c === 'F' ? { style: 'thin', color: { argb: 'FF000000' } } : undefined
+                      };
+                    });
+                  }
+                }
+              }
+              const endBodyRow = startBodyRow + numCardRows - 1;
+
+              // Place Image 1 inside Card 1 (Cols 1..3)
+              const id1 = workbook.addImage({ buffer: p1.buf, extension: 'png' });
+              const dim1 = getScaledDimensions(p1.buf, 340, 230);
+              const pos1 = getCenteredPosition(1, 3, startBodyRow, endBodyRow, dim1.width, dim1.height, sheet);
+              sheet.addImage(id1, { tl: pos1, ext: dim1 });
+
+              // Place Image 2 inside Card 2 (Cols 4..6)
+              if (p2) {
+                const id2 = workbook.addImage({ buffer: p2.buf, extension: 'png' });
+                const dim2 = getScaledDimensions(p2.buf, 340, 230);
+                const pos2 = getCenteredPosition(4, 6, startBodyRow, endBodyRow, dim2.width, dim2.height, sheet);
+                sheet.addImage(id2, { tl: pos2, ext: dim2 });
+              }
+            }
+          }
+        }
+      }
 
     } else {
       // --- FORMAT 2: BOQ ESTIMATE FORMAT (EXACT MATCH FOR MOCKUP LAYOUT) ---
@@ -1087,12 +1834,12 @@ router.post('/docx', async (req, res) => {
             spaceAfter: 10
           }),
           new Paragraph({
-            children: [new TextRun({ text: '📱 +91 4862 225 915  📱 +91 9562 112 224', size: 13, color: '334155', noProof: true })],
+            children: [new TextRun({ text: 'Mob: +91 4862 225 915 | +91 9562 112 224', size: 13, color: '334155', noProof: true })],
             alignment: AlignmentType.RIGHT,
             spaceAfter: 10
           }),
           new Paragraph({
-            children: [new TextRun({ text: '🌐 www.interext.in  ✉️ info@interext.in', size: 13, color: '334155', noProof: true })],
+            children: [new TextRun({ text: 'Web: www.interext.in | Email: info@interext.in', size: 13, color: '334155', noProof: true })],
             alignment: AlignmentType.RIGHT,
             spaceAfter: 0
           })
@@ -1207,7 +1954,147 @@ router.post('/docx', async (req, res) => {
             images: data.images
           }];
 
-      const tableRows = [
+      const docxIsCombined = (data.optionsViewMode === 'combined' || data.optionsViewMode === 'all' || (!data.optionsViewMode && Array.isArray(data.options) && data.options.length > 1)) && Array.isArray(data.options) && data.options.length > 1;
+
+      if (docxIsCombined) {
+        // --- MULTI-OPTION COMBINED STACKED TABLES FOR WORD (REQUIRED FORMAT) ---
+        data.options.forEach((opt, optIdx) => {
+          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items });
+
+          const optTableRows = [
+            // Option Peach Banner (#FAD4C0)
+            new TableRow({
+              children: [
+                new TableCell({
+                  width: { size: 10000, type: WidthType.DXA },
+                  columnSpan: 6,
+                  shading: { fill: 'FAD4C0' },
+                  margins: { top: 60, bottom: 60, left: 100, right: 100 },
+                  borders: { top: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
+                  children: [new Paragraph({ children: [new TextRun({ text: (opt.title || `OPTION ${optIdx + 1}`).toUpperCase(), bold: true, color: '000000', size: 20, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })]
+                })
+              ]
+            }),
+            // Table Header (#0F2C59 Navy)
+            new TableRow({
+              children: [
+                new TableCell({ width: { size: 500, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'Sl No', bold: true, color: 'FFFFFF', size: 17, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 5700, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'Description', bold: true, color: 'FFFFFF', size: 17, noProof: true })], spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 700, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'Units', bold: true, color: 'FFFFFF', size: 17, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 700, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'Quantity', bold: true, color: 'FFFFFF', size: 17, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 1000, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'Rate', bold: true, color: 'FFFFFF', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 1400, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'Amount', bold: true, color: 'FFFFFF', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+              ]
+            })
+          ];
+
+          // Items
+          optExportProducts.forEach((p, pIdx) => {
+            const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
+            const pUnits = p.units || 'LS';
+            const pQty = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
+            const pRate = parseFloat(p.rate !== undefined ? p.rate : (p.rounded_total || 0)) || 0;
+            const pAmt = parseFloat(p.amount !== undefined ? p.amount : (pQty * pRate)) || 0;
+            const pSpec = (p.specification && p.specification.trim() && p.show_specification !== false) ? p.specification.trim() : '';
+
+            const descParagraphs = [
+              new Paragraph({ children: [new TextRun({ text: pTitle, bold: true, size: 18, color: '000000', noProof: true })], spaceAfter: pSpec ? 40 : 0 })
+            ];
+            if (pSpec) {
+              descParagraphs.push(
+                new Paragraph({ children: [new TextRun({ text: pSpec, size: 15, color: '334155', noProof: true })], spaceAfter: 0 })
+              );
+            }
+
+            optTableRows.push(
+              new TableRow({
+                children: [
+                  new TableCell({ width: { size: 500, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: String(pIdx + 1), bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 5700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 80, right: 80 }, children: descParagraphs }),
+                  new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pUnits, bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: String(pQty), bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 1000, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pRate.toLocaleString(), bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pAmt.toLocaleString()}.00`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+                ]
+              })
+            );
+          });
+
+          // Option Totals
+          const optSubtotal = optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+          const optIsTax = opt.include_tax !== undefined ? Boolean(opt.include_tax) : (data.include_tax !== false && !data.hide_tax);
+          const optTransportAmt = getTransportationCharges(opt);
+          const optTaxable = Math.max(0, optSubtotal - optTransportAmt);
+          const optGstAmount = optIsTax ? Math.round(optTaxable * 0.18) : 0;
+          const optTotalTax = optSubtotal + optGstAmount;
+          const optWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalTax);
+
+          // Subtotal Row
+          optTableRows.push(
+            new TableRow({
+              children: [
+                new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 60, bottom: 60, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'TOTAL AMOUNT', bold: true, color: '0F172A', size: 18, noProof: true })], spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optSubtotal.toLocaleString()}.00`, bold: true, color: '0F172A', size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+              ]
+            })
+          );
+
+          // GST Row
+          if (optIsTax) {
+            optTableRows.push(
+              new TableRow({
+                children: [
+                  new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'ADD 18% GST', bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optGstAmount.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+                ]
+              })
+            );
+          }
+
+          // Total (Including Tax) Row (#6B21A8)
+          optTableRows.push(
+            new TableRow({
+              children: [
+                new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: '6B21A8' }, margins: { top: 80, bottom: 80, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'TOTAL AMOUNT (INCLUDING TAX)', bold: true, color: 'FFFFFF', size: 19, noProof: true })], spaceAfter: 0 })] }),
+                new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: '6B21A8' }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optTotalTax.toLocaleString()}.00`, bold: true, color: 'FFFFFF', size: 19, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+              ]
+            })
+          );
+
+          // Amount in Words Row (#FAF5FF)
+          optTableRows.push(
+            new TableRow({
+              children: [
+                new TableCell({
+                  width: { size: 10000, type: WidthType.DXA },
+                  columnSpan: 6,
+                  shading: { fill: 'FAF5FF' },
+                  margins: { top: 60, bottom: 60, left: 80, right: 80 },
+                  children: [
+                    new Paragraph({
+                      children: [
+                        new TextRun({ text: 'TOTAL AMOUNT IN WORDS:  ', bold: true, color: '3B0764', size: 17, noProof: true }),
+                        new TextRun({ text: optWords, bold: true, italics: true, color: '3B0764', size: 17, noProof: true })
+                      ],
+                      spaceAfter: 0
+                    })
+                  ]
+                })
+              ]
+            })
+          );
+
+          docChildren.push(
+            new Table({
+              width: { size: 10000, type: WidthType.DXA },
+              columnWidths: [500, 5700, 700, 700, 1000, 1400],
+              rows: optTableRows
+            }),
+            new Paragraph({ text: '', spaceAfter: 80 })
+          );
+        });
+      } else {
+        const tableRows = [
         new TableRow({
           children: [
             new TableCell({ width: { size: 500, type: WidthType.DXA }, shading: { fill: '0F2C59' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'Sl No', bold: true, color: 'FFFFFF', size: 17, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
@@ -1220,22 +2107,37 @@ router.post('/docx', async (req, res) => {
         })
       ];
 
-      productList.forEach((p, pIdx) => {
+      const docxExportProducts = getExportProductList(data);
+
+      docxExportProducts.forEach((p, pIdx) => {
         const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
-        const pRate = p.rounded_total || 0;
+        const pUnits = p.units || 'LS';
+        const pQty = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
+        const pRate = parseFloat(p.rate !== undefined ? p.rate : (p.rounded_total || 0)) || 0;
+        const pAmt = parseFloat(p.amount !== undefined ? p.amount : (pQty * pRate)) || 0;
+        const pSpec = (p.specification && p.specification.trim() && p.show_specification === true) ? p.specification.trim() : '';
         const descParagraphs = [
-          new Paragraph({ children: [new TextRun({ text: pTitle, bold: true, size: 18, color: '000000', noProof: true })], spaceAfter: 0 })
+          new Paragraph({ children: [new TextRun({ text: pTitle, bold: true, size: 18, color: '000000', noProof: true })], spaceAfter: pSpec ? 40 : 0 })
         ];
+
+        if (pSpec) {
+          descParagraphs.push(
+            new Paragraph({
+              children: [new TextRun({ text: pSpec, size: 15, color: '334155', noProof: true })],
+              spaceAfter: 0
+            })
+          );
+        }
 
         tableRows.push(
           new TableRow({
             children: [
               new TableCell({ width: { size: 500, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: String(pIdx + 1), bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
               new TableCell({ width: { size: 5700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 80, right: 80 }, children: descParagraphs }),
-              new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: 'LS', bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
-              new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: '1', bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+              new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pUnits, bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
+              new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: String(pQty), bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
               new TableCell({ width: { size: 1000, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pRate.toLocaleString(), bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] }),
-              new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pRate.toLocaleString()}.00`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+              new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pAmt.toLocaleString()}.00`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
             ]
           })
         );
@@ -1250,17 +2152,17 @@ router.post('/docx', async (req, res) => {
       );
 
       // Calculate Subtotal, GST, and Total With GST
-      const docxSubtotal = (Array.isArray(data.products) && data.products.length > 0)
-        ? data.products.reduce((sum, p) => sum + (parseFloat(p.amount !== undefined ? p.amount : p.rounded_total) || 0), 0)
-        : roundedTotal;
+      const docxSubtotal = docxExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
 
       const docxIsTaxEnabled = data.include_tax !== false && data.tax_enabled !== false && !data.hide_tax && (data.gst_percent !== 0 && data.gst_percent !== '0');
+      const docxTransportTotal = getTransportationCharges(data);
+      const docxTaxableSubtotal = Math.max(0, docxSubtotal - docxTransportTotal);
       const docxGstPercent = data.gst_percent !== undefined ? parseFloat(data.gst_percent) : 18;
       const docxGstAmount = !docxIsTaxEnabled
         ? 0
         : (data.gst_amount !== undefined && data._customGstAmount
             ? parseFloat(data.gst_amount)
-            : Math.round(docxSubtotal * (docxGstPercent / 100)));
+            : Math.round(docxTaxableSubtotal * (docxGstPercent / 100)));
 
       const docxTaxPrefix = data.tax_prefix || 'ADD';
       const docxTaxLabel = data.tax_label || 'GST';
@@ -1271,7 +2173,7 @@ router.post('/docx', async (req, res) => {
       const docxAdjustments = Array.isArray(data.custom_adjustments) ? data.custom_adjustments : [];
       const docxAdjustmentsTotal = docxAdjustments.reduce((sum, adj) => {
         const amt = parseFloat(adj.amount) || 0;
-        return adj.type === 'subtract' ? sum - amt : sum + amt;
+        return sum - amt;
       }, 0);
 
       const docxTotalWithGst = docxSubtotal + docxGstAmount + docxAdjustmentsTotal;
@@ -1326,10 +2228,9 @@ router.post('/docx', async (req, res) => {
         );
       }
 
-      // 5B-2. CUSTOM ADJUSTMENTS
+      // 5B-2. DISCOUNT ROWS (SPECIAL DISCOUNT / ROUND OFF)
       docxAdjustments.forEach(adj => {
         const amt = parseFloat(adj.amount) || 0;
-        const sign = adj.type === 'subtract' ? '-' : '+';
         docxTotalsRows.push(
           new TableRow({
             children: [
@@ -1338,14 +2239,14 @@ router.post('/docx', async (req, res) => {
                 shading: { fill: 'FDF2F8' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.NONE } },
-                children: [new Paragraph({ children: [new TextRun({ text: `${adj.label} ${adj.type === 'subtract' ? '(Discount)' : '(Extra Charge)'}`, bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: adj.label || 'Special Discount', bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })]
               }),
               new TableCell({
                 width: { size: 2800, type: WidthType.DXA },
                 shading: { fill: 'FDF2F8' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
-                children: [new Paragraph({ children: [new TextRun({ text: `${sign}₹${amt.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: `-₹${amt.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
               })
             ]
           })
@@ -1413,6 +2314,7 @@ router.post('/docx', async (req, res) => {
         }),
         new Paragraph({ text: '', spaceAfter: 80 })
       );
+      }
 
       // 6. LIGHT BLUE TERMS & CONDITIONS (#93C5FD)
       const defaultTerms = [
@@ -1469,32 +2371,69 @@ router.post('/docx', async (req, res) => {
         new Paragraph({ text: '', spaceAfter: 80 })
       );
 
-      // 7. Embed Approved Signage Design Proof Images in Word
-      productList.forEach((prod, pIdx) => {
-        const signageImg = prod.images?.signage || (pIdx === 0 ? (data.images?.signage || data.mockup_image) : null);
-        const signageBuf = getImageBuffer(signageImg);
-        if (signageBuf) {
-          docChildren.push(
-            new Paragraph({ text: '' }),
-            new Paragraph({
-              children: [new TextRun({ text: `Item ${pIdx + 1}: ${prod.title || 'Product'} — Design Proof`, bold: true, size: 19, color: '0F2C59' })],
-              alignment: AlignmentType.CENTER
-            }),
-            new Paragraph({
-              children: [
-                new ImageRun({
-                  data: signageBuf,
-                  transformation: {
-                    width: 380,
-                    height: 240
-                  }
+      // 7. Embed Approved Signage Design Proof Images in Word (Unless ACP Work)
+      const isWordAcpWork = (data.category || '').toLowerCase().includes('acp') || (data.category_ref_no || '').startsWith('AW');
+      if (!isWordAcpWork) {
+        if (docxIsCombined) {
+          data.options.forEach((opt, oIdx) => {
+            const optProds = Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : [];
+            const primaryP = optProds.find(p => p.images?.signage || p.mockup_image);
+            const imgPath = primaryP?.images?.signage || primaryP?.mockup_image || opt.mockup_image;
+            const signageBuf = getImageBuffer(imgPath);
+            if (signageBuf) {
+              const prodTitle = (primaryP?.title || opt.title || `Product 1`).trim().toUpperCase();
+              const label = `${(opt.title || `OPTION ${oIdx + 1}`).toUpperCase()} : ${prodTitle}`;
+              docChildren.push(
+                new Paragraph({ text: '', spaceBefore: 120 }),
+                new Paragraph({
+                  children: [new TextRun({ text: label, bold: true, size: 20, color: '0F2C59' })],
+                  alignment: AlignmentType.CENTER,
+                  spaceAfter: 80
+                }),
+                new Paragraph({
+                  children: [
+                    new ImageRun({
+                      data: signageBuf,
+                      transformation: { width: 380, height: 240 }
+                    })
+                  ],
+                  alignment: AlignmentType.CENTER
                 })
-              ],
-              alignment: AlignmentType.CENTER
-            })
-          );
+              );
+            }
+          });
+        } else {
+          const visualProducts = (Array.isArray(data.products) && data.products.length > 0)
+            ? data.products
+            : [{ title: data.project_name || 'Product 1', images: data.images, mockup_image: data.mockup_image }];
+
+          visualProducts.forEach((prod, pIdx) => {
+            const signageImg = prod.images?.signage || prod.mockup_image || (pIdx === 0 ? (data.images?.signage || data.mockup_image) : null);
+            const signageBuf = getImageBuffer(signageImg);
+            if (signageBuf) {
+              docChildren.push(
+                new Paragraph({ text: '' }),
+                new Paragraph({
+                  children: [new TextRun({ text: `Item ${pIdx + 1}: ${prod.title || 'Product'} — Design Proof`, bold: true, size: 19, color: '0F2C59' })],
+                  alignment: AlignmentType.CENTER
+                }),
+                new Paragraph({
+                  children: [
+                    new ImageRun({
+                      data: signageBuf,
+                      transformation: {
+                        width: 380,
+                        height: 240
+                      }
+                    })
+                  ],
+                  alignment: AlignmentType.CENTER
+                })
+              );
+            }
+          });
         }
-      });
+      }
 
     } else {
       // --- FORMAT 2: BOQ ESTIMATE SPREADSHEET WORD DOCUMENT (EXACT SPREADSHEET LAYOUT MATCH) ---

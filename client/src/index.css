@@ -7,10 +7,39 @@
 }
 
 @layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
   html, body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
-    @apply selection:bg-teal-500 selection:text-white transition-colors duration-300 antialiased bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100;
+    @apply selection:bg-amber-500 selection:text-slate-950 transition-colors duration-300 antialiased;
   }
+}
+
+/* Premium Atmospheric Backgrounds matching INTER EXT WORKFLOW ERP */
+body, body:not(.dark), .theme-light {
+  background-color: #f8fafc !important;
+  background-image: 
+    radial-gradient(at 0% 0%, rgba(254, 243, 199, 0.45) 0px, transparent 45%),
+    radial-gradient(at 100% 0%, rgba(255, 237, 213, 0.35) 0px, transparent 45%),
+    radial-gradient(at 50% 100%, rgba(248, 250, 252, 0.5) 0px, transparent 50%) !important;
+  background-attachment: fixed !important;
+  color: #0f172a !important;
+}
+
+html.dark body, body.dark, .theme-dark {
+  background-color: #000000 !important;
+  background-image: 
+    radial-gradient(at 0% 0%, rgba(245, 158, 11, 0.06) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(234, 88, 12, 0.04) 0px, transparent 50%),
+    radial-gradient(at 50% 100%, rgba(10, 10, 12, 0.8) 0px, transparent 60%) !important;
+  background-attachment: fixed !important;
+  color: #f4f4f5 !important;
+}
+
+::selection {
+  background-color: rgba(245, 158, 11, 0.3) !important;
+  color: inherit !important;
 }
 
 /* Suppress Edge / IE native password reveal icon to prevent icon overlap */
@@ -21,31 +50,40 @@ input::-ms-clear {
   height: 0 !important;
 }
 
+/* iOS Tactile Button Spring */
+.ios-btn-spring {
+  transition: transform 0.18s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.18s ease, background-color 0.18s ease, opacity 0.18s ease !important;
+}
+
+.ios-btn-spring:active:not(:disabled) {
+  transform: scale(0.96) !important;
+}
+
 /* Custom Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 .dark ::-webkit-scrollbar-track {
-  background: #0f172a;
+  background: transparent;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: rgba(255, 255, 255, 0.16);
   border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #14b8a6;
+  background: #f59e0b;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #0d9488;
+  background: #d97706;
 }
 
 /* Custom Micro-Animations */
@@ -66,19 +104,31 @@ input::-ms-clear {
 
 /* Component Styling Classes */
 .card-premium {
-  @apply bg-white dark:bg-slate-900/90 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-sm hover:shadow-md transition-all duration-200;
+  @apply bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_4px_20px_-4px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_32px_-4px_rgba(0,0,0,0.7)] transition-all duration-200;
 }
 
-.input-custom {
-  @apply px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 outline-none transition-all;
+.card-elevated {
+  @apply bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-[0_4px_24px_-4px_rgba(0,0,0,0.07)] dark:shadow-[0_8px_32px_-4px_rgba(0,0,0,0.75)] hover:shadow-[0_8px_30px_-4px_rgba(245,158,11,0.12)] transition-all duration-200;
+}
+
+.glass-panel {
+  @apply bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/90 dark:border-slate-800 shadow-sm;
+}
+
+.stat-chip {
+  @apply px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 shadow-xs;
+}
+
+.input-custom, .input-premium {
+  @apply px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-500 focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition-all duration-150;
 }
 
 .select-custom {
-  @apply px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 outline-none cursor-pointer transition-all;
+  @apply px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none cursor-pointer transition-all;
 }
 
 .btn-primary {
-  @apply px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition-all transform hover:scale-[1.02] active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2;
+  @apply px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/25 transition-all transform hover:scale-[1.02] active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2;
 }
 
 .btn-secondary {
@@ -86,16 +136,16 @@ input::-ms-clear {
 }
 
 .btn-amber {
-  @apply px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/20 transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2;
+  @apply px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/25 transition-all transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2;
 }
 
 /* Badge Component Styles */
 .badge-teal {
-  @apply px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20;
+  @apply px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20;
 }
 
 .badge-amber {
-  @apply px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20;
+  @apply px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20;
 }
 
 .badge-sky {
@@ -115,7 +165,7 @@ input[type=range]::-webkit-slider-runnable-track {
   width: 100%;
   height: 8px;
   cursor: pointer;
-  background: linear-gradient(90deg, #14b8a6 0%, #f59e0b 50%, #ef4444 100%);
+  background: linear-gradient(90deg, #f59e0b 0%, #ea580c 50%, #ef4444 100%);
   border-radius: 9999px;
 }
 input[type=range]::-webkit-slider-thumb {
@@ -157,7 +207,6 @@ input[type=range]::-webkit-slider-thumb:hover {
   }
   .printable-area * {
     color: #000000 !important;
-    font-family: 'Plus Jakarta Sans', sans-serif !important;
   }
   @page {
     size: A4 portrait;
@@ -166,6 +215,19 @@ input[type=range]::-webkit-slider-thumb:hover {
 }
 
 /* PDF Export & Page Break Utilities */
+.printable-area .font-mono,
+.printable-area .font-mono *,
+.font-mono,
+.font-mono * {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.printable-area .whitespace-nowrap {
+  white-space: nowrap !important;
+  word-break: normal !important;
+}
+
 .pdf-avoid-break {
   break-inside: avoid !important;
   page-break-inside: avoid !important;

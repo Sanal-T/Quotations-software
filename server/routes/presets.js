@@ -74,7 +74,7 @@ function calculateQuantity(wInput, hInput, unit, fallbackQty, dimUnit) {
 
   if (w <= 0 && h <= 0) {
     const f = parseFloat(fallbackQty);
-    return isNaN(f) ? 1 : f;
+    return isNaN(f) ? 0 : f;
   }
 
   // Sq.Ft
@@ -135,16 +135,93 @@ function calculateQuantity(wInput, hInput, unit, fallbackQty, dimUnit) {
   }
 
   const f = parseFloat(fallbackQty);
-  return isNaN(f) ? 1 : f;
+  return isNaN(f) ? 0 : f;
+}
+
+function isWireLetterWidthItem(name = '') {
+  if (!name) return false;
+  const lower = name.toString().toLowerCase().trim();
+  return (
+    lower.includes('wire - letter width') ||
+    lower.includes('wire-letter width') ||
+    (lower.includes('wire') && lower.includes('letter') && lower.includes('7.5'))
+  );
+}
+
+function calculateWireMeters(valInInches) {
+  const val = parseFloat(valInInches) || 0;
+  if (val <= 0) return 0;
+  // equation : Math.ceil((((value * 7.5)/12)/3.281)*1.5)
+  return Math.ceil((((val * 7.5) / 12) / 3.281) * 1.5);
+}
+
+function isSiliconCurveLengthItem(name = '') {
+  if (!name || typeof name !== 'string') return false;
+  const n = name.toLowerCase().trim();
+  return (n.includes('silicon') || n.includes('silicone')) && (n.includes('curve') || n.includes('12 m') || n.includes('12m'));
+}
+
+function calculateSiliconQty(curveLengthMeters) {
+  const val = parseFloat(curveLengthMeters) || 0;
+  if (val <= 0) return 0;
+  return Math.ceil(val / 12);
 }
 
 function sanitizeMaterialItem(m) {
+  if (!m) return m;
+
+  // Wire Letter Width Automation
+  if (isWireLetterWidthItem(m.name)) {
+    let rate = parseFloat(m.rate) || 0;
+    const inchVal = (m.letter_width_in !== undefined && m.letter_width_in !== '' && m.letter_width_in !== null)
+      ? m.letter_width_in
+      : (m.width !== undefined && m.width !== '' && m.width !== null ? m.width : '');
+    const rawVal = inchVal === '' ? 0 : (parseFloat(inchVal) || 0);
+    const calcMtrs = rawVal > 0 
+      ? calculateWireMeters(rawVal) 
+      : ((m.sqft !== undefined && m.sqft !== null && m.sqft !== '') ? (parseFloat(m.sqft) || 0) : 0);
+
+    return {
+      ...m,
+      letter_width_in: inchVal,
+      width: inchVal,
+      height: '',
+      unit: 'MTR',
+      dim_unit: 'in',
+      sqft: calcMtrs,
+      total: Number((calcMtrs * rate).toFixed(2))
+    };
+  }
+
+  // Silicon Curve Length Automation
+  if (isSiliconCurveLengthItem(m.name)) {
+    let rate = parseFloat(m.rate) || 0;
+    const curveVal = (m.curve_length !== undefined && m.curve_length !== '' && m.curve_length !== null)
+      ? m.curve_length
+      : (m.width !== undefined && m.width !== '' && m.width !== null ? m.width : '');
+    const rawVal = curveVal === '' ? 0 : (parseFloat(curveVal) || 0);
+    const calcQty = rawVal > 0 
+      ? calculateSiliconQty(rawVal) 
+      : ((m.sqft !== undefined && m.sqft !== null && m.sqft !== '') ? (parseFloat(m.sqft) || 0) : 0);
+
+    return {
+      ...m,
+      curve_length: curveVal,
+      width: curveVal,
+      height: '',
+      unit: 'NOS',
+      dim_unit: 'm',
+      sqft: calcQty,
+      total: Number((calcQty * rate).toFixed(2))
+    };
+  }
+
   const dimApplicable = isAreaUnit(m.unit) || isLinearUnit(m.unit);
   let rate = parseFloat(m.rate) || 0;
 
   if (!dimApplicable) {
     // Non-dimension unit (nos, PCS, Ltr, Kg, etc.): Clear W & H
-    const qty = parseFloat(m.sqft) || 1;
+    const qty = (m.sqft !== undefined && m.sqft !== null && m.sqft !== '') ? (parseFloat(m.sqft) || 0) : 0;
     let cleanDesc = m.description || '';
     if (cleanDesc.trim().match(/^\d+['"]?\s*[\*xX]\s*\d+['"]?$/)) {
       cleanDesc = '';
@@ -173,7 +250,7 @@ function sanitizeMaterialItem(m) {
         total: Number((calculatedQty * rate).toFixed(2))
       };
     }
-    const sqft = parseFloat(m.sqft) || 1;
+    const sqft = (m.sqft !== undefined && m.sqft !== null && m.sqft !== '') ? (parseFloat(m.sqft) || 0) : 0;
     return {
       ...m,
       width: w,
@@ -214,7 +291,8 @@ router.post('/', (req, res) => {
     return res.status(400).json({ error: 'Preset title is required.' });
   }
 
-  const matJson = JSON.stringify(material_items || []);
+  const sanitizedMats = (material_items || []).map(sanitizeMaterialItem);
+  const matJson = JSON.stringify(sanitizedMats);
   const frameJson = JSON.stringify(frame_items || []);
   const labourJson = JSON.stringify(labour_items || []);
   const customId = customIdRaw !== undefined && customIdRaw !== '' && !isNaN(parseInt(customIdRaw)) ? parseInt(customIdRaw) : null;
@@ -281,7 +359,8 @@ router.put('/:id', (req, res) => {
       const updatedTitle = title !== undefined ? title.trim() : existing.title;
       const updatedCategory = category !== undefined ? category : existing.category;
       const updatedDescription = description !== undefined ? description : existing.description;
-      const matJson = material_items !== undefined ? JSON.stringify(material_items) : existing.material_items;
+      const sanitizedMats = material_items !== undefined ? (material_items || []).map(sanitizeMaterialItem) : null;
+      const matJson = sanitizedMats !== null ? JSON.stringify(sanitizedMats) : existing.material_items;
       const frameJson = frame_items !== undefined ? JSON.stringify(frame_items) : existing.frame_items;
       const labourJson = labour_items !== undefined ? JSON.stringify(labour_items) : existing.labour_items;
 

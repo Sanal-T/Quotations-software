@@ -5,8 +5,10 @@ import {
   Settings, Check
 } from 'lucide-react';
 import axios from 'axios';
+import { useDialog } from '../context/DialogContext';
 
 export default function ManageStaffModal({ currentUser, isOpen, onClose, showToast, onStaffUpdated }) {
+  const { confirm, alert } = useDialog();
   const [employees, setEmployees] = useState([]);
   const [designations, setDesignations] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -165,7 +167,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
         smtpPass
       });
       setSuccessMessage(res.data.message || 'Gmail SMTP Configured Successfully!');
-      showToast?.('Gmail Email OTP Setup Configured & Verified! 🔒');
+      showToast?.('Gmail Email OTP Setup Configured & Verified! ');
       fetchSmtpConfig();
     } catch (err) {
       console.error('Save SMTP error:', err);
@@ -264,7 +266,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
       });
 
       setSuccessMessage(`Employee account "${name.trim()}" created successfully!`);
-      showToast?.(`Staff account "${name.trim()}" created! 🎉`);
+      showToast?.(`Staff account "${name.trim()}" created! `);
       resetForm();
       fetchEmployees();
       fetchDesignations();
@@ -351,7 +353,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
       });
 
       setSuccessMessage(`Employee profile "${name.trim()}" updated successfully!`);
-      showToast?.(`Staff profile "${name.trim()}" updated! ✨`);
+      showToast?.(`Staff profile "${name.trim()}" updated! `);
       resetForm();
       fetchEmployees();
       fetchDesignations();
@@ -366,7 +368,15 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
   };
 
   const handleDeleteStaff = async (id, staffName) => {
-    if (!window.confirm(`Are you sure you want to delete staff account "${staffName}"?`)) return;
+    const isConfirmed = await confirm({
+      title: `Delete Staff Account "${staffName}"?`,
+      message: `Are you sure you want to permanently delete the staff account for "${staffName}"?`,
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
 
     try {
       setLoading(true);
@@ -404,7 +414,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
           title: roleTitle.trim(),
           department: roleDept
         });
-        showToast?.(`Designation "${roleTitle.trim()}" added to library! ✨`);
+        showToast?.(`Designation "${roleTitle.trim()}" added to library! `);
       }
       setRoleTitle('');
       setEditingRoleId(null);
@@ -431,7 +441,15 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
       setError(`Cannot delete active designation directly. Update assigned employees first.`);
       return;
     }
-    if (!window.confirm(`Are you sure you want to delete designation "${item.title}"?`)) return;
+    const isConfirmed = await confirm({
+      title: `Delete Designation "${item.title}"?`,
+      message: `Are you sure you want to delete designation "${item.title}" from the library?`,
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
 
     try {
       setRoleLoading(true);
@@ -453,7 +471,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+            <div className="p-2.5 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
               <Users className="w-6 h-6" />
             </div>
             <div>
@@ -480,7 +498,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
               onClick={() => { setActiveTab('list'); resetForm(); }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'list'
-                  ? 'bg-teal-600 text-white shadow-sm'
+                  ? 'bg-amber-600 text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -494,7 +512,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                   onClick={() => { setActiveTab('add'); resetForm(); }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                     activeTab === 'add'
-                      ? 'bg-teal-600 text-white shadow-sm'
+                      ? 'bg-amber-600 text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -526,7 +544,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     <Mail className="w-3.5 h-3.5" />
                     <span>Email OTP Setup</span>
                     {smtpStatus.configured && (
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
                     )}
                   </button>
                 )}
@@ -541,7 +559,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
             )}
           </div>
 
-          <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 px-2.5 py-1 rounded-lg bg-teal-500/10 border border-teal-500/20">
+          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20">
             Role: {currentUser?.designation}
           </span>
         </div>
@@ -553,8 +571,8 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
         )}
 
         {successMessage && (
-          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 shrink-0">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/80 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 shrink-0">
+            <CheckCircle2 className="w-4 h-4 text-amber-600" />
             <span>{successMessage}</span>
           </div>
         )}
@@ -573,7 +591,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
                         <span className="font-extrabold text-slate-900 dark:text-white text-sm">{emp.name}</span>
-                        <span className="font-bold text-teal-700 dark:text-teal-300 px-2 py-0.5 rounded bg-teal-500/10 border border-teal-500/20 text-[10px]">
+                        <span className="font-bold text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[10px]">
                           {emp.designation}
                         </span>
                         <span className="text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800">
@@ -590,7 +608,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                       {(isFrontOfficeOrAdmin || emp.name === currentUser?.name) && (
                         <button
                           onClick={() => handleStartEdit(emp)}
-                          className="p-2 rounded-xl text-slate-400 hover:text-teal-600 hover:bg-teal-500/10 transition cursor-pointer"
+                          className="p-2 rounded-xl text-slate-400 hover:text-amber-600 hover:bg-amber-500/10 transition cursor-pointer"
                           title="Edit Employee Profile & Details"
                         >
                           <Edit3 className="w-4 h-4" />
@@ -680,7 +698,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Tag className="w-4 h-4 text-teal-600" />
+                    <Tag className="w-4 h-4 text-amber-600" />
                     Active Roles Library ({designations.length})
                   </h3>
                 </div>
@@ -742,7 +760,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Sreelakshmi R"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -758,7 +776,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                       setIsCustomDesignation(!isCustomDesignation);
                       setError('');
                     }}
-                    className="text-[11px] font-extrabold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-extrabold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     {isCustomDesignation ? '← Select from Pre-saved Roles' : '+ Add Custom Designation'}
                   </button>
@@ -774,7 +792,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         setDesignation(e.target.value);
                       }
                     }}
-                    className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                    className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
                   >
                     {designationGroups.map(grp => (
                       <optgroup key={grp.group} label={`-- ${grp.group} --`}>
@@ -783,7 +801,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         ))}
                       </optgroup>
                     ))}
-                    <option value="__NEW_CUSTOM__" className="text-teal-600 font-bold">+ Add Custom Designation...</option>
+                    <option value="__NEW_CUSTOM__" className="text-amber-600 font-bold">+ Add Custom Designation...</option>
                   </select>
                 ) : (
                   <div className="space-y-3 pt-1">
@@ -797,7 +815,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                           value={customDesignationTitle}
                           onChange={(e) => setCustomDesignationTitle(e.target.value)}
                           placeholder="e.g. Senior CNC Programmer"
-                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                         />
                       </div>
 
@@ -808,7 +826,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         <select
                           value={customDesignationDept}
                           onChange={(e) => setCustomDesignationDept(e.target.value)}
-                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
                         >
                           {standardDepartments.map(dept => (
                             <option key={dept} value={dept}>{dept}</option>
@@ -822,7 +840,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         type="checkbox"
                         checked={saveToCatalog}
                         onChange={(e) => setSaveToCatalog(e.target.checked)}
-                        className="rounded text-teal-600 focus:ring-teal-500 w-4 h-4 cursor-pointer"
+                        className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
                       />
                       <span>Save this designation to company roles library for future staff accounts</span>
                     </label>
@@ -833,7 +851,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Mobile Phone Number <span className="text-teal-500">* (For Verification)</span>
+                    Mobile Phone Number <span className="text-amber-500">* (For Verification)</span>
                   </label>
                   <input
                     type="tel"
@@ -841,13 +859,13 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="e.g. +91 98470 12345"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Email Address <span className="text-teal-500">* (For OTP Delivery)</span>
+                    Email Address <span className="text-amber-500">* (For OTP Delivery)</span>
                   </label>
                   <input
                     type="email"
@@ -855,7 +873,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="e.g. staff@company.com"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                   />
                 </div>
               </div>
@@ -870,7 +888,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Set initial staff password"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -885,7 +903,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 text-white text-xs font-bold shadow-md shadow-teal-600/20 disabled:opacity-50 cursor-pointer"
+                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-bold shadow-md shadow-amber-600/20 disabled:opacity-50 cursor-pointer"
                 >
                   {loading ? 'Creating...' : 'Register Employee Account'}
                 </button>
@@ -906,7 +924,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Staff Full Name"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -922,7 +940,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                       setIsCustomDesignation(!isCustomDesignation);
                       setError('');
                     }}
-                    className="text-[11px] font-extrabold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-extrabold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     {isCustomDesignation ? '← Select from Pre-saved Roles' : '+ Custom / Edit Designation'}
                   </button>
@@ -938,7 +956,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         setDesignation(e.target.value);
                       }
                     }}
-                    className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                    className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
                   >
                     {designationGroups.map(grp => (
                       <optgroup key={grp.group} label={`-- ${grp.group} --`}>
@@ -947,7 +965,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         ))}
                       </optgroup>
                     ))}
-                    <option value="__NEW_CUSTOM__" className="text-teal-600 font-bold">+ Add Custom Designation...</option>
+                    <option value="__NEW_CUSTOM__" className="text-amber-600 font-bold">+ Add Custom Designation...</option>
                   </select>
                 ) : (
                   <div className="space-y-3 pt-1">
@@ -961,7 +979,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                           value={customDesignationTitle}
                           onChange={(e) => setCustomDesignationTitle(e.target.value)}
                           placeholder="e.g. Project Lead / Cost Specialist"
-                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                         />
                       </div>
 
@@ -972,7 +990,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         <select
                           value={customDesignationDept}
                           onChange={(e) => setCustomDesignationDept(e.target.value)}
-                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none cursor-pointer"
+                          className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
                         >
                           {standardDepartments.map(dept => (
                             <option key={dept} value={dept}>{dept}</option>
@@ -986,7 +1004,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                         type="checkbox"
                         checked={saveToCatalog}
                         onChange={(e) => setSaveToCatalog(e.target.checked)}
-                        className="rounded text-teal-600 focus:ring-teal-500 w-4 h-4 cursor-pointer"
+                        className="rounded text-amber-600 focus:ring-amber-500 w-4 h-4 cursor-pointer"
                       />
                       <span>Save this designation to company roles library for future staff accounts</span>
                     </label>
@@ -1005,7 +1023,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+91 98470 12345"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                   />
                 </div>
 
@@ -1019,7 +1037,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="staff@company.com"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                   />
                 </div>
               </div>
@@ -1034,7 +1052,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter new password to change"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-teal-500 outline-none"
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -1049,7 +1067,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 text-white text-xs font-bold shadow-md shadow-teal-600/20 disabled:opacity-50 cursor-pointer"
+                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-bold shadow-md shadow-amber-600/20 disabled:opacity-50 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   <span>{loading ? 'Saving...' : 'Save Profile Changes'}</span>
@@ -1067,7 +1085,7 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
                     <span className="text-xs font-extrabold text-slate-900 dark:text-white">Gmail SMTP Outbound Server Status</span>
                   </div>
                   <span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${
-                    smtpStatus.configured ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20' : 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
+                    smtpStatus.configured ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20' : 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
                   }`}>
                     {smtpStatus.configured ? '● LIVE SMTP ACTIVE' : '○ PENDING CONFIGURATION'}
                   </span>
@@ -1107,10 +1125,10 @@ export default function ManageStaffModal({ currentUser, isOpen, onClose, showToa
 
               <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-slate-700 dark:text-slate-300 text-[11px] space-y-1">
                 <div className="font-bold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-                  <span>💡 How to generate a 16-letter Gmail App Password:</span>
+                  <span>How to generate a 16-letter Gmail App Password:</span>
                 </div>
                 <ol className="list-decimal list-inside space-y-0.5 text-slate-600 dark:text-slate-400 font-medium">
-                  <li>Open Google Account Security: <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer" className="text-teal-600 underline font-bold">https://myaccount.google.com/apppasswords</a></li>
+                  <li>Open Google Account Security: <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer" className="text-amber-600 underline font-bold">https://myaccount.google.com/apppasswords</a></li>
                   <li>Sign in with your sender Gmail account.</li>
                   <li>Enter an App Name (e.g., <strong>Quotation System</strong>) and click <strong>Create</strong>.</li>
                   <li>Copy the 16-letter code generated by Google and paste it above!</li>

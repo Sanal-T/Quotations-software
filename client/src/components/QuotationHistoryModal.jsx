@@ -71,7 +71,7 @@ export default function QuotationHistoryModal({
         return {
           icon: PlusCircle,
           label: 'Created',
-          color: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+          color: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
         };
       case 'LOCKED':
         return {
@@ -83,20 +83,20 @@ export default function QuotationHistoryModal({
         return {
           icon: Unlock,
           label: 'Unlocked',
-          color: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30'
+          color: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
         };
       case 'STATUS_CHANGE':
         return {
           icon: ArrowRight,
           label: 'Status Change',
-          color: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30'
+          color: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
         };
       case 'EDITED':
       default:
         return {
           icon: Edit3,
           label: 'Edited',
-          color: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30'
+          color: 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30'
         };
     }
   };
@@ -112,7 +112,7 @@ export default function QuotationHistoryModal({
         {/* MODAL TOP HEADER */}
         <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-slate-950/50">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/20 shadow-xs">
+            <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20 shadow-xs">
               <History className="w-5 h-5" />
             </div>
             <div>
@@ -153,7 +153,7 @@ export default function QuotationHistoryModal({
           {/* SECTION 1: TEAM MEMBERS WHO WORKED ON THIS QUOTATION */}
           <div>
             <div className="flex items-center gap-2 mb-3">
-              <Users className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <Users className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 Team Collaborators ({historyData.collaborators.length})
               </h3>
@@ -174,7 +174,7 @@ export default function QuotationHistoryModal({
                     key={idx}
                     className="p-3 bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-xs flex items-center gap-3"
                   >
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-teal-600 to-emerald-500 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-sm">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 text-slate-950 font-black text-sm flex items-center justify-center shrink-0 shadow-md shadow-amber-500/20">
                       {c.name.charAt(0).toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -186,7 +186,7 @@ export default function QuotationHistoryModal({
                           {c.edit_count} edit{c.edit_count === 1 ? '' : 's'}
                         </span>
                       </div>
-                      <p className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold truncate mt-0.5">
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold truncate mt-0.5">
                         {c.designation && c.designation !== 'Staff' ? c.designation : 'Team Member'}
                       </p>
                       {c.department && c.department !== 'General' && (
@@ -249,8 +249,8 @@ export default function QuotationHistoryModal({
                   return (
                     <div key={log.id} className="relative group">
                       {/* Timeline Node Dot */}
-                      <div className="absolute -left-6 top-1 w-5 h-5 rounded-full bg-white dark:bg-slate-900 border-2 border-teal-500 flex items-center justify-center shadow-xs">
-                        <div className="w-2 h-2 rounded-full bg-teal-500" />
+                      <div className="absolute -left-6 top-1 w-5 h-5 rounded-full bg-white dark:bg-slate-900 border-2 border-amber-500 flex items-center justify-center shadow-xs">
+                        <div className="w-2 h-2 rounded-full bg-amber-500" />
                       </div>
 
                       {/* Event Card */}
@@ -293,7 +293,7 @@ export default function QuotationHistoryModal({
         {/* MODAL FOOTER */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/50 flex items-center justify-between text-xs">
           <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-            <Shield className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+            <Shield className="w-4 h-4 text-amber-600 dark:text-amber-400" />
             <span>Audit trail is tamper-resistant and recorded automatically on every save or workflow change.</span>
           </div>
           <button

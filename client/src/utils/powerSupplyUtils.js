@@ -207,3 +207,240 @@ export function matchPowerSupply(name, desc, rate) {
 
   return null;
 }
+
+/**
+ * Detects if an item is a lighting / LED component that consumes electrical wattage
+ */
+export function isLightingItem(item = {}) {
+  if (!item) return false;
+  const name = String(item.name || '').toLowerCase();
+  const desc = String(item.description || '').toLowerCase();
+  const combined = `${name} ${desc}`;
+  
+  if (isPowerSupplyItem(name)) return false;
+  
+  return (
+    combined.includes('led') ||
+    combined.includes('strip') ||
+    combined.includes('module') ||
+    combined.includes('neon') ||
+    combined.includes('light') ||
+    combined.includes('smd') ||
+    /(\d+(?:\.\d+)?)\s*w\b/i.test(combined)
+  );
+}
+
+/**
+ * Extracts wattage per unit (per meter or per piece) from item name or description
+ */
+export function extractItemWattage(item = {}) {
+  if (!item) return 0;
+  const name = String(item.name || '');
+  const desc = String(item.description || '');
+  const customOpt = String(item.custom_dropdown_option_name || '');
+  
+  // Prioritize explicit pattern in name, description, or custom dropdown option e.g. "9W", "5.4W", "10.08 W", "1.2W"
+  const match = name.match(/(\d+(?:\.\d+)?)\s*w\b/i) || desc.match(/(\d+(?:\.\d+)?)\s*w\b/i) || customOpt.match(/(\d+(?:\.\d+)?)\s*w\b/i);
+  if (match) {
+    const val = parseFloat(match[1]);
+    if (!isNaN(val) && val > 0) return val;
+  }
+
+  // Fallback defaults for standard signage lighting:
+  const combined = `${name} ${desc} ${customOpt}`.toLowerCase();
+  if (combined.includes('strip') || combined.includes('tape') || combined.includes('neon')) {
+    return 10; // Standard 10W per meter for LED Strip
+  }
+  if (combined.includes('module') || combined.includes('smd') || combined.includes('led')) {
+    return 1.2; // Standard 1.2W per module for LED Modules
+  }
+
+  return 0;
+}
+
+/**
+ * Extracts effective length in meters (or quantity count) from item
+ */
+export function extractItemMeters(item = {}) {
+  if (!item) return 0;
+  const unit = String(item.unit || '').toUpperCase();
+  const qty = parseFloat(item.sqft) || 0;
+  const name = String(item.name || '').toLowerCase();
+  
+  if (qty <= 0) {
+    const w = parseFloat(item.width) || 0;
+    if (w > 0) {
+      const dimUnit = String(item.dim_unit || 'm').toLowerCase();
+      if (dimUnit === 'm' || dimUnit === 'mtr') return w;
+      if (dimUnit === 'ft' || dimUnit === 'rft') return Number((w * 0.3048).toFixed(2));
+      if (dimUnit === 'in' || dimUnit === '"') return Number((w * 0.0254).toFixed(2));
+      return w;
+    }
+    return 0;
+  }
+
+  // If item is a 5m roll or says 5 mtr
+  if (name.includes('5 mtr') || name.includes('5m') || unit.includes('5 MTR')) {
+    return qty * 5;
+  }
+
+  // Linear Meters
+  if (unit === 'MTR' || unit === 'M' || unit === 'METER' || unit === 'METRES' || unit === 'SQ.MTR') {
+    return qty;
+  }
+
+  // Feet / Running Feet -> Convert to Meters (1 ft = 0.3048 m)
+  if (unit === 'FT' || unit === 'RFT' || unit === 'FEET') {
+    return Number((qty * 0.3048).toFixed(2));
+  }
+
+  // Inches
+  if (unit === 'IN' || unit === 'INCH' || unit === 'SQ.IN') {
+    return Number((qty * 0.0254).toFixed(2));
+  }
+
+  // Standard count (pieces / modules)
+  return qty;
+}
+
+/**
+ * Calculates item load using equation: Watts * Meter * 2
+ */
+export function calculateItemElectricalLoad(item = {}) {
+  const watts = extractItemWattage(item);
+  const meters = extractItemMeters(item);
+  if (watts <= 0 || meters <= 0) return { watts: 0, meters: 0, rawWatts: 0, requiredWatts: 0 };
+  
+  const rawWatts = Number((watts * meters * 2).toFixed(2));
+  return {
+    watts,
+    meters,
+    rawWatts,
+    requiredWatts: Math.ceil(rawWatts / 100) * 100
+  };
+}
+
+/**
+ * Calculates aggregate lighting load across all material items in quotation
+ */
+export function calculateTotalLightingLoad(materialItems = []) {
+  const items = Array.isArray(materialItems) ? materialItems : [];
+  const detectedItems = [];
+  let totalRawWatts = 0;
+
+  items.forEach(item => {
+    if (isLightingItem(item)) {
+      const load = calculateItemElectricalLoad(item);
+      if (load.watts > 0 && load.meters > 0) {
+        detectedItems.push({
+          item,
+          ...load
+        });
+        totalRawWatts += load.rawWatts;
+      }
+    }
+  });
+
+  const roundedTargetWatts = totalRawWatts > 0 ? Math.ceil(totalRawWatts / 100) * 100 : 0;
+
+  return {
+    detectedItems,
+    hasLighting: detectedItems.length > 0,
+    totalRawWatts: Number(totalRawWatts.toFixed(2)),
+    targetWatts: roundedTargetWatts
+  };
+}
+
+/**
+ * Efficient Power Supply Decision-Making Algorithm:
+ * Chooses the best single or combined power supply units for the target wattage.
+ * - Single PSU <= 800W: Smallest available model >= targetWatts
+ * - Multiple PSUs > 800W: Combination of 800W units + optimal remainder unit
+ */
+export function recommendPowerSupplies(targetWatts = 0, brand = 'Impex') {
+  if (!targetWatts || targetWatts <= 0) return [];
+  
+  const isOsram = String(brand).toLowerCase().includes('osram');
+  
+  if (isOsram) {
+    const osramOptions = [
+      { wattage: 60, id: 'osram_60w' },
+      { wattage: 150, id: 'osram_150w' },
+      { wattage: 400, id: 'osram_400w' }
+    ];
+    if (targetWatts <= 400) {
+      const chosen = osramOptions.find(o => o.wattage >= targetWatts) || osramOptions[2];
+      const opt = POWER_SUPPLY_OPTIONS.find(p => p.id === chosen.id);
+      return opt ? [{ ...opt, count: 1 }] : [];
+    }
+    const count400 = Math.floor(targetWatts / 400);
+    const remainder = targetWatts % 400;
+    const result = [];
+    const opt400 = POWER_SUPPLY_OPTIONS.find(p => p.id === 'osram_400w');
+    if (count400 > 0 && opt400) {
+      result.push({ ...opt400, count: count400 });
+    }
+    if (remainder > 0) {
+      const remChosen = osramOptions.find(o => o.wattage >= remainder) || osramOptions[2];
+      const remOpt = POWER_SUPPLY_OPTIONS.find(p => p.id === remChosen.id);
+      if (remOpt) {
+        const existing = result.find(r => r.id === remOpt.id);
+        if (existing) existing.count += 1;
+        else result.push({ ...remOpt, count: 1 });
+      }
+    }
+    return result;
+  }
+
+  // Standard Impex (2 Year Warranty)
+  const impexWatts = [100, 150, 200, 300, 400, 500, 600, 700, 800];
+  
+  if (targetWatts <= 800) {
+    const chosenWatt = impexWatts.find(w => w >= targetWatts) || 800;
+    const opt = POWER_SUPPLY_OPTIONS.find(p => p.id === `impex_${chosenWatt}w`);
+    return opt ? [{ ...opt, count: 1 }] : [];
+  }
+
+  // Greater than 800W: Choose 800W blocks + optimal remainder
+  const count800 = Math.floor(targetWatts / 800);
+  const remainder = targetWatts % 800;
+  const result = [];
+  const opt800 = POWER_SUPPLY_OPTIONS.find(p => p.id === 'impex_800w');
+  
+  if (count800 > 0 && opt800) {
+    result.push({ ...opt800, count: count800 });
+  }
+
+  if (remainder > 0) {
+    const remWatt = impexWatts.find(w => w >= remainder) || 800;
+    const remOpt = POWER_SUPPLY_OPTIONS.find(p => p.id === `impex_${remWatt}w`);
+    if (remOpt) {
+      const existing = result.find(r => r.id === remOpt.id);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        result.push({ ...remOpt, count: 1 });
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Creates a quotation line item for a recommended power supply
+ */
+export function createPowerSupplyMaterialRow(psOption, count = 1) {
+  return {
+    id: Date.now() + Math.floor(Math.random() * 1000),
+    name: psOption.name,
+    description: `${psOption.wattage} - ${psOption.warranty}`,
+    width: '',
+    height: '',
+    dim_unit: 'in',
+    sqft: count,
+    unit: psOption.unit || 'nos',
+    rate: psOption.rate,
+    total: Number((count * psOption.rate).toFixed(2))
+  };
+}

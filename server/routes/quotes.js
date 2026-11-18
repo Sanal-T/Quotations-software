@@ -5,6 +5,7 @@ const db = require('../db');
 // Helper to extract category prefix code
 function getCategoryCode(cat = '') {
   const c = (cat || '').toString().trim().toLowerCase();
+  if (c.includes('acp') || c === 'aw') return 'AW';
   if (c.includes('interior') || c === 'is') return 'IS';
   if (c.includes('exterior') || c === 'es') return 'ES';
   return 'BS';
@@ -55,6 +56,54 @@ function logQuotationActivity(quote_id, user, action_type, action_summary, detai
       }
     );
   });
+}
+
+// Helper to auto-persist custom materials used in quotation to custom_materials table
+function autoPersistCustomMaterialsFromQuote(material_items, frame_items, products) {
+  try {
+    const rawList = [];
+    if (Array.isArray(material_items)) rawList.push(...material_items);
+    if (Array.isArray(frame_items)) rawList.push(...frame_items);
+    if (Array.isArray(products)) {
+      products.forEach(p => {
+        if (Array.isArray(p.material_items)) rawList.push(...p.material_items);
+        if (Array.isArray(p.frame_items)) rawList.push(...p.frame_items);
+      });
+    }
+
+    if (rawList.length === 0) return;
+
+    db.all("SELECT LOWER(TRIM(name)) as name FROM materials", [], (mErr, masterRows) => {
+      if (mErr) return;
+      const masterSet = new Set((masterRows || []).map(r => r.name));
+
+      const stmt = db.prepare(`
+        INSERT INTO custom_materials (name, unit, rate, category)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET
+          unit = CASE WHEN custom_materials.unit IS NULL OR custom_materials.unit = 'SQFT' THEN excluded.unit ELSE custom_materials.unit END,
+          rate = CASE WHEN excluded.rate > 0 AND (custom_materials.rate IS NULL OR custom_materials.rate = 0) THEN excluded.rate ELSE custom_materials.rate END
+      `);
+
+      rawList.forEach(item => {
+        if (!item || !item.name) return;
+        const rawName = String(item.name).trim();
+        if (!rawName) return;
+        const lower = rawName.toLowerCase();
+        if (masterSet.has(lower)) return;
+
+        const normUnit = item.unit ? String(item.unit).trim() : 'SQFT';
+        const rateVal = parseFloat(item.rate) || 0;
+        const catVal = item.category || 'Custom / Preset';
+
+        stmt.run(rawName, normUnit, rateVal, catVal, () => {});
+      });
+
+      stmt.finalize();
+    });
+  } catch (err) {
+    console.error('Error auto-persisting custom materials from quote:', err);
+  }
 }
 
 // Format and normalize a quotation row with parsed JSON fields
@@ -109,6 +158,18 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
   } catch (e) {
     frame_items = [];
   }
+
+  // Parse frame images safely
+  let frame_images = [];
+  try {
+    if (typeof row.frame_images === 'string') {
+      frame_images = JSON.parse(row.frame_images || '[]');
+    } else if (Array.isArray(row.frame_images)) {
+      frame_images = row.frame_images;
+    }
+  } catch (e) {
+    frame_images = [];
+  }
   let products = [];
   try {
     if (typeof row.products === 'string') {
@@ -118,6 +179,33 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     }
   } catch (e) {
     products = [];
+  }
+
+  let quotation_line_items = [];
+  try {
+    if (typeof row.quotation_line_items === 'string') {
+      quotation_line_items = JSON.parse(row.quotation_line_items || '[]');
+    } else if (Array.isArray(row.quotation_line_items)) {
+      quotation_line_items = row.quotation_line_items;
+    }
+  } catch (e) {
+    quotation_line_items = [];
+  }
+
+  let options = [];
+  try {
+    if (typeof row.options === 'string') {
+      options = JSON.parse(row.options || '[]');
+    } else if (Array.isArray(row.options)) {
+      options = row.options;
+    }
+  } catch (e) {
+    options = [];
+  }
+
+  let active_option_index = parseInt(row.active_option_index, 10);
+  if (isNaN(active_option_index) || active_option_index < 0) {
+    active_option_index = 0;
   }
 
   // If products array is empty, synthesize a single product from legacy fields for 100% backward compatibility
@@ -136,6 +224,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
         profit_amount: parseFloat(row.profit_amount) || 0,
         pre_tax_total: parseFloat(row.pre_tax_total) || 0,
         frame_items: frame_items,
+        frame_images: frame_images,
         frame_total: parseFloat(row.frame_total) || 0,
         grand_total: parseFloat(row.grand_total) || 0,
         rounded_total: parseFloat(row.rounded_total) || 0,
@@ -167,6 +256,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     }
     return {
       ...p,
+      frame_images: Array.isArray(p.frame_images) ? p.frame_images : (frame_images || []),
       rounded_total: pRound,
       amount: pAmt,
       rate: pRate
@@ -185,6 +275,43 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
   }
   if (grand_total === 0) {
     grand_total = rounded_total > 0 ? rounded_total : (parseFloat(row.pre_tax_total) || 0);
+  }
+
+  // Ensure options has valid structure with backward compatibility
+  if (!Array.isArray(options) || options.length === 0) {
+    options = [
+      {
+        id: 'opt_1',
+        option_key: 'Option 1',
+        title: 'Option 1',
+        products: products,
+        activeProductIndex: 0,
+        quotation_line_items: quotation_line_items,
+        ms_rate_mode: row.ms_rate_mode || 'separate',
+        rounded_total: rounded_total,
+        grand_total: grand_total
+      }
+    ];
+    active_option_index = 0;
+  } else {
+    options = options.map((opt, oIdx) => ({
+      ...opt,
+      id: opt.id || `opt_${oIdx + 1}`,
+      option_key: opt.option_key || `Option ${oIdx + 1}`,
+      title: opt.title || `Option ${oIdx + 1}`,
+      ms_rate_mode: opt.ms_rate_mode || row.ms_rate_mode || 'separate',
+      products: Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : (oIdx === 0 ? products : []),
+      activeProductIndex: typeof opt.activeProductIndex === 'number' ? opt.activeProductIndex : 0,
+      rounded_total: parseFloat(opt.rounded_total) || 0,
+      grand_total: parseFloat(opt.grand_total) || 0
+    }));
+  }
+
+  if (active_option_index >= options.length) {
+    active_option_index = options.length - 1;
+  }
+  if (active_option_index < 0) {
+    active_option_index = 0;
   }
 
   const fullQuoteObj = {
@@ -207,6 +334,9 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     mockup_image: row.mockup_image || (images && images.signage) || '',
     images,
     products,
+    options,
+    active_option_index,
+    activeOptionIndex: active_option_index,
     material_items,
     material_total: parseFloat(row.material_total) || 0,
     expenses,
@@ -218,11 +348,18 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     tax_percent: parseFloat(row.tax_percent) || 18,
     tax_amount: parseFloat(row.tax_amount) || 0,
     frame_items,
+    frame_images,
     frame_total: parseFloat(row.frame_total) || 0,
     grand_total: grand_total,
     rounded_total: rounded_total,
     terms_conditions: row.terms_conditions || '',
-    status: row.status || 'Draft',
+    quotation_line_items,
+    ms_rate_mode: row.ms_rate_mode || 'separate',
+    status: row.status || 'Designer Part',
+    approval_status: row.approval_status || 'pending',
+    approved_by: row.approved_by || null,
+    approved_at: row.approved_at ? (typeof row.approved_at === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(row.approved_at) && !row.approved_at.endsWith('Z') && !row.approved_at.includes('+') ? row.approved_at.replace(' ', 'T') + 'Z' : row.approved_at) : null,
+    approval_notes: row.approval_notes || null,
     is_locked: row.is_locked ? 1 : 0,
     locked_by: row.locked_by || null,
     locked_at: row.locked_at ? (typeof row.locked_at === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(row.locked_at) && !row.locked_at.endsWith('Z') && !row.locked_at.includes('+') ? row.locked_at.replace(' ', 'T') + 'Z' : row.locked_at) : null,
@@ -240,7 +377,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
 // Assign sequential category reference numbers (BS-001, IS-001, ES-001) ordered by ID ascending
 function attachCategoryRefNumbers(rows) {
   const sorted = [...(rows || [])].sort((a, b) => (a.id || 0) - (b.id || 0));
-  const categoryCounters = { BS: 0, IS: 0, ES: 0 };
+  const categoryCounters = { BS: 0, IS: 0, ES: 0, AW: 0 };
   const refMap = new Map();
 
   sorted.forEach(row => {
@@ -272,6 +409,147 @@ router.get('/next-id', (req, res) => {
     }
     const nextQuoteId = String(maxNumeric + 1);
     res.json({ nextQuoteId });
+  });
+});
+
+// POST /api/quotes/create-draft - Atomically reserves next quotation number & creates draft record
+router.post('/create-draft', (req, res) => {
+  const payload = req.body || {};
+  const userObj = payload.currentUser || { name: 'Staff' };
+  const designer_name = payload.designer_name || (userObj.department === 'Designers' ? userObj.name : '');
+  const estimator_name = payload.estimator_name || (userObj.department === 'Cost Managers' || userObj.department === 'Admin' ? userObj.name : '');
+  const client_name = payload.client_name || '';
+  const project_name = payload.project_name || '';
+  const quote_date = payload.quote_date || new Date().toISOString().split('T')[0];
+  const category = payload.category || 'Signage (BS)';
+
+  db.serialize(() => {
+    db.all("SELECT quote_id FROM quotations", [], (err, rows) => {
+      if (err) {
+        console.error('Error allocating next quote ID:', err);
+        return res.status(500).json({ error: 'Database error while allocating quote number.' });
+      }
+
+      let maxNumeric = 200;
+      for (const r of (rows || [])) {
+        const num = parseInt(r.quote_id, 10);
+        if (!isNaN(num) && num > maxNumeric) {
+          maxNumeric = num;
+        }
+      }
+      const nextQuoteId = String(maxNumeric + 1);
+
+      const defaultProducts = JSON.stringify(payload.products && payload.products.length > 0 ? payload.products : [
+        {
+          id: 1,
+          title: 'Product 1',
+          specification: '',
+          material_items: [],
+          material_total: 0,
+          expenses: {},
+          expenses_total: 0,
+          subtotal: 0,
+          profit_percent: 40,
+          profit_amount: 0,
+          pre_tax_total: 0,
+          tax_percent: 18,
+          tax_amount: 0,
+          frame_items: [],
+          frame_total: 0,
+          grand_total: 0,
+          rounded_total: 0,
+          designer_name,
+          estimator_name,
+          images: { signage: '', day_view: '', night_view: '', consumption: [] }
+        }
+      ]);
+
+      const rawOptions = payload.options && payload.options.length > 0
+        ? payload.options
+        : [
+            {
+              id: 'opt_1',
+              option_key: 'Option 1',
+              title: 'Option 1',
+              products: payload.products && payload.products.length > 0 ? payload.products : JSON.parse(defaultProducts),
+              activeProductIndex: 0,
+              rounded_total: 0,
+              grand_total: 0
+            }
+          ];
+      const defaultOptionsJson = JSON.stringify(rawOptions);
+
+      const insertQuery = `
+        INSERT INTO quotations (
+          quote_id, project_name, specification, work_description, client_name, contact_number, place, site_address, quote_date,
+          designer_name, estimator_name, mockup_image, images, products, material_items, material_total,
+          expenses, expenses_total, subtotal, profit_percent, profit_amount,
+          pre_tax_total, tax_percent, tax_amount, frame_items, frame_total, grand_total, rounded_total,
+          terms_conditions, status, category, options, active_option_index
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `;
+
+      db.run(insertQuery, [
+        nextQuoteId,
+        project_name,
+        '',
+        '',
+        client_name,
+        payload.contact_number || '',
+        payload.place || '',
+        payload.site_address || '',
+        quote_date,
+        designer_name,
+        estimator_name,
+        '',
+        JSON.stringify({ signage: '', day_view: '', night_view: '', consumption: [] }),
+        defaultProducts,
+        '[]',
+        0,
+        '{}',
+        0,
+        0,
+        40,
+        0,
+        0,
+        18,
+        0,
+        '[]',
+        0,
+        0,
+        0,
+        payload.terms_conditions || '',
+        'Designer Part',
+        category,
+        defaultOptionsJson,
+        0
+      ], function(insErr) {
+        if (insErr) {
+          console.error('Error inserting draft quotation:', insErr);
+          return res.status(500).json({ error: 'Failed to create quotation draft: ' + insErr.message });
+        }
+        const newId = this.lastID;
+
+        // Activity log for initial draft creation
+        logQuotationActivity(
+          nextQuoteId,
+          userObj,
+          'CREATED',
+          `Created initial Designer Part #${nextQuoteId} (${userObj.name || 'Staff'})`,
+          { quote_id: nextQuoteId, status: 'Designer Part' }
+        );
+
+        // Fetch newly created record with category reference numbers
+        db.all("SELECT * FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
+          if (fetchErr || !allRows) {
+            return res.status(201).json({ id: newId, quote_id: nextQuoteId, quote_number: nextQuoteId, status: 'Designer Part' });
+          }
+          const withRefs = attachCategoryRefNumbers(allRows);
+          const inserted = withRefs.find(q => q.id === newId);
+          res.status(201).json(inserted || { id: newId, quote_id: nextQuoteId, quote_number: nextQuoteId, status: 'Designer Part' });
+        });
+      });
+    });
   });
 });
 
@@ -349,7 +627,7 @@ router.post('/', (req, res) => {
   let grand_total = parseFloat(qData.grand_total) || 0;
   let rounded_total = parseFloat(qData.rounded_total) || 0;
   const terms_conditions = qData.terms_conditions || '';
-  const status = qData.status || 'Draft';
+  const status = qData.status || 'Designer Part';
   const category = qData.category || 'Signage (BS)';
   const category_ref_no = qData.category_ref_no || null;
 
@@ -395,11 +673,49 @@ router.post('/', (req, res) => {
   const expJson = JSON.stringify(expenses);
   const imgJson = JSON.stringify(images);
   const frameJson = JSON.stringify(frame_items);
+  const quotationLineItemsJson = Array.isArray(qData.quotation_line_items) ? JSON.stringify(qData.quotation_line_items) : (qData.quotation_line_items || null);
+
+  let options = Array.isArray(qData.options) && qData.options.length > 0 ? qData.options : null;
+  let active_option_index = typeof qData.activeOptionIndex === 'number'
+    ? qData.activeOptionIndex
+    : (typeof qData.active_option_index === 'number' ? qData.active_option_index : 0);
+
+  const approval_status = qData.approval_status !== undefined ? qData.approval_status : null;
+  const approved_by = qData.approved_by !== undefined ? qData.approved_by : null;
+  const approved_at = qData.approved_at !== undefined ? qData.approved_at : null;
+  const approval_notes = qData.approval_notes !== undefined ? qData.approval_notes : null;
+  const ms_rate_mode = qData.ms_rate_mode || 'separate';
+
+  if (options) {
+    if (active_option_index >= 0 && active_option_index < options.length) {
+      options[active_option_index] = {
+        ...options[active_option_index],
+        products: products,
+        rounded_total: rounded_total,
+        grand_total: grand_total,
+        activeProductIndex: typeof qData.activeProductIndex === 'number' ? qData.activeProductIndex : 0
+      };
+    }
+  } else {
+    options = [
+      {
+        id: 'opt_1',
+        option_key: 'Option 1',
+        title: 'Option 1',
+        products: products,
+        activeProductIndex: typeof qData.activeProductIndex === 'number' ? qData.activeProductIndex : 0,
+        quotation_line_items: qData.quotation_line_items || null,
+        rounded_total: rounded_total,
+        grand_total: grand_total
+      }
+    ];
+  }
+  const optionsJson = JSON.stringify(options);
 
   // Check if quote exists by quote_id or numeric row id
   const lookupQuery = qData.id
-    ? "SELECT id, is_locked, locked_by FROM quotations WHERE id = ? OR quote_id = ?"
-    : "SELECT id, is_locked, locked_by FROM quotations WHERE quote_id = ?";
+    ? "SELECT id, is_locked, locked_by, approval_status, approved_by, approved_at, approval_notes FROM quotations WHERE id = ? OR quote_id = ?"
+    : "SELECT id, is_locked, locked_by, approval_status, approved_by, approved_at, approval_notes FROM quotations WHERE quote_id = ?";
   const lookupParams = qData.id ? [qData.id, quote_id] : [quote_id];
 
   db.get(lookupQuery, lookupParams, (err, existingRow) => {
@@ -450,9 +766,37 @@ router.post('/', (req, res) => {
           status = ?,
           category = ?,
           category_ref_no = COALESCE(?, category_ref_no),
+          quotation_line_items = ?,
+          options = ?,
+          active_option_index = ?,
+          approval_status = COALESCE(?, approval_status),
+          approved_by = COALESCE(?, approved_by),
+          approved_at = COALESCE(?, approved_at),
+          approval_notes = COALESCE(?, approval_notes),
+          ms_rate_mode = ?,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `;
+
+      // IMMUTABLE APPROVAL PROTECTION:
+      // Once approved by management (Manoj P M, Shinod N T, Anish Kumar M K, Manu Mahesh),
+      // routine edits, client background autosaves, or stale client caches must NEVER downgrade
+      // approval_status back to 'pending'.
+      // It can only be returned to 'Estimator Part' / 'rejected' via explicit POST /api/quotes/:id/reject,
+      // or if an Estimator explicitly clicks "Forward to FO/Coordinator Part" to submit a new revision.
+      let finalApprovalStatus = approval_status;
+      let finalApprovedBy = approved_by;
+      let finalApprovedAt = approved_at;
+      let finalApprovalNotes = approval_notes;
+
+      const isExplicitReForward = qData.is_estimator_forward === true;
+
+      if (existingRow.approval_status === 'approved' && !isExplicitReForward) {
+        finalApprovalStatus = 'approved';
+        finalApprovedBy = existingRow.approved_by || approved_by;
+        finalApprovedAt = existingRow.approved_at || approved_at;
+        finalApprovalNotes = existingRow.approval_notes || approval_notes;
+      }
 
       db.run(updateQuery, [
         project_name,
@@ -486,6 +830,14 @@ router.post('/', (req, res) => {
         status,
         category,
         category_ref_no,
+        quotationLineItemsJson,
+        optionsJson,
+        active_option_index,
+        finalApprovalStatus,
+        finalApprovedBy,
+        finalApprovedAt,
+        finalApprovalNotes,
+        ms_rate_mode,
         existingRow.id
       ], function(uErr) {
         if (uErr) {
@@ -493,7 +845,7 @@ router.post('/', (req, res) => {
           return res.status(500).json({ error: uErr.message });
         }
 
-        // Record audit activity log for update
+        // Record audit activity log for update (skip logging on continuous background autosaves unless status changed)
         const userObj = qData.currentUser || { name: 'Staff' };
         let actSummary = `Updated estimate details`;
         let actType = 'EDITED';
@@ -505,13 +857,19 @@ router.post('/', (req, res) => {
           const matCount = material_items.length || 0;
           actSummary = `Updated estimate (${prodCount} product(s), ${matCount} materials, margin: ${profit_percent}%). Quoted total: ₹${(rounded_total || grand_total || 0).toLocaleString('en-IN')}`;
         }
-        logQuotationActivity(quote_id, userObj, actType, actSummary, {
-          rounded_total,
-          profit_percent,
-          status,
-          project_name,
-          client_name
-        });
+        
+        if (!qData.is_autosave || (status && status !== existingRow.status)) {
+          logQuotationActivity(quote_id, userObj, actType, actSummary, {
+            rounded_total,
+            profit_percent,
+            status,
+            project_name,
+            client_name
+          });
+        }
+
+        // Auto-persist any custom materials used in the quotation
+        autoPersistCustomMaterialsFromQuote(material_items, frame_items, products);
 
         // Return updated quote with full details and category ref number
         db.all("SELECT * FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
@@ -531,8 +889,9 @@ router.post('/', (req, res) => {
           designer_name, estimator_name, mockup_image, images, products, material_items, material_total,
           expenses, expenses_total, subtotal, profit_percent, profit_amount,
           pre_tax_total, tax_percent, tax_amount, frame_items, frame_total, grand_total, rounded_total,
-          terms_conditions, status, category, category_ref_no
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          terms_conditions, status, category, category_ref_no, quotation_line_items,
+          options, active_option_index, approval_status, approved_by, approved_at, approval_notes, ms_rate_mode
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
 
       db.run(insertQuery, [
@@ -567,7 +926,15 @@ router.post('/', (req, res) => {
         terms_conditions,
         status,
         category,
-        category_ref_no
+        category_ref_no,
+        quotationLineItemsJson,
+        optionsJson,
+        active_option_index,
+        approval_status || 'pending',
+        approved_by,
+        approved_at,
+        approval_notes,
+        ms_rate_mode
       ], function(iErr) {
         if (iErr) {
           console.error('Error inserting quotation:', iErr);
@@ -584,6 +951,9 @@ router.post('/', (req, res) => {
           `Created quotation #${quote_id} for ${client_name} (${project_name}). Quoted total: ₹${(rounded_total || grand_total || 0).toLocaleString('en-IN')}`,
           { rounded_total, client_name, project_name, status }
         );
+
+        // Auto-persist any custom materials used in the quotation
+        autoPersistCustomMaterialsFromQuote(material_items, frame_items, products);
 
         // Return newly inserted quote with full details and category ref number
         db.all("SELECT * FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
@@ -674,6 +1044,119 @@ router.post('/:id/unlock', (req, res) => {
 
       db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
         if (fErr || !row) return res.json({ success: true, is_locked: 0 });
+        res.json(formatFullQuotationRow(row));
+      });
+    }
+  );
+});
+
+function isAuthorizedApprover(user) {
+  if (!user) return false;
+  const name = (user.name || user.username || user.user_name || '').toString().toLowerCase();
+  const desig = (user.designation || '').toString().toLowerCase();
+  const dept = (user.department || '').toString().toLowerCase();
+  return (
+    name.includes('manoj') ||
+    name.includes('shinod') ||
+    name.includes('anish') ||
+    name.includes('manu') ||
+    desig.includes('managing director') ||
+    desig.includes('system head') ||
+    desig.includes('developer') ||
+    desig.includes('system admin') ||
+    dept === 'admin'
+  );
+}
+
+// POST /api/quotes/:id/approve - Approve quotation from Estimator Part (Manoj P M, Shinod N T, Anish Kumar M K, Manu Mahesh)
+router.post('/:id/approve', (req, res) => {
+  const quoteId = req.params.id;
+  const user = req.body.currentUser || {};
+
+  if (!isAuthorizedApprover(user)) {
+    return res.status(403).json({
+      error: 'Access Restricted: Approval is required from Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh.'
+    });
+  }
+
+  const approved_by = user.name || req.body.approved_by || 'Management';
+  const notes = req.body.notes || 'Approved for Client Quotation release';
+
+  db.run(
+    `UPDATE quotations 
+     SET approval_status = 'approved',
+         approved_by = ?,
+         approved_at = CURRENT_TIMESTAMP,
+         approval_notes = ?,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? OR quote_id = ?`,
+    [approved_by, notes, quoteId, quoteId],
+    function(err) {
+      if (err) {
+        console.error('Error approving quotation:', err);
+        return res.status(500).json({ error: err.message });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Quotation not found.' });
+      }
+
+      logQuotationActivity(
+        quoteId,
+        user,
+        'APPROVED',
+        `Quotation #${quoteId} was authorized & approved by ${approved_by}. Client Quotation is now released. Note: ${notes}`
+      );
+
+      db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
+        if (fErr || !row) return res.json({ success: true, approval_status: 'approved', approved_by });
+        res.json(formatFullQuotationRow(row));
+      });
+    }
+  );
+});
+
+// POST /api/quotes/:id/reject - Request revision / send back to Estimator Part
+router.post('/:id/reject', (req, res) => {
+  const quoteId = req.params.id;
+  const user = req.body.currentUser || {};
+
+  if (!isAuthorizedApprover(user)) {
+    return res.status(403).json({
+      error: 'Access Restricted: Only Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh can request revisions.'
+    });
+  }
+
+  const reviewerName = user.name || 'Management';
+  const notes = req.body.notes || 'Revision requested. Returned to Estimator Part.';
+
+  db.run(
+    `UPDATE quotations 
+     SET approval_status = 'rejected',
+         approved_by = NULL,
+         approved_at = NULL,
+         approval_notes = ?,
+         status = 'Estimator Part',
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? OR quote_id = ?`,
+    [notes, quoteId, quoteId],
+    function(err) {
+      if (err) {
+        console.error('Error rejecting quotation:', err);
+        return res.status(500).json({ error: err.message });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Quotation not found.' });
+      }
+
+      logQuotationActivity(
+        quoteId,
+        user,
+        'REVISION_REQUESTED',
+        `Quotation #${quoteId} revision requested by ${reviewerName}: ${notes}`
+      );
+
+      db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
+        if (fErr || !row) return res.json({ success: true, approval_status: 'rejected' });
         res.json(formatFullQuotationRow(row));
       });
     }

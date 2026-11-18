@@ -1,4 +1,5 @@
 import React from 'react';
+import { isAcpWorkCategory } from '../utils/presetUtils';
 import { Grid, Layers, Trash2 } from 'lucide-react';
 
 export default function ProductionEstimateDocument({
@@ -90,12 +91,21 @@ export default function ProductionEstimateDocument({
     if (typeof exp === 'string') {
       try { exp = JSON.parse(exp); } catch (e) { exp = {}; }
     }
+    const isAcp = isAcpWorkCategory(currentProd?.category || quoteData?.category);
+
     if (Array.isArray(exp)) {
-      return exp.map((item, idx) => {
-        if (typeof item === 'object' && item !== null) {
+      return exp
+        .filter(item => {
+          if (!item || typeof item !== 'object') return false;
+          if (isAcp) return true;
+          const qty = parseFloat(item.qty) || 0;
+          const amt = parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || 0;
+          return qty > 0 || amt > 0;
+        })
+        .map((item, idx) => {
           const name = item.name || item.title || `Charge ${idx + 1}`;
           const key = item.key || name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
-          const qty = item.qty !== undefined ? item.qty : 1;
+          const qty = item.qty !== undefined ? (parseFloat(item.qty) || 0) : 0;
           const defaultU = defaultUnits[key] || 'Job';
           return {
             name,
@@ -103,24 +113,33 @@ export default function ProductionEstimateDocument({
             unit: item.unit && item.unit !== 'Job' ? item.unit : defaultU,
             qty
           };
-        }
-        return { name: `Charge ${idx + 1}`, size: '-', unit: 'Job', qty: 1 };
-      });
+        });
     }
     if (typeof exp === 'object' && exp !== null) {
-      return Object.entries(exp).map(([key, val]) => {
-        const isObj = typeof val === 'object' && val !== null;
-        const defaultName = defaultLabels[key] || key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-        const defaultU = defaultUnits[key] || 'Job';
-        const name = isObj ? (val.name || defaultName) : defaultName;
-        const size = isObj ? (val.size || '-') : '-';
-        const unit = (isObj && val.unit && val.unit !== 'Job') ? val.unit : defaultU;
-        const qty = isObj ? (val.qty !== undefined ? val.qty : 1) : 1;
-        return { name, size, unit, qty };
-      });
+      return Object.entries(exp)
+        .filter(([key, val]) => {
+          if (!val) return false;
+          if (isAcp) return true;
+          if (typeof val === 'object') {
+            const qty = parseFloat(val.qty) || 0;
+            const amt = parseFloat(val.cost !== undefined ? val.cost : (val.amount !== undefined ? val.amount : val.total)) || 0;
+            return qty > 0 || amt > 0;
+          }
+          return parseFloat(val) > 0;
+        })
+        .map(([key, val]) => {
+          const isObj = typeof val === 'object' && val !== null;
+          const defaultName = defaultLabels[key] || key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+          const defaultU = defaultUnits[key] || 'Job';
+          const name = isObj ? (val.name || defaultName) : defaultName;
+          const size = isObj ? (val.size || '-') : '-';
+          const unit = (isObj && val.unit && val.unit !== 'Job') ? val.unit : defaultU;
+          const qty = isObj && val.qty !== undefined ? (parseFloat(val.qty) || 0) : 0;
+          return { name, size, unit, qty };
+        });
     }
     return [];
-  }, [rawExpenses]);
+  }, [rawExpenses, currentProd?.category, quoteData?.category]);
 
   // Frame items
   const isFrameIncluded = currentProd.include_frame !== undefined
@@ -166,27 +185,31 @@ export default function ProductionEstimateDocument({
     updateCurrentProd({ material_items: updated });
   };
 
-  const totalItemsCount = currentMaterials.length + expenseEntries.length + currentFrameItems.length;
+  const displayMaterials = editMode
+    ? currentMaterials
+    : currentMaterials.filter(item => item && typeof item.name === 'string' && item.name.trim() !== '');
+
+  const totalItemsCount = displayMaterials.length + expenseEntries.length + currentFrameItems.length;
 
   return (
     <div className="w-full flex flex-col items-center space-y-4">
       {/* PRODUCT SWITCHER FOR MULTI-PRODUCT ESTIMATES */}
       {products.length > 1 && setSelectedProductIdx && (
-        <div className="w-[800px] flex items-center justify-between bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm no-print">
-          <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 pl-1">
-            <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+        <div className="w-[800px] flex items-center justify-between bg-white dark:bg-slate-900/90 p-2 sm:p-2.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-sm no-print">
+          <span className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 pl-1 shrink-0">
+            <Layers className="w-4 h-4 text-amber-500" />
             Production Sheet:
           </span>
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center p-0.5 sm:p-1 rounded-2xl bg-slate-200/60 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/[0.08] shadow-inner dark:shadow-[inset_0_1px_3px_rgba(0,0,0,0.4)] overflow-x-auto max-w-full">
             {products.map((p, pIdx) => (
               <button
                 key={p.id || pIdx}
                 type="button"
                 onClick={() => setSelectedProductIdx(pIdx)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ios-btn-spring cursor-pointer select-none whitespace-nowrap ${
                   selectedProductIdx === pIdx
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                    ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/15 font-black backdrop-blur-md'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06] font-medium'
                 }`}
               >
                 <span>{pIdx + 1}. {p.title || `Product ${pIdx + 1}`}</span>
@@ -195,10 +218,10 @@ export default function ProductionEstimateDocument({
             <button
               type="button"
               onClick={() => setSelectedProductIdx('all')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-black transition ${
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ios-btn-spring cursor-pointer select-none whitespace-nowrap ${
                 selectedProductIdx === 'all'
-                  ? 'bg-blue-700 text-white shadow-sm ring-2 ring-blue-300'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:shadow-[0_2px_12px_rgba(0,0,0,0.3)] ring-1 ring-black/5 dark:ring-white/15 font-black backdrop-blur-md'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06] font-medium'
               }`}
             >
               All Products Production Sheet
@@ -210,17 +233,17 @@ export default function ProductionEstimateDocument({
       {selectedProductIdx === 'all' ? (
         /* ALL PRODUCTS PRODUCTION SUMMARY */
         <div className="printable-area w-[800px] bg-white text-slate-900 p-4 font-sans space-y-4 box-border border border-slate-300 shadow-md">
-          <div className="bg-[#1E3A8A] text-white p-3 rounded-lg flex items-center justify-between">
+          <div className="bg-slate-900 text-white p-3 rounded-xl flex items-center justify-between border border-slate-800">
             <div>
-              <h3 className="font-bold text-sm uppercase tracking-wider">
+              <h3 className="font-bold text-sm uppercase tracking-wider text-white">
                 ESTIMATE FOR PRODUCTION — {quoteData.project_name || 'ALL PRODUCTS SPECIFICATION'}
               </h3>
-              <p className="text-[11px] text-blue-100 mt-0.5">
+              <p className="text-[11px] text-slate-300 mt-0.5">
                 Client: {quoteData.client_name || '-'} | Place: {quoteData.place || '-'} | Date: {quoteData.quote_date || '-'} | Quote #{quoteData.quote_id || '-'}
               </p>
             </div>
             <div className="text-right">
-              <span className="text-[10px] text-blue-200 uppercase block font-semibold">Total Products</span>
+              <span className="text-[10px] text-amber-400 uppercase block font-semibold">Total Products</span>
               <span className="text-lg font-black font-mono text-white">{products.length}</span>
             </div>
           </div>
@@ -231,7 +254,7 @@ export default function ProductionEstimateDocument({
             return (
               <div key={prod.id || pIdx} className="border border-slate-400 rounded-lg overflow-hidden space-y-2 p-3 bg-slate-50/50">
                 <div className="flex items-center justify-between border-b border-slate-300 pb-1.5">
-                  <h4 className="font-extrabold text-xs uppercase text-blue-900 tracking-wide">
+                  <h4 className="font-extrabold text-xs uppercase text-slate-900 tracking-wide">
                     {pIdx + 1}. {prod.title || `Product ${pIdx + 1}`}
                   </h4>
                   <span className="text-[10px] font-bold text-slate-500">
@@ -280,36 +303,42 @@ export default function ProductionEstimateDocument({
           {/* 1. TOP THREE IMAGE BANNER HEADERS */}
           <div className="grid grid-cols-12 gap-3">
             {/* Left Top Header: SIGNAGE DETAILS with Product Name */}
-            <div className="col-span-6 bg-[#D9F99D] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-2.5 overflow-visible">
+            <div className={`${isAcpWorkCategory(currentProd.category || quoteData.category) ? 'col-span-12' : 'col-span-6'} bg-[#D9F99D] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-2.5 overflow-visible`}>
               {editMode ? (
                 <div className="flex items-center gap-1 w-full justify-center">
-                  <span className="shrink-0 text-[11px]">SIGNAGE DETAILS —</span>
-                  <input
-                    type="text"
-                    value={currentProd.title || ''}
-                    onChange={(e) => handleMetadataChange('product_title', e.target.value)}
-                    placeholder="Product Title"
-                    className="bg-white/90 border border-dashed border-amber-500 rounded px-1.5 py-0 text-xs font-black text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-600 flex-1 max-w-[220px]"
-                  />
+                  <span className="shrink-0 text-[11px]">
+                    {isAcpWorkCategory(currentProd.category || quoteData.category) ? 'ACP WORK' : 'SIGNAGE DETAILS —'}
+                  </span>
+                  {!isAcpWorkCategory(currentProd.category || quoteData.category) && (
+                    <input
+                      type="text"
+                      value={currentProd.title || ''}
+                      onChange={(e) => handleMetadataChange('product_title', e.target.value)}
+                      placeholder="Product Title"
+                      className="bg-white/90 border border-dashed border-amber-500 rounded px-1.5 py-0 text-xs font-black text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-600 flex-1 max-w-[220px]"
+                    />
+                  )}
                 </div>
               ) : (
-                `SIGNAGE DETAILS — ${currentProd.title || `Product ${selectedProductIdx + 1}`}`
+                isAcpWorkCategory(currentProd.category || quoteData.category)
+                  ? 'ACP WORK'
+                  : `SIGNAGE DETAILS — ${currentProd.title || `Product ${selectedProductIdx + 1}`}`
               )}
             </div>
 
             {/* Middle Top Header: DAY VIEW */}
-            <div className="col-span-3 bg-[#FEE2E2] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-1.5 overflow-visible">
+            <div className={`col-span-3 bg-[#FEE2E2] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-1.5 overflow-visible ${isAcpWorkCategory(currentProd.category || quoteData.category) ? 'hidden' : ''}`}>
               DAY VIEW
             </div>
 
             {/* Right Top Header: NIGHT VIEW */}
-            <div className="col-span-3 bg-[#FEE2E2] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-1.5 overflow-visible">
+            <div className={`col-span-3 bg-[#FEE2E2] text-slate-900 border border-slate-400 min-h-[30px] flex items-center justify-center text-center font-black text-xs uppercase tracking-wider py-1 px-1.5 overflow-visible ${isAcpWorkCategory(currentProd.category || quoteData.category) ? 'hidden' : ''}`}>
               NIGHT VIEW
             </div>
           </div>
 
           {/* 2. IMAGE PLACEMENT SLOTS AREA */}
-          <div className="grid grid-cols-12 gap-3">
+          <div className={`grid grid-cols-12 gap-3 ${isAcpWorkCategory(currentProd.category || quoteData.category) ? 'hidden' : ''}`}>
             {/* Signage Design Render Slot (Col 6) */}
             <div className="col-span-6 border border-slate-400 bg-white h-36 p-1.5 flex items-center justify-center overflow-hidden">
               {images.signage ? (
@@ -366,7 +395,7 @@ export default function ProductionEstimateDocument({
                     className="font-extrabold text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                   />
                 ) : (
-                  <span className="font-extrabold text-slate-900 leading-tight inline-block">{quoteData.client_name || 'Client Unspecified'}</span>
+                  <span className="font-extrabold text-slate-900 leading-tight inline-block">{quoteData.client_name || '-'}</span>
                 )}
               </div>
               <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
@@ -402,10 +431,10 @@ export default function ProductionEstimateDocument({
                     type="text"
                     value={currentProd.title || quoteData.project_name || ''}
                     onChange={(e) => handleMetadataChange('product_title', e.target.value)}
-                    className="text-teal-900 font-extrabold bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    className="text-slate-900 font-extrabold bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                   />
                 ) : (
-                  <span className="text-teal-950 font-extrabold leading-tight inline-block">{currentProd.title || quoteData.project_name || 'Signboard'}</span>
+                  <span className="text-slate-950 font-extrabold leading-tight inline-block">{currentProd.title || quoteData.project_name || 'Signboard'}</span>
                 )}
               </div>
               <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
@@ -458,32 +487,32 @@ export default function ProductionEstimateDocument({
           </div>
 
           {/* 4. MAIN PRODUCTION SPEC TABLE & MATERIAL CONSUMPTION IMAGES SIDE-BY-SIDE */}
-          <div className="grid grid-cols-12 gap-3">
-            {/* Left Column (Col 7): Material & Processing Production Requirements (QTY ONLY) */}
-            <div className="col-span-7 space-y-2">
-              <table className="w-full text-left text-xs border-collapse border border-slate-900">
+          <div className="grid grid-cols-12 gap-3 items-start">
+            {/* Left Column (Col 8): Material & Processing Production Requirements (QTY ONLY) */}
+            <div className={`${isAcpWorkCategory(currentProd.category || quoteData.category) ? 'col-span-12' : 'col-span-8'} min-w-0 space-y-2`}>
+              <table className="w-full text-left text-xs border-collapse border border-slate-900 table-fixed">
                 <thead>
                   <tr className="bg-[#E9D5FF] text-slate-900 font-black text-[10.5px] uppercase border-b border-slate-900">
-                    <th className="p-1.5 w-8 text-center border-r border-slate-900 align-middle">SL NO</th>
-                    <th className="p-1.5 border-r border-slate-900 min-w-[140px] align-middle">ITEM</th>
-                    <th className="p-1.5 w-16 text-center border-r border-slate-900 align-middle">SIZE</th>
-                    <th className="p-1.5 w-11 text-center border-r border-slate-900 align-middle">UNIT</th>
-                    <th className="p-1.5 w-12 text-center align-middle">QTY</th>
+                    <th className="p-1 w-8 text-center border-r border-slate-900 align-middle whitespace-nowrap">SL NO</th>
+                    <th className="p-1.5 border-r border-slate-900 w-[180px] align-middle">ITEM</th>
+                    <th className="p-1 w-20 text-center border-r border-slate-900 align-middle">SIZE</th>
+                    <th className="p-1 w-12 text-center border-r border-slate-900 align-middle whitespace-nowrap">UNIT</th>
+                    <th className="p-1 w-14 text-center align-middle whitespace-nowrap">QTY</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-400 text-slate-900 font-semibold">
                   {/* Material Items (1 to N) */}
-                  {currentMaterials.length === 0 && expenseEntries.length === 0 ? (
+                  {displayMaterials.length === 0 && expenseEntries.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="p-4 text-center text-slate-400 italic align-middle">
                         No materials or charges added
                       </td>
                     </tr>
                   ) : (
-                    currentMaterials.map((item, idx) => (
+                    displayMaterials.map((item, idx) => (
                       <tr key={`mat-${idx}`} className="hover:bg-slate-50">
-                        <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">{idx + 1}</td>
-                        <td className="p-1.5 font-bold border-r border-slate-400 align-middle">
+                        <td className="p-1 text-center font-mono border-r border-slate-400 align-middle text-[10px] break-words">{idx + 1}</td>
+                        <td className="p-1 font-bold border-r border-slate-400 align-middle text-[10.5px] break-words">
                           {editMode ? (
                             <input
                               type="text"
@@ -495,7 +524,7 @@ export default function ProductionEstimateDocument({
                             item.name || '-'
                           )}
                         </td>
-                        <td className="p-1.5 text-center font-mono border-r border-slate-400 text-[10.5px] text-slate-700 align-middle">
+                        <td className="p-1 text-center font-mono border-r border-slate-400 text-[10px] text-slate-700 align-middle break-words">
                           {editMode ? (
                             <input
                               type="text"
@@ -508,7 +537,7 @@ export default function ProductionEstimateDocument({
                             item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '-')
                           )}
                         </td>
-                        <td className="p-1.5 text-center font-mono border-r border-slate-400 align-middle">
+                        <td className="p-1 text-center font-mono border-r border-slate-400 align-middle text-[10.5px]">
                           {editMode ? (
                             <input
                               type="text"
@@ -520,7 +549,7 @@ export default function ProductionEstimateDocument({
                             item.unit || 'SQFT'
                           )}
                         </td>
-                        <td className="p-1.5 text-center font-mono font-bold align-middle">
+                        <td className="p-1 text-center font-mono font-bold align-middle text-[10.5px]">
                           {editMode ? (
                             <input
                               type="number"
@@ -592,16 +621,16 @@ export default function ProductionEstimateDocument({
               </table>
             </div>
 
-            {/* Right Column (Col 5): Material Consumption Image Cards */}
-            <div className="col-span-5 space-y-2">
+            {/* Right Column (Col 4): Material Consumption Image Cards */}
+            <div className={`col-span-4 min-w-0 space-y-2 ${isAcpWorkCategory(currentProd.category || quoteData.category) ? 'hidden' : ''}`}>
               <div className="border border-slate-900 bg-white">
-                <div className="bg-[#FEE2E2] text-slate-900 font-black text-[10.5px] uppercase p-1.5 text-center border-b border-slate-900">
+                <div className="bg-amber-100 text-slate-900 font-black text-[10.5px] uppercase p-1.5 text-center border-b border-slate-900">
                   MATERIAL CONSUMPTION IMAGE
                 </div>
                 <div className="p-2 min-h-[220px] flex flex-col justify-start gap-2 bg-white">
                   {images.consumption.length === 0 ? (
                     <div className="text-center text-slate-400 text-[10px] p-4 italic space-y-1 my-auto">
-                      <Grid className="w-6 h-6 mx-auto opacity-30 text-rose-500" />
+                      <Grid className="w-6 h-6 mx-auto opacity-30 text-amber-500" />
                       <span>[ Material Consumption CAD Diagrams Space ]</span>
                     </div>
                   ) : (

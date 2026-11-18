@@ -1,70 +1,45 @@
-import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { numberToIndianRupeesWords } from '../utils/productUtils';
+import React, { useMemo, useState } from 'react';
+import { isAcpWorkCategory } from '../utils/presetUtils';
+import { Plus, Trash2, Eye, EyeOff, RotateCcw, Layers, FileText } from 'lucide-react';
+import { numberToIndianRupeesWords, getQuotationLineItems, getTransportationCharges } from '../utils/productUtils';
 import { formatIndianDate } from '../utils/dateUtils';
+import { useDialog } from '../context/DialogContext';
+import ImagePreviewModal from './ImagePreviewModal';
 
 export default function ClientQuotationDocument({ quoteData = {}, updateQuoteData, editMode = false }) {
+  const { confirm } = useDialog();
+  const [previewImage, setPreviewImage] = useState(null);
+  const rawOptions = Array.isArray(quoteData.options) && quoteData.options.length > 0
+    ? quoteData.options
+    : null;
+
+  const hasMultipleOptions = Boolean(rawOptions && rawOptions.length > 1);
+
+  // View Mode: 'combined' (stacked multi-option) or 'single' (individual option view)
+  const isCombinedMode = Boolean(
+    hasMultipleOptions &&
+    (quoteData.optionsViewMode === 'combined' || quoteData.optionsViewMode === 'all' || quoteData.optionsViewMode !== 'single')
+  );
+
+  const activeIndex = typeof quoteData.activeOptionIndex === 'number' ? quoteData.activeOptionIndex : 0;
+
   const products = Array.isArray(quoteData.products) && quoteData.products.length > 0
     ? quoteData.products
-    : [
-        {
-          id: 'prod_1',
-          title: quoteData.project_name || 'PROJECT ESTIMATE',
-          specification: quoteData.specification || quoteData.work_description || '',
-          units: 'LS',
-          quantity: 1,
-          rate: quoteData.rounded_total || Math.round(parseFloat(quoteData.grand_total) || 0) || 0,
-          amount: quoteData.rounded_total || Math.round(parseFloat(quoteData.grand_total) || 0) || 0,
-          rounded_total: quoteData.rounded_total || Math.round(parseFloat(quoteData.grand_total) || 0) || 0,
-          images: quoteData.images || { signage: quoteData.mockup_image || '' }
-        }
-      ];
+    : [quoteData];
 
-  // Helper to reliably compute product line metrics
-  const getProductCalculations = (prod) => {
-    const qty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-    let rate = undefined;
-    let amount = undefined;
+  // Line items for the quotation table: validated against active option's products
+  const displayLineItems = useMemo(() => {
+    return getQuotationLineItems(quoteData);
+  }, [quoteData]);
 
-    if (prod.custom_amount_override && prod.custom_rounded_total !== undefined && parseFloat(prod.custom_rounded_total) > 0) {
-      amount = parseFloat(prod.custom_rounded_total);
-      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
-    } else if (prod.custom_amount_override && prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
-      amount = parseFloat(prod.amount);
-      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
-    } else if (prod.custom_rate_override && prod.rate !== undefined && !isNaN(parseFloat(prod.rate)) && parseFloat(prod.rate) > 0) {
-      rate = parseFloat(prod.rate);
-      amount = Math.round(qty * rate);
-    } else if (prod.grand_total !== undefined && !isNaN(parseFloat(prod.grand_total)) && parseFloat(prod.grand_total) > 0) {
-      amount = Math.round(parseFloat(prod.grand_total));
-      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
-    } else if (prod.rounded_total !== undefined && !isNaN(parseFloat(prod.rounded_total)) && parseFloat(prod.rounded_total) > 0) {
-      amount = parseFloat(prod.rounded_total);
-      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
-    } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
-      amount = parseFloat(prod.amount);
-      rate = qty > 0 ? Number((amount / qty).toFixed(2)) : amount;
-    } else if (prod.rate !== undefined && !isNaN(parseFloat(prod.rate)) && parseFloat(prod.rate) > 0) {
-      rate = parseFloat(prod.rate);
-      amount = Math.round(qty * rate);
-    } else {
-      amount = 0;
-      rate = 0;
-    }
+  // Overall sums across all quotation line items
+  const tableItemsSubtotal = useMemo(() => {
+    return displayLineItems.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
+  }, [displayLineItems]);
 
-    return { qty, rate, amount };
-  };
-
-  // Overall sums across all line items
   const overallRoundedTotal = quoteData.custom_rounded_total !== undefined && quoteData.custom_rounded_total !== null && quoteData.custom_rounded_total !== '' && parseFloat(quoteData.custom_rounded_total) > 0
     ? parseFloat(quoteData.custom_rounded_total) || 0
-    : (() => {
-        const sum = products.reduce((acc, p) => {
-          const { amount } = getProductCalculations(p);
-          return acc + amount;
-        }, 0);
-        return sum > 0 ? sum : (parseFloat(quoteData.rounded_total) || Math.round(parseFloat(quoteData.grand_total) || 0));
-      })();
+    : (displayLineItems.length > 0 ? tableItemsSubtotal : (parseFloat(quoteData.rounded_total) || Math.round(parseFloat(quoteData.grand_total) || 0)));
 
   const isTaxEnabled = quoteData.include_tax !== undefined
     ? Boolean(quoteData.include_tax)
@@ -73,12 +48,14 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         : (quoteData.hide_tax ? false : (quoteData.gst_percent !== 0)));
 
   const showSubtotal = quoteData.show_subtotal !== false;
+  const transportationTotal = getTransportationCharges(quoteData);
+  const taxableTotal = Math.max(0, overallRoundedTotal - transportationTotal);
   const gstPercent = quoteData.gst_percent !== undefined ? parseFloat(quoteData.gst_percent) : 18;
   const gstAmount = !isTaxEnabled
     ? 0
     : (quoteData.gst_amount !== undefined && quoteData._customGstAmount
         ? parseFloat(quoteData.gst_amount)
-        : Math.round(overallRoundedTotal * (gstPercent / 100)));
+        : Math.round(taxableTotal * (gstPercent / 100)));
 
   const taxPrefix = quoteData.tax_prefix !== undefined ? quoteData.tax_prefix : 'ADD';
   const taxLabel = quoteData.tax_label !== undefined ? quoteData.tax_label : 'GST';
@@ -93,6 +70,186 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
   const autoAmountInWords = numberToIndianRupeesWords(totalWithGst);
   const displayAmountInWords = quoteData.amount_in_words || autoAmountInWords;
 
+  // Pre-calculate full data for all options when in Combined Mode
+  const combinedOptionsData = useMemo(() => {
+    if (!rawOptions) return [];
+
+    return rawOptions.map((opt, optIdx) => {
+      const isCurrentActive = optIdx === activeIndex;
+      const optProducts = (isCurrentActive && Array.isArray(quoteData.products) && quoteData.products.length > 0)
+        ? quoteData.products
+        : (Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : []);
+
+      const optLineItems = getQuotationLineItems({
+        ...quoteData,
+        ...opt,
+        products: optProducts,
+        quotation_line_items: (isCurrentActive ? quoteData.quotation_line_items : opt.quotation_line_items) || null
+      });
+
+      const rawSubtotal = optLineItems.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
+      const optRoundedTotal = (opt.custom_rounded_total !== undefined && opt.custom_rounded_total !== null && opt.custom_rounded_total !== '' && parseFloat(opt.custom_rounded_total) > 0)
+        ? parseFloat(opt.custom_rounded_total)
+        : (isCurrentActive && quoteData.custom_rounded_total ? parseFloat(quoteData.custom_rounded_total) : (rawSubtotal || parseFloat(opt.rounded_total) || 0));
+
+      const effectiveSubtotal = optRoundedTotal > 0 ? optRoundedTotal : rawSubtotal;
+
+      const optIsTaxEnabled = opt.include_tax !== undefined
+        ? Boolean(opt.include_tax)
+        : isTaxEnabled;
+
+      const optTransportTotal = getTransportationCharges(opt);
+      const optTaxable = Math.max(0, effectiveSubtotal - optTransportTotal);
+
+      const optGstAmount = !optIsTaxEnabled
+        ? 0
+        : (opt.gst_amount !== undefined && opt._customGstAmount
+            ? parseFloat(opt.gst_amount)
+            : Math.round(optTaxable * (gstPercent / 100)));
+
+      const optAdjustments = Array.isArray(opt.custom_adjustments) ? opt.custom_adjustments : customAdjustments;
+      const optAdjustmentsTotal = optAdjustments.reduce((sum, adj) => {
+        const amt = parseFloat(adj.amount) || 0;
+        return adj.type === 'subtract' ? sum - amt : sum + amt;
+      }, 0);
+
+      const optTotalWithGst = effectiveSubtotal + optGstAmount + optAdjustmentsTotal;
+      const optAmountInWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalWithGst);
+
+      // Mockup image for visual proofs
+      const primaryProd = optProducts.find(p => !isAcpWorkCategory(p.category || quoteData.category) && (p.images?.signage || p.mockup_image));
+      const mockupImg = primaryProd ? (primaryProd.images?.signage || primaryProd.mockup_image) : null;
+      const mainTitle = primaryProd?.title || optLineItems[0]?.title || `Product 1`;
+      const proofLabel = `${(opt.title || `OPTION ${optIdx + 1}`).toUpperCase()} : ${mainTitle.toUpperCase()}`;
+
+      return {
+        id: opt.id || `opt_${optIdx + 1}`,
+        option_key: opt.option_key || `Option ${optIdx + 1}`,
+        title: (opt.title || `Option ${optIdx + 1}`).toUpperCase(),
+        products: optProducts,
+        lineItems: optLineItems,
+        subtotal: effectiveSubtotal,
+        isTaxEnabled: optIsTaxEnabled,
+        gstAmount: optGstAmount,
+        totalWithGst: optTotalWithGst,
+        amountInWords: optAmountInWords,
+        mockupImage: mockupImg,
+        proofLabel
+      };
+    });
+  }, [rawOptions, quoteData, activeIndex, isTaxEnabled, gstPercent, customAdjustments]);
+
+  // Combined mode line item update handler
+  const handleCombinedLineItemChange = (optIdx, itemIdx, field, value) => {
+    if (!updateQuoteData || !rawOptions) return;
+    const targetOpt = rawOptions[optIdx];
+    if (!targetOpt) return;
+
+    const optData = combinedOptionsData[optIdx];
+    const currentItems = optData?.lineItems || [];
+    if (!currentItems[itemIdx]) return;
+
+    const updatedLineItems = currentItems.map((it, i) => {
+      if (i !== itemIdx) return it;
+      const copy = { ...it, [field]: value };
+
+      if (field === 'quantity') {
+        const q = value === '' ? '' : (parseFloat(value) || 0);
+        const r = copy.rate === '' ? 0 : (parseFloat(copy.rate) || 0);
+        copy.quantity = q;
+        if (q !== '') copy.amount = Math.round((parseFloat(q) || 0) * r);
+      } else if (field === 'rate') {
+        const q = copy.quantity === '' ? 1 : (parseFloat(copy.quantity) || 1);
+        const r = value === '' ? '' : (parseFloat(value) || 0);
+        copy.rate = r;
+        if (r !== '') copy.amount = Math.round(q * (parseFloat(r) || 0));
+      } else if (field === 'amount') {
+        const q = copy.quantity === '' ? 1 : (parseFloat(copy.quantity) || 1);
+        const amt = value === '' ? '' : (parseFloat(value) || 0);
+        copy.amount = amt;
+        if (amt !== '') copy.rate = q > 0 ? Number(((parseFloat(amt) || 0) / q).toFixed(2)) : (parseFloat(amt) || 0);
+      }
+
+      return copy;
+    });
+
+    const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const optTransportAmt = getTransportationCharges({ ...targetOpt, quotation_line_items: updatedLineItems });
+    const optTaxable = Math.max(0, newSubtotal - optTransportAmt);
+    const newGst = isTaxEnabled ? Math.round(optTaxable * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst;
+
+    const updatedOptions = rawOptions.map((opt, oIdx) => {
+      if (oIdx === optIdx) {
+        return {
+          ...opt,
+          quotation_line_items: updatedLineItems,
+          rounded_total: newSubtotal,
+          custom_rounded_total: newSubtotal,
+          grand_total: newGrandTotal
+        };
+      }
+      return opt;
+    });
+
+    if (optIdx === activeIndex) {
+      updateQuoteData({
+        options: updatedOptions,
+        quotation_line_items: updatedLineItems,
+        rounded_total: newSubtotal,
+        custom_rounded_total: newSubtotal,
+        gst_amount: newGst,
+        grand_total: newGrandTotal,
+        grand_total_with_tax: newGrandTotal
+      });
+    } else {
+      updateQuoteData({
+        options: updatedOptions
+      });
+    }
+  };
+
+  const handleCombinedDeleteLineItem = (optIdx, itemIdx) => {
+    if (!updateQuoteData || !rawOptions) return;
+    const targetOpt = rawOptions[optIdx];
+    const optData = combinedOptionsData[optIdx];
+    const currentItems = optData?.lineItems || [];
+    if (currentItems.length <= 1) return;
+
+    const updatedLineItems = currentItems.filter((_, i) => i !== itemIdx);
+    const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const optTransportAmt = getTransportationCharges({ ...targetOpt, quotation_line_items: updatedLineItems });
+    const optTaxable = Math.max(0, newSubtotal - optTransportAmt);
+    const newGst = isTaxEnabled ? Math.round(optTaxable * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst;
+
+    const updatedOptions = rawOptions.map((opt, oIdx) => {
+      if (oIdx === optIdx) {
+        return {
+          ...opt,
+          quotation_line_items: updatedLineItems,
+          rounded_total: newSubtotal,
+          custom_rounded_total: newSubtotal,
+          grand_total: newGrandTotal
+        };
+      }
+      return opt;
+    });
+
+    if (optIdx === activeIndex) {
+      updateQuoteData({
+        options: updatedOptions,
+        quotation_line_items: updatedLineItems,
+        rounded_total: newSubtotal,
+        custom_rounded_total: newSubtotal,
+        gst_amount: newGst,
+        grand_total: newGrandTotal
+      });
+    } else {
+      updateQuoteData({ options: updatedOptions });
+    }
+  };
+
   const defaultTerms = [
     "The above mentioned rate is exclusive of all taxes.",
     "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
@@ -104,99 +261,241 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
 
   const terms = Array.isArray(quoteData.terms) && quoteData.terms.length > 0
     ? quoteData.terms
-    : defaultTerms;
+    : (typeof quoteData.terms_conditions === 'string' && quoteData.terms_conditions.startsWith('[')
+        ? (() => { try { return JSON.parse(quoteData.terms_conditions); } catch(e) { return defaultTerms; } })()
+        : defaultTerms);
 
   const handleMetaChange = (field, value) => {
     if (!updateQuoteData) return;
     updateQuoteData({ [field]: value });
   };
 
-  const handleProductChange = (index, field, value) => {
+  const handleLineItemChange = (index, field, value) => {
     if (!updateQuoteData) return;
-    const updated = products.map((p, i) => {
-      if (i !== index) return p;
-      const copy = { ...p, [field]: value };
-      const q = parseFloat(field === 'quantity' ? value : (copy.quantity !== undefined ? copy.quantity : 1)) || 1;
-      
-      let r = copy.rate !== undefined && copy.rate !== null && copy.rate !== '' ? parseFloat(copy.rate) : 0;
-      let amt = copy.amount !== undefined && copy.amount !== null && copy.amount !== '' ? parseFloat(copy.amount) : 0;
+    const currentItems = displayLineItems;
+    if (!currentItems[index]) return;
 
-      if (field === 'amount') {
-        amt = parseFloat(value) || 0;
-        r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-        copy.rate = r;
-        copy.amount = amt;
+    const updatedLineItems = currentItems.map((it, i) => {
+      if (i !== index) return it;
+      const copy = { ...it, [field]: value };
+
+      if (field === 'quantity') {
+        const q = value === '' ? '' : (parseFloat(value) || 0);
+        const r = copy.rate === '' ? 0 : (parseFloat(copy.rate) || 0);
+        copy.quantity = q;
+        if (q !== '') {
+          copy.amount = Math.round((parseFloat(q) || 0) * r);
+        }
       } else if (field === 'rate') {
-        r = parseFloat(value) || 0;
-        amt = Math.round(q * r);
+        const q = copy.quantity === '' ? 1 : (parseFloat(copy.quantity) || 1);
+        const r = value === '' ? '' : (parseFloat(value) || 0);
         copy.rate = r;
+        if (r !== '') {
+          copy.amount = Math.round(q * (parseFloat(r) || 0));
+        }
+      } else if (field === 'amount') {
+        const q = copy.quantity === '' ? 1 : (parseFloat(copy.quantity) || 1);
+        const amt = value === '' ? '' : (parseFloat(value) || 0);
         copy.amount = amt;
-      } else if (field === 'quantity') {
-        amt = Math.round(q * r);
-        copy.amount = amt;
-      } else if (copy.amount !== undefined && !isNaN(parseFloat(copy.amount))) {
-        amt = parseFloat(copy.amount);
-      } else {
-        amt = Math.round(q * r);
+        if (amt !== '') {
+          copy.rate = q > 0 ? Number(((parseFloat(amt) || 0) / q).toFixed(2)) : (parseFloat(amt) || 0);
+        }
       }
 
-      copy.quantity = q;
-      copy.rounded_total = amt;
-      copy.custom_rounded_total = amt;
       return copy;
     });
 
-    const newSubtotal = updated.reduce((acc, p) => {
-      const { amount } = getProductCalculations(p);
-      return acc + amount;
-    }, 0);
+    const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: updatedLineItems });
+    const taxableVal = Math.max(0, newSubtotal - transportAmt);
+    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
 
-    const newGst = isTaxEnabled ? Math.round(newSubtotal * (gstPercent / 100)) : 0;
+    // Sync product title or specification with original product if this line item corresponds to it
+    let updatedProducts = products;
+    const editedLine = updatedLineItems[index];
+    if ((field === 'title' || field === 'specification' || field === 'show_specification') && editedLine && typeof editedLine.original_index === 'number' && products[editedLine.original_index] && !editedLine.is_frame_product) {
+      updatedProducts = products.map((p, pIdx) => pIdx === editedLine.original_index ? { ...p, [field]: value } : p);
+    }
+
+    const extraRootSync = {};
+    if (index === 0 && (field === 'specification' || field === 'show_specification')) {
+      extraRootSync[field] = value;
+    }
 
     updateQuoteData({
-      products: updated,
+      quotation_line_items: updatedLineItems,
+      products: updatedProducts,
+      ...extraRootSync,
       rounded_total: newSubtotal,
       custom_rounded_total: newSubtotal,
       gst_amount: newGst,
-      grand_total: newSubtotal + newGst + adjustmentsTotal,
-      grand_total_with_tax: newSubtotal + newGst + adjustmentsTotal
+      grand_total: newGrandTotal,
+      grand_total_with_tax: newGrandTotal
+    });
+  };
+
+  const handleAddSpecification = (index) => {
+    if (!updateQuoteData) return;
+    const currentItems = [...displayLineItems];
+    const targetItem = currentItems[index];
+    if (!targetItem) return;
+
+    const updatedLineItems = currentItems.map((it, i) =>
+      i === index ? { ...it, specification: it.specification || '', show_specification: true } : it
+    );
+
+    let updatedProducts = products;
+    if (typeof targetItem.original_index === 'number' && products[targetItem.original_index] && !targetItem.is_frame_product) {
+      updatedProducts = products.map((p, pIdx) =>
+        pIdx === targetItem.original_index ? { ...p, specification: p.specification || '', show_specification: true } : p
+      );
+    }
+
+    const extraRootSync = {};
+    if (index === 0) {
+      extraRootSync.specification = targetItem.specification || '';
+      extraRootSync.show_specification = true;
+    }
+
+    updateQuoteData({
+      quotation_line_items: updatedLineItems,
+      products: updatedProducts,
+      ...extraRootSync
+    });
+  };
+
+  const handleToggleShowSpecification = (index) => {
+    if (!updateQuoteData) return;
+    const currentItems = [...displayLineItems];
+    const targetItem = currentItems[index];
+    if (!targetItem) return;
+
+    const nextShow = targetItem.show_specification !== true;
+    const updatedLineItems = currentItems.map((it, i) =>
+      i === index ? { ...it, show_specification: nextShow } : it
+    );
+
+    let updatedProducts = products;
+    if (typeof targetItem.original_index === 'number' && products[targetItem.original_index] && !targetItem.is_frame_product) {
+      updatedProducts = products.map((p, pIdx) =>
+        pIdx === targetItem.original_index ? { ...p, show_specification: nextShow } : p
+      );
+    }
+
+    const extraRootSync = {};
+    if (index === 0) {
+      extraRootSync.show_specification = nextShow;
+    }
+
+    updateQuoteData({
+      quotation_line_items: updatedLineItems,
+      products: updatedProducts,
+      ...extraRootSync
+    });
+  };
+
+  const handleDeleteSpecification = (index) => {
+    if (!updateQuoteData) return;
+    const currentItems = [...displayLineItems];
+    const targetItem = currentItems[index];
+    if (!targetItem) return;
+
+    const updatedLineItems = currentItems.map((it, i) =>
+      i === index ? { ...it, specification: '', show_specification: false } : it
+    );
+
+    let updatedProducts = products;
+    if (typeof targetItem.original_index === 'number' && products[targetItem.original_index] && !targetItem.is_frame_product) {
+      updatedProducts = products.map((p, pIdx) =>
+        pIdx === targetItem.original_index ? { ...p, specification: '', show_specification: false } : p
+      );
+    }
+
+    const extraRootSync = {};
+    if (index === 0) {
+      extraRootSync.specification = '';
+      extraRootSync.show_specification = false;
+    }
+
+    updateQuoteData({
+      quotation_line_items: updatedLineItems,
+      products: updatedProducts,
+      ...extraRootSync
     });
   };
 
   const handleAddProduct = () => {
     if (!updateQuoteData) return;
-    const newProd = {
-      id: `prod_${Date.now()}`,
-      title: `PRODUCT ${products.length + 1}`,
+    const newItem = {
+      id: `custom_line_${Date.now()}`,
+      title: `PRODUCT ${displayLineItems.length + 1}`,
       specification: '',
+      show_specification: false,
       units: 'LS',
       quantity: 1,
       rate: 0,
-      amount: 0,
-      rounded_total: 0,
-      custom_rounded_total: 0,
-      material_items: [],
-      expenses: {}
+      amount: 0
     };
-    updateQuoteData({ products: [...products, newProd] });
-  };
-
-  const handleRemoveProduct = (index) => {
-    if (!updateQuoteData || products.length <= 1) return;
-    const updated = products.filter((_, i) => i !== index);
-    const newSubtotal = updated.reduce((acc, p) => {
-      const { amount } = getProductCalculations(p);
-      return acc + amount;
-    }, 0);
-    const newGst = isTaxEnabled ? Math.round(newSubtotal * (gstPercent / 100)) : 0;
+    const updatedLineItems = [...displayLineItems, newItem];
+    const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: updatedLineItems });
+    const taxableVal = Math.max(0, newSubtotal - transportAmt);
+    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
 
     updateQuoteData({
-      products: updated,
+      quotation_line_items: updatedLineItems,
       rounded_total: newSubtotal,
       custom_rounded_total: newSubtotal,
       gst_amount: newGst,
-      grand_total: newSubtotal + newGst + adjustmentsTotal,
-      grand_total_with_tax: newSubtotal + newGst + adjustmentsTotal
+      grand_total: newGrandTotal,
+      grand_total_with_tax: newGrandTotal
+    });
+  };
+
+  const handleRemoveProduct = (index) => {
+    if (!updateQuoteData || displayLineItems.length <= 1) return;
+    const updatedLineItems = displayLineItems.filter((_, i) => i !== index);
+    const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: updatedLineItems });
+    const taxableVal = Math.max(0, newSubtotal - transportAmt);
+    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
+
+    updateQuoteData({
+      quotation_line_items: updatedLineItems,
+      rounded_total: newSubtotal,
+      custom_rounded_total: newSubtotal,
+      gst_amount: newGst,
+      grand_total: newGrandTotal,
+      grand_total_with_tax: newGrandTotal
+    });
+  };
+
+  const handleResetLineItems = async () => {
+    const isConfirmed = await confirm({
+      title: 'Reset Quotation Table Items?',
+      message: 'This will reset all quotation table items back to the auto-calculated product estimations.',
+      confirmText: 'Reset Table',
+      cancelText: 'Cancel',
+      type: 'warning',
+      icon: 'warning'
+    });
+    if (!isConfirmed) return;
+    const base = getQuotationLineItems({ ...quoteData, quotation_line_items: undefined });
+    const newSubtotal = base.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: base });
+    const taxableVal = Math.max(0, newSubtotal - transportAmt);
+    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
+    updateQuoteData({
+      quotation_line_items: base,
+      rounded_total: newSubtotal,
+      custom_rounded_total: newSubtotal,
+      gst_amount: newGst,
+      grand_total: newGrandTotal,
+      grand_total_with_tax: newGrandTotal
     });
   };
 
@@ -204,18 +503,19 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     if (!updateQuoteData) return;
     const updated = [...terms];
     updated[index] = value;
-    updateQuoteData({ terms: updated });
+    updateQuoteData({ terms: updated, terms_conditions: JSON.stringify(updated) });
   };
 
   const handleAddTerm = () => {
     if (!updateQuoteData) return;
-    updateQuoteData({ terms: [...terms, "New condition / note..."] });
+    const updated = [...terms, "New condition / note..."];
+    updateQuoteData({ terms: updated, terms_conditions: JSON.stringify(updated) });
   };
 
   const handleRemoveTerm = (index) => {
     if (!updateQuoteData || terms.length <= 1) return;
     const updated = terms.filter((_, i) => i !== index);
-    updateQuoteData({ terms: updated });
+    updateQuoteData({ terms: updated, terms_conditions: JSON.stringify(updated) });
   };
 
   const handleRemoveTax = () => {
@@ -233,7 +533,9 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
   const handleAddTax = () => {
     if (!updateQuoteData) return;
     const pct = quoteData.gst_percent !== undefined && quoteData.gst_percent > 0 ? parseFloat(quoteData.gst_percent) : 18;
-    const newGstAmt = Math.round(overallRoundedTotal * (pct / 100));
+    const transportAmt = getTransportationCharges(quoteData);
+    const taxableVal = Math.max(0, overallRoundedTotal - transportAmt);
+    const newGstAmt = Math.round(taxableVal * (pct / 100));
     updateQuoteData({
       include_tax: true,
       tax_enabled: true,
@@ -249,7 +551,9 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     if (!updateQuoteData) return;
     const pct = parseFloat(newPercent) || 0;
     const isEnabled = pct > 0;
-    const newGstAmt = isEnabled ? Math.round(overallRoundedTotal * (pct / 100)) : 0;
+    const transportAmt = getTransportationCharges(quoteData);
+    const taxableVal = Math.max(0, overallRoundedTotal - transportAmt);
+    const newGstAmt = isEnabled ? Math.round(taxableVal * (pct / 100)) : 0;
     updateQuoteData({
       gst_percent: pct,
       gst_amount: newGstAmt,
@@ -279,11 +583,11 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     if (!updateQuoteData) return;
     const updated = customAdjustments.map((item, i) => {
       if (i !== index) return item;
-      return { ...item, [field]: value };
+      return { ...item, [field]: value, type: 'subtract' };
     });
     const newAdjTotal = updated.reduce((sum, adj) => {
       const amt = parseFloat(adj.amount) || 0;
-      return adj.type === 'subtract' ? sum - amt : sum + amt;
+      return sum - amt;
     }, 0);
     updateQuoteData({
       custom_adjustments: updated,
@@ -297,7 +601,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     const updated = customAdjustments.filter((_, i) => i !== index);
     const newAdjTotal = updated.reduce((sum, adj) => {
       const amt = parseFloat(adj.amount) || 0;
-      return adj.type === 'subtract' ? sum - amt : sum + amt;
+      return sum - amt;
     }, 0);
     updateQuoteData({
       custom_adjustments: updated,
@@ -306,8 +610,84 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     });
   };
 
+  const handleSetMsRateMode = (mode) => {
+    if (!updateQuoteData) return;
+    const updatedQuote = {
+      ...quoteData,
+      ms_rate_mode: mode,
+      quotation_line_items: null
+    };
+
+    if (Array.isArray(quoteData.options) && quoteData.options.length > 0) {
+      updatedQuote.options = quoteData.options.map(opt => ({
+        ...opt,
+        ms_rate_mode: mode,
+        quotation_line_items: null
+      }));
+    }
+
+    const freshLineItems = getQuotationLineItems(updatedQuote);
+    const newSubtotal = freshLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
+    const transportAmt = getTransportationCharges(updatedQuote);
+    const taxableVal = Math.max(0, newSubtotal - transportAmt);
+    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
+
+    updateQuoteData({
+      ...updatedQuote,
+      quotation_line_items: freshLineItems,
+      rounded_total: newSubtotal,
+      custom_rounded_total: newSubtotal,
+      gst_amount: newGst,
+      grand_total: newGrandTotal,
+      grand_total_with_tax: newGrandTotal
+    });
+  };
+
   return (
-    <div className="w-full flex justify-center font-['Plus_Jakarta_Sans',sans-serif]">
+    <div className="w-full flex flex-col items-center gap-3 font-['Plus_Jakarta_Sans',sans-serif]">
+      {/* On-screen quick M S Work rate mode dock (hidden in print & PDF export) */}
+      <div className="w-[800px] max-w-full flex flex-wrap items-center justify-between gap-2 p-2 px-3.5 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 shadow-sm no-print">
+        <div className="flex items-center gap-2">
+          <Layers className="w-4 h-4 text-amber-500" />
+          <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+            M S Work Rate Option:
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {quoteData.ms_rate_mode === 'combined'
+              ? 'Showing single combined product rate'
+              : 'Showing M S Work as separate item'}
+          </span>
+        </div>
+
+        <div className="inline-flex p-0.5 sm:p-1 rounded-2xl bg-slate-200/60 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/[0.08] shadow-inner">
+          <button
+            type="button"
+            onClick={() => handleSetMsRateMode('separate')}
+            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              (quoteData.ms_rate_mode !== 'combined')
+                ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] ring-1 ring-black/5 dark:ring-white/15 font-black'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+            }`}
+            title="Display M S Work as a separate line item with its own rate and amount"
+          >
+            <span>Separate M S Work Rate</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSetMsRateMode('combined')}
+            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              quoteData.ms_rate_mode === 'combined'
+                ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] ring-1 ring-black/5 dark:ring-white/15 font-black'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+            }`}
+            title="Display single combined rate including M S Work"
+          >
+            <span>Single Combined Rate</span>
+          </button>
+        </div>
+      </div>
+
       <div className="printable-area w-[800px] bg-white text-black p-5 space-y-3 font-['Plus_Jakarta_Sans',sans-serif]">
         
         {/* 1. HEADER BLOCK WITH TWO-COLOR VERTICAL STRIP (TOP BLACK, BOTTOM ORANGE) */}
@@ -326,8 +706,8 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
             <div className="text-right text-[10px] text-black leading-tight pr-1">
               <p className="font-bold text-black">Vengallor - Kolani Bypass Road, Manakkad P.O.</p>
               <p>Thodupuzha, Idukki District, Kerala Pin: 685608</p>
-              <p className="font-mono text-[9.5px]">📱+91 4862 225 915 📱 +91 9562 112 224</p>
-              <p className="font-mono text-[9.5px]">🌐www.interext.in ✉️ info@interext.in</p>
+              <p className="font-mono text-[9.5px]">Mob: +91 4862 225 915 | +91 9562 112 224</p>
+              <p className="font-mono text-[9.5px]">Web: www.interext.in | Email: info@interext.in</p>
             </div>
           </div>
 
@@ -356,7 +736,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                 {editMode ? (
                   <input
                     type="text"
-                    value={quoteData.document_title || 'QUOTATION'}
+                    value={quoteData.document_title !== undefined ? quoteData.document_title : 'QUOTATION'}
                     onChange={(e) => handleMetaChange('document_title', e.target.value)}
                     placeholder="DOCUMENT TITLE"
                     className="w-full bg-transparent text-black text-center font-black text-xs uppercase tracking-widest outline-none border-b border-dashed border-amber-600 focus:bg-white/80"
@@ -455,49 +835,304 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
           </div>
         </div>
 
-        {/* 4. MAIN SPECIFICATIONS TABLE LISTING ALL PRODUCTS */}
-        <div
-          className="pdf-avoid-break w-full border border-black overflow-hidden box-border"
-          style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
-        >
-          <table className="w-full text-left text-[10.5px] border-collapse">
+        {/* 4. MAIN SPECIFICATIONS SECTION: COMBINED STACKED OPTIONS OR SINGLE OPTION */}
+        {isCombinedMode ? (
+          <div className="w-full space-y-4">
+            {combinedOptionsData.map((optItem, optIdx) => (
+              <div
+                key={optItem.id || optIdx}
+                className="pdf-avoid-break w-full border border-black overflow-hidden box-border shadow-xs"
+                style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+              >
+                {/* Soft Salmon/Peach Option Header Bar (#FAD4C0) */}
+                <div
+                  className="w-full bg-[#FAD4C0] text-black text-center font-bold text-xs uppercase tracking-widest px-2 border-b border-black select-none"
+                  style={{
+                    height: '26px',
+                    lineHeight: '26px',
+                    verticalAlign: 'middle',
+                    textAlign: 'center'
+                  }}
+                >
+                  {optItem.title}
+                </div>
+
+                {/* Option Line Items Table */}
+                <table className="w-full text-left text-[10.5px] border-collapse table-fixed" style={{ tableLayout: 'fixed' }}>
+                  <thead>
+                    <tr className="bg-[#0F2C59] text-white font-bold text-[10px] uppercase border-b border-black">
+                      <th className="p-1.5 w-10 text-center border-r border-slate-600 align-middle" style={{ width: '40px', verticalAlign: 'middle' }}>Sl No</th>
+                      <th className="p-1.5 border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Description</th>
+                      <th className="p-1.5 w-14 text-center border-r border-slate-600 align-middle" style={{ width: '56px', verticalAlign: 'middle' }}>Units</th>
+                      <th className="p-1.5 w-16 text-center border-r border-slate-600 align-middle" style={{ width: '64px', verticalAlign: 'middle' }}>Quantity</th>
+                      <th className="p-1.5 w-24 text-right border-r border-slate-600 align-middle" style={{ width: '92px', verticalAlign: 'middle' }}>Rate (₹)</th>
+                      <th className="p-1.5 w-28 text-right align-middle" style={{ width: '108px', verticalAlign: 'middle' }}>Amount (₹)</th>
+                      {editMode && (
+                        <th className="p-1.5 w-8 text-center bg-slate-800 text-amber-300 align-middle no-print" style={{ width: '32px', verticalAlign: 'middle' }}>
+                          ✕
+                        </th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black text-black font-normal">
+                    {optItem.lineItems.map((prod, idx) => {
+                      const qty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+                      const rate = parseFloat(prod.rate !== undefined ? prod.rate : 0) || 0;
+                      const amount = parseFloat(prod.amount !== undefined ? prod.amount : (qty * rate)) || 0;
+
+                      return (
+                        <tr key={prod.id || idx}>
+                          <td className="p-2 text-center font-bold font-mono border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
+                            {idx + 1}
+                          </td>
+                          <td className="p-2 border-r border-black align-middle" style={{ verticalAlign: 'middle', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+                            {editMode ? (
+                              <div className="space-y-1.5 w-full">
+                                <input
+                                  type="text"
+                                  value={prod.title || ''}
+                                  onChange={(e) => handleCombinedLineItemChange(optIdx, idx, 'title', e.target.value)}
+                                  placeholder={`PRODUCT ${idx + 1}`}
+                                  className="w-full box-border px-1.5 py-0.5 font-bold text-xs uppercase text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                                />
+                                <textarea
+                                  value={prod.specification || ''}
+                                  onChange={(e) => handleCombinedLineItemChange(optIdx, idx, 'specification', e.target.value)}
+                                  placeholder="Specification / description..."
+                                  rows={2}
+                                  className="w-full min-w-0 box-border px-1.5 py-0.5 text-[10px] rounded outline-none resize-y font-normal bg-amber-50/70 border border-dashed border-amber-300 text-slate-800"
+                                />
+                              </div>
+                            ) : (
+                              <div className="space-y-0.5">
+                                <span className="font-bold text-xs uppercase text-black block tracking-tight">
+                                  {prod.title || `PRODUCT ${idx + 1}`}
+                                </span>
+                                {prod.show_specification !== false && prod.specification && (
+                                  <span className="text-[10px] text-slate-700 whitespace-pre-line leading-relaxed block font-medium">
+                                    {prod.specification}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2 text-center border-r border-black align-middle font-medium" style={{ verticalAlign: 'middle' }}>
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={prod.units || 'LS'}
+                                onChange={(e) => handleCombinedLineItemChange(optIdx, idx, 'units', e.target.value)}
+                                className="w-full text-center px-1 py-0.5 text-[10px] uppercase font-bold bg-amber-50 border border-amber-300 rounded"
+                              />
+                            ) : (
+                              prod.units || 'LS'
+                            )}
+                          </td>
+                          <td className="p-2 text-center border-r border-black align-middle font-medium" style={{ verticalAlign: 'middle' }}>
+                            {editMode ? (
+                              <input
+                                type="number"
+                                value={prod.quantity !== undefined ? prod.quantity : 1}
+                                onChange={(e) => handleCombinedLineItemChange(optIdx, idx, 'quantity', e.target.value)}
+                                className="w-full text-center px-1 py-0.5 text-[10px] font-bold bg-amber-50 border border-amber-300 rounded"
+                              />
+                            ) : (
+                              qty
+                            )}
+                          </td>
+                          <td className="p-2 text-right border-r border-black align-middle font-mono font-medium" style={{ verticalAlign: 'middle' }}>
+                            {editMode ? (
+                              <input
+                                type="number"
+                                value={prod.rate !== undefined ? prod.rate : ''}
+                                onChange={(e) => handleCombinedLineItemChange(optIdx, idx, 'rate', e.target.value)}
+                                className="w-full text-right px-1 py-0.5 text-[10px] font-bold bg-amber-50 border border-amber-300 rounded"
+                              />
+                            ) : (
+                              rate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            )}
+                          </td>
+                          <td className="p-2 text-right align-middle font-mono font-bold text-black" style={{ verticalAlign: 'middle' }}>
+                            {editMode ? (
+                              <input
+                                type="number"
+                                value={prod.amount !== undefined ? prod.amount : ''}
+                                onChange={(e) => handleCombinedLineItemChange(optIdx, idx, 'amount', e.target.value)}
+                                className="w-full text-right px-1 py-0.5 text-[10px] font-bold bg-amber-50 border border-amber-300 rounded"
+                              />
+                            ) : (
+                              amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            )}
+                          </td>
+                          {editMode && (
+                            <td className="p-1 text-center align-middle no-print">
+                              <button
+                                type="button"
+                                onClick={() => handleCombinedDeleteLineItem(optIdx, idx)}
+                                className="text-rose-500 hover:text-rose-700 p-1"
+                                title="Delete item"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="divide-y divide-black text-black">
+                    {/* TOTAL AMOUNT */}
+                    {showSubtotal && (
+                      <tr className="border-t border-black bg-[#F8FAFC]">
+                        <td colSpan={5} className="p-1.5 text-left font-bold text-black text-[10.5px] border-r border-black uppercase tracking-wider">
+                          TOTAL AMOUNT
+                        </td>
+                        <td className="p-1.5 text-right font-mono font-bold text-black text-[10.5px]">
+                          ₹{optItem.subtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                        {editMode && <td className="p-0 no-print" />}
+                      </tr>
+                    )}
+
+                    {/* ADD 18% GST */}
+                    {optItem.isTaxEnabled && (
+                      <tr className="border-t border-black bg-[#F8FAFC]">
+                        <td colSpan={5} className="p-1.5 text-left font-bold text-slate-700 text-[10px] border-r border-black uppercase tracking-wider">
+                          {taxPrefix} {gstPercent}% {taxLabel}
+                        </td>
+                        <td className="p-1.5 text-right font-mono font-bold text-slate-700 text-[10.5px]">
+                          ₹{optItem.gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                        {editMode && <td className="p-0 no-print" />}
+                      </tr>
+                    )}
+
+                    {/* TOTAL AMOUNT (INCLUDING TAX) PURPLE BAR */}
+                    <tr className="bg-[#6B21A8] text-white font-bold border-t border-black">
+                      <td colSpan={5} className="p-1.5 text-left text-white text-[10.5px] border-r border-black uppercase tracking-wider font-extrabold">
+                        TOTAL AMOUNT (INCLUDING TAX)
+                      </td>
+                      <td className="p-1.5 text-right font-mono text-white text-xs font-black">
+                        ₹{optItem.totalWithGst.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </td>
+                      {editMode && <td className="p-0 no-print" />}
+                    </tr>
+
+                    {/* TOTAL AMOUNT IN WORDS BANNER */}
+                    <tr className="bg-[#FAF5FF] border-t border-black">
+                      <td colSpan={editMode ? 7 : 6} className="p-1.5 text-left text-[9.5px] font-bold italic text-[#3B0764]">
+                        <span className="font-extrabold uppercase mr-1 not-italic">TOTAL AMOUNT IN WORDS:</span>
+                        <span>{optItem.amountInWords}</span>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            className="pdf-avoid-break w-full border border-black overflow-hidden box-border"
+            style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}
+          >
+          <table className="w-full text-left text-[10.5px] border-collapse table-fixed" style={{ tableLayout: 'fixed' }}>
             <thead>
               <tr className="bg-[#0F2C59] text-white font-bold text-[10px] uppercase border-b border-black">
-                <th className="p-1.5 w-10 text-center border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Sl No</th>
+                <th className="p-1.5 w-10 text-center border-r border-slate-600 align-middle" style={{ width: '40px', verticalAlign: 'middle' }}>Sl No</th>
                 <th className="p-1.5 border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Description</th>
-                <th className="p-1.5 w-14 text-center border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Units</th>
-                <th className="p-1.5 w-16 text-center border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Quantity</th>
-                <th className="p-1.5 w-24 text-right border-r border-slate-600 align-middle" style={{ verticalAlign: 'middle' }}>Rate (₹)</th>
-                <th className="p-1.5 w-28 text-right align-middle" style={{ verticalAlign: 'middle' }}>Amount (₹)</th>
+                <th className="p-1.5 w-14 text-center border-r border-slate-600 align-middle" style={{ width: '56px', verticalAlign: 'middle' }}>Units</th>
+                <th className="p-1.5 w-16 text-center border-r border-slate-600 align-middle" style={{ width: '64px', verticalAlign: 'middle' }}>Quantity</th>
+                <th className="p-1.5 w-24 text-right border-r border-slate-600 align-middle" style={{ width: '92px', verticalAlign: 'middle' }}>Rate (₹)</th>
+                <th className="p-1.5 w-28 text-right align-middle" style={{ width: '108px', verticalAlign: 'middle' }}>Amount (₹)</th>
                 {editMode && (
-                  <th className="p-1.5 w-8 text-center bg-slate-800 text-amber-300 align-middle no-print" style={{ verticalAlign: 'middle' }}>
+                  <th className="p-1.5 w-8 text-center bg-slate-800 text-amber-300 align-middle no-print" style={{ width: '32px', verticalAlign: 'middle' }}>
                     ✕
                   </th>
                 )}
               </tr>
             </thead>
             <tbody className="divide-y divide-black text-black font-normal">
-              {products.map((prod, idx) => {
-                const { qty, rate, amount } = getProductCalculations(prod);
+              {displayLineItems.map((prod, idx) => {
+                const qty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+                const rate = parseFloat(prod.rate !== undefined ? prod.rate : 0) || 0;
+                const amount = parseFloat(prod.amount !== undefined ? prod.amount : (qty * rate)) || 0;
 
                 return (
                   <tr key={prod.id || idx}>
                     <td className="p-2 text-center font-bold font-mono border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
                       {idx + 1}
                     </td>
-                    <td className="p-2 border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
+                    <td className="p-2 border-r border-black align-middle" style={{ verticalAlign: 'middle', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
                       {editMode ? (
-                        <input
-                          type="text"
-                          value={prod.title || ''}
-                          onChange={(e) => handleProductChange(idx, 'title', e.target.value)}
-                          placeholder={`PRODUCT ${idx + 1}`}
-                          className="w-full px-1.5 py-0.5 font-bold text-xs uppercase text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                        />
+                        <div className="space-y-1.5 w-full">
+                          <input
+                            type="text"
+                            value={prod.title || ''}
+                            onChange={(e) => handleLineItemChange(idx, 'title', e.target.value)}
+                            placeholder={`PRODUCT ${idx + 1}`}
+                            className="w-full box-border px-1.5 py-0.5 font-bold text-xs uppercase text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                          />
+                          {(prod.show_specification === true || (prod.specification !== undefined && prod.specification !== null && prod.specification !== '')) ? (
+                            <div className="space-y-1 w-full">
+                              <div className={`flex items-start gap-1 w-full p-1 rounded border border-dashed transition-all ${prod.show_specification === true ? 'bg-amber-50/70 border-amber-300' : 'bg-slate-100/90 border-slate-300 opacity-80'}`}>
+                                <textarea
+                                  value={prod.specification || ''}
+                                  onChange={(e) => handleLineItemChange(idx, 'specification', e.target.value)}
+                                  placeholder="Enter specification / sub-description..."
+                                  rows={2}
+                                  autoFocus={prod.show_specification === true && !prod.specification}
+                                  className={`w-full min-w-0 box-border px-1.5 py-0.5 text-[10.5px] rounded outline-none resize-y font-normal bg-transparent ${prod.show_specification === true ? 'text-slate-800' : 'text-slate-500 italic'}`}
+                                  style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}
+                                />
+                                <div className="flex flex-col items-center gap-1 shrink-0 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleShowSpecification(idx)}
+                                    title={prod.show_specification === true ? "Hide specification from client quotation view & exports" : "Show specification on client quotation view & exports"}
+                                    className={`p-1 rounded transition-colors ${prod.show_specification === true ? 'text-amber-600 hover:text-amber-800 hover:bg-amber-50' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-200'}`}
+                                  >
+                                    {prod.show_specification === true ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteSpecification(idx)}
+                                    title="Delete specification"
+                                    className="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              {prod.show_specification !== true && (
+                                <p className="text-[9px] text-slate-400 italic pl-1 flex items-center gap-1">
+                                  <EyeOff className="w-2.5 h-2.5" /> Hidden from Client Quotation View & Exports
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => handleAddSpecification(idx)}
+                                className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600 dark:text-amber-400 hover:text-amber-700 hover:underline py-0.5 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3 text-amber-500" />
+                                Add Specification
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       ) : (
-                        <p className="font-bold text-xs uppercase text-black tracking-wide">
-                          {prod.title || `PRODUCT ${idx + 1}`}
-                        </p>
+                        <div className="w-full" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+                          <p className="font-bold text-xs uppercase text-black tracking-wide leading-normal break-words whitespace-normal" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere', lineHeight: 1.4 }}>
+                            {prod.title || `PRODUCT ${idx + 1}`}
+                          </p>
+                          {prod.specification && prod.specification.trim() && prod.show_specification === true ? (
+                            <p className="mt-1 text-[10px] text-slate-700 font-normal leading-relaxed whitespace-pre-line break-words" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+                              {prod.specification.trim()}
+                            </p>
+                          ) : null}
+                        </div>
                       )}
                     </td>
                     <td className="p-2 text-center font-bold border-r border-black align-middle" style={{ verticalAlign: 'middle' }}>
@@ -505,7 +1140,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         <input
                           type="text"
                           value={prod.units || 'LS'}
-                          onChange={(e) => handleProductChange(idx, 'units', e.target.value)}
+                          onChange={(e) => handleLineItemChange(idx, 'units', e.target.value)}
                           className="w-12 text-center px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs"
                         />
                       ) : (
@@ -517,8 +1152,8 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         <input
                           type="number"
                           step="any"
-                          value={qty}
-                          onChange={(e) => handleProductChange(idx, 'quantity', e.target.value)}
+                          value={prod.quantity !== undefined && prod.quantity !== null ? prod.quantity : ''}
+                          onChange={(e) => handleLineItemChange(idx, 'quantity', e.target.value)}
                           className="w-14 text-center px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs font-mono"
                         />
                       ) : (
@@ -530,8 +1165,8 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         <input
                           type="number"
                           step="any"
-                          value={rate}
-                          onChange={(e) => handleProductChange(idx, 'rate', e.target.value)}
+                          value={prod.rate !== undefined && prod.rate !== null ? prod.rate : ''}
+                          onChange={(e) => handleLineItemChange(idx, 'rate', e.target.value)}
                           className="w-20 text-right px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs font-mono"
                         />
                       ) : (
@@ -543,8 +1178,8 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         <input
                           type="number"
                           step="any"
-                          value={amount}
-                          onChange={(e) => handleProductChange(idx, 'amount', e.target.value)}
+                          value={prod.amount !== undefined && prod.amount !== null ? prod.amount : ''}
+                          onChange={(e) => handleLineItemChange(idx, 'amount', e.target.value)}
                           className="w-24 text-right px-1 py-0.5 font-bold text-black bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-xs font-mono"
                         />
                       ) : (
@@ -556,7 +1191,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         <button
                           type="button"
                           onClick={() => handleRemoveProduct(idx)}
-                          disabled={products.length <= 1}
+                          disabled={displayLineItems.length <= 1}
                           className="text-rose-500 hover:text-rose-700 disabled:opacity-30 p-1 rounded"
                           title="Delete line item"
                         >
@@ -571,14 +1206,25 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
               {editMode && (
                 <tr className="bg-amber-50/50 no-print">
                   <td colSpan={7} className="p-1.5 text-left">
-                    <button
-                      type="button"
-                      onClick={handleAddProduct}
-                      className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Product Line Item</span>
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={handleAddProduct}
+                        className="px-2.5 py-1 rounded bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Add Product Line Item</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetLineItems}
+                        className="px-2.5 py-1 rounded bg-slate-600 hover:bg-slate-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs transition ml-auto cursor-pointer"
+                        title="Reset items to default calculated values from Designer & Manager steps"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset to Calculated BOQ</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               )}
@@ -620,7 +1266,9 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                           value={overallRoundedTotal}
                           onChange={(e) => {
                             const val = parseFloat(e.target.value) || 0;
-                            const newGst = isTaxEnabled ? Math.round(val * (gstPercent / 100)) : 0;
+                            const transportAmt = getTransportationCharges(quoteData);
+                            const taxableVal = Math.max(0, val - transportAmt);
+                            const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
                             updateQuoteData({
                               custom_rounded_total: val,
                               rounded_total: val,
@@ -741,7 +1389,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                 </tr>
               )}
 
-              {/* 5B-2. CUSTOM ADJUSTMENTS (DISCOUNTS / EXTRA CHARGES) */}
+              {/* 5B-2. DISCOUNT ROWS (SPECIAL DISCOUNT / ROUND OFF) */}
               {customAdjustments.map((adj, adjIdx) => (
                 <tr
                   key={adj.id || adjIdx}
@@ -757,23 +1405,15 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <input
                           type="text"
-                          value={adj.label || ''}
+                          value={adj.label !== undefined ? adj.label : 'Special Discount'}
                           onChange={(e) => handleUpdateAdjustment(adjIdx, 'label', e.target.value)}
-                          placeholder="e.g. Special Discount, Freight"
+                          placeholder="Special Discount"
                           className="w-48 px-1.5 py-0.5 font-bold text-xs bg-amber-50 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-slate-900"
                         />
-                        <select
-                          value={adj.type || 'subtract'}
-                          onChange={(e) => handleUpdateAdjustment(adjIdx, 'type', e.target.value)}
-                          className="px-1.5 py-0.5 text-xs font-bold bg-white border border-slate-300 rounded outline-none"
-                        >
-                          <option value="subtract">(-) Deduct / Discount</option>
-                          <option value="add">(+) Add Charge</option>
-                        </select>
                       </div>
                     ) : (
                       <span className="font-bold text-slate-700 text-[10.5px] tracking-wide">
-                        {adj.label} {adj.type === 'subtract' ? '(Discount)' : '(Extra Charge)'}
+                        {adj.label || 'Special Discount'}
                       </span>
                     )}
                   </td>
@@ -783,7 +1423,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                   >
                     {editMode ? (
                       <div className="flex items-center justify-end gap-1 font-mono font-bold text-xs">
-                        <span>{adj.type === 'subtract' ? '- ₹' : '+ ₹'}</span>
+                        <span>- ₹</span>
                         <input
                           type="number"
                           step="any"
@@ -793,7 +1433,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         />
                       </div>
                     ) : (
-                      `${adj.type === 'subtract' ? '-' : '+'}₹${(parseFloat(adj.amount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      `-₹${(parseFloat(adj.amount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                     )}
                   </td>
                   {editMode && (
@@ -802,7 +1442,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         type="button"
                         onClick={() => handleRemoveAdjustment(adjIdx)}
                         className="text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50 transition"
-                        title="Remove adjustment"
+                        title="Remove discount"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -846,7 +1486,21 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         value={totalWithGst}
                         onChange={(e) => {
                           const val = parseFloat(e.target.value) || 0;
+                          const baseWithTax = overallRoundedTotal + gstAmount;
+                          const diff = val - baseWithTax;
+                          let adjs = [...customAdjustments];
+                          const adjIdx = adjs.findIndex(a => a.label?.toLowerCase().includes('round off') || a.label?.toLowerCase().includes('adjustment'));
+                          if (diff !== 0) {
+                            if (adjIdx >= 0) {
+                              adjs[adjIdx] = { ...adjs[adjIdx], amount: Math.abs(diff), type: diff < 0 ? 'subtract' : 'add' };
+                            } else {
+                              adjs.push({ id: `adj_${Date.now()}`, label: 'Round Off / Adjustment', amount: Math.abs(diff), type: diff < 0 ? 'subtract' : 'add' });
+                            }
+                          } else if (adjIdx >= 0) {
+                            adjs = adjs.filter((_, i) => i !== adjIdx);
+                          }
                           updateQuoteData({
+                            custom_adjustments: adjs,
                             grand_total: val,
                             grand_total_with_tax: val
                           });
@@ -886,14 +1540,26 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                       </span>
                     )}
                     {editMode ? (
-                      <input
-                        type="text"
-                        value={quoteData.amount_in_words !== undefined ? quoteData.amount_in_words : autoAmountInWords}
-                        onChange={(e) => updateQuoteData({ amount_in_words: e.target.value })}
-                        placeholder="e.g. Indian Rupees ... Only"
-                        style={{ wordSpacing: '2px' }}
-                        className="flex-1 min-w-[280px] px-2 py-0.5 font-semibold italic text-xs bg-amber-50/90 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-purple-950"
-                      />
+                      <div className="flex-1 flex items-center gap-1.5 min-w-[280px]">
+                        <input
+                          type="text"
+                          value={quoteData.amount_in_words !== undefined ? quoteData.amount_in_words : autoAmountInWords}
+                          onChange={(e) => updateQuoteData({ amount_in_words: e.target.value })}
+                          placeholder="e.g. Indian Rupees ... Only"
+                          style={{ wordSpacing: '2px' }}
+                          className="flex-1 px-2 py-0.5 font-semibold italic text-xs bg-amber-50/90 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-purple-950"
+                        />
+                        {quoteData.amount_in_words && quoteData.amount_in_words !== autoAmountInWords && (
+                          <button
+                            type="button"
+                            onClick={() => updateQuoteData({ amount_in_words: undefined })}
+                            title="Reset to automatic words calculation"
+                            className="px-1.5 py-0.5 bg-purple-200 hover:bg-purple-300 text-purple-950 text-[10px] font-bold rounded cursor-pointer"
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <span
                         className="font-semibold italic text-slate-800 text-[11px] tracking-normal leading-tight"
@@ -915,7 +1581,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         <button
                           type="button"
                           onClick={handleAddTax}
-                          className="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                          className="px-2.5 py-1 rounded bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shadow-xs transition"
                         >
                           <Plus className="w-3 h-3" />
                           <span>Add Tax / GST Row</span>
@@ -934,10 +1600,10 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                       <button
                         type="button"
                         onClick={handleAddAdjustment}
-                        className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-xs transition"
+                        className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-[10px] font-black inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
-                        <span>Add Discount / Extra Charge</span>
+                        <span>Add Discount</span>
                       </button>
                     </div>
                   </td>
@@ -946,6 +1612,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
             </tfoot>
           </table>
         </div>
+        )}
 
         {/* 6. LIGHT BLUE TERMS & CONDITIONS BOX */}
         <div
@@ -1016,7 +1683,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                 <button
                   type="button"
                   onClick={handleAddTerm}
-                  className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold inline-flex items-center gap-1"
+                  className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-[9px] font-black inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
                 >
                   <Plus className="w-2.5 h-2.5" />
                   <span>Add Term / Condition</span>
@@ -1026,70 +1693,146 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
           </div>
         </div>
 
-        {/* 7. VISUAL DESIGN PROOFS FOR ALL PRODUCTS (STRICTLY 2-COLUMN GRID) */}
-        {products.some(p => p.images?.signage || p.mockup_image) && (
-          <div
-            className="pt-1 space-y-2 pdf-proofs-section"
-            style={{ pageBreakInside: 'auto', breakInside: 'auto' }}
-          >
-            <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-              <tbody>
-                <tr>
-                  <td
-                    className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider"
-                    style={{
-                      height: '22px',
-                      lineHeight: '22px',
-                      verticalAlign: 'middle',
-                      padding: '0px',
-                      margin: '0px',
-                      textAlign: 'center'
-                    }}
-                  >
-                    VISUAL DESIGN PROOFS
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            
-            {/* STRICT 2-COLUMN GRID AS REQUESTED WITH ENLARGED SQUARE-LIKE FRAMES */}
-            <div className={`grid gap-3 ${products.filter(p => p.images?.signage || p.mockup_image).length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-              {products.map((prod, pIdx) => {
-                const img = prod.images?.signage || prod.mockup_image;
-                if (!img) return null;
-                return (
-                  <div
-                    key={prod.id || pIdx}
-                    className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
-                    style={{
-                      pageBreakInside: 'avoid',
-                      breakInside: 'avoid',
-                      minHeight: '260px'
-                    }}
-                  >
-                    <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2 truncate">
-                      Item {pIdx + 1}: {prod.title || `Product ${pIdx + 1}`}
-                    </div>
-                    {/* Square-like frame container */}
-                    <div
-                      className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden"
-                      style={{ minHeight: '210px', height: '210px' }}
+        {/* 7. VISUAL DESIGN PROOFS (EXACT 2-COLUMN SIDE-BY-SIDE MATCHING PDF / EXCEL) */}
+        {isCombinedMode ? (
+          combinedOptionsData.some(o => !!o.mockupImage) && (
+            <div
+              className="pt-1 space-y-2 pdf-proofs-section"
+              style={{ pageBreakInside: 'auto', breakInside: 'auto' }}
+            >
+              <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                <tbody>
+                  <tr>
+                    <td
+                      className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider"
+                      style={{
+                        height: '22px',
+                        lineHeight: '22px',
+                        verticalAlign: 'middle',
+                        padding: '0px',
+                        margin: '0px',
+                        textAlign: 'center'
+                      }}
                     >
-                      <img
-                        src={img}
-                        alt={prod.title || 'Design Proof'}
-                        className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm"
-                        style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }}
-                      />
+                      VISUAL DESIGN PROOFS
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {/* STRICT 2-COLUMN SIDE-BY-SIDE GRID FOR COMBINED OPTIONS */}
+              <div className={`grid gap-3 ${combinedOptionsData.filter(o => !!o.mockupImage).length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {combinedOptionsData.map((optItem, oIdx) => {
+                  const img = optItem.mockupImage;
+                  if (!img) return null;
+                  return (
+                    <div
+                      key={optItem.id || oIdx}
+                      className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
+                      style={{
+                        pageBreakInside: 'avoid',
+                        breakInside: 'avoid',
+                        minHeight: '260px'
+                      }}
+                    >
+                      <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2 truncate">
+                        {optItem.proofLabel}
+                      </div>
+                      <div
+                        className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden"
+                        style={{ minHeight: '210px', height: '210px' }}
+                      >
+                        <img
+                          src={img}
+                          alt={optItem.proofLabel || 'Design Proof'}
+                          className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm"
+                          style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )
+        ) : (
+          products.some(p => !isAcpWorkCategory(p.category || quoteData.category) && (p.images?.signage || p.mockup_image)) && (
+            <div
+              className="pt-1 space-y-2 pdf-proofs-section"
+              style={{ pageBreakInside: 'auto', breakInside: 'auto' }}
+            >
+              <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                <tbody>
+                  <tr>
+                    <td
+                      className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider"
+                      style={{
+                        height: '22px',
+                        lineHeight: '22px',
+                        verticalAlign: 'middle',
+                        padding: '0px',
+                        margin: '0px',
+                        textAlign: 'center'
+                      }}
+                    >
+                      VISUAL DESIGN PROOFS
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className={`grid gap-3 ${products.filter(p => p.images?.signage || p.mockup_image).length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {products.map((prod, pIdx) => {
+                  const img = prod.images?.signage || prod.mockup_image;
+                  if (!img || isAcpWorkCategory(prod.category || quoteData.category)) return null;
+                  const matchingLine = displayLineItems.find((l, lIdx) => l.original_index === pIdx || (l.id && l.id === prod.id) || lIdx === pIdx);
+                  const displayTitle = matchingLine?.title || prod.title || `Product ${pIdx + 1}`;
+                  return (
+                    <div
+                      key={prod.id || pIdx}
+                      className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
+                      style={{
+                        pageBreakInside: 'avoid',
+                        breakInside: 'avoid',
+                        minHeight: '260px'
+                      }}
+                    >
+                      <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2 truncate">
+                        Item {pIdx + 1}: {displayTitle}
+                      </div>
+                      <div
+                        className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden cursor-zoom-in group"
+                        style={{ minHeight: '210px', height: '210px' }}
+                        title="Click to preview & zoom in high resolution"
+                        onClick={() => setPreviewImage({ isOpen: true, url: img, title: displayTitle })}
+                      >
+                        <img
+                          src={img}
+                          alt={displayTitle || 'Design Proof'}
+                          className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm group-hover:scale-105 transition-transform duration-200"
+                          style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )
         )}
 
       </div>
+
+      {/* High-Resolution Fullscreen Image Preview & Zoom Modal */}
+      {previewImage?.isOpen && (
+        <ImagePreviewModal
+          isOpen={previewImage.isOpen}
+          onClose={() => setPreviewImage(null)}
+          images={[{ url: previewImage.url, title: previewImage.title }]}
+          initialIndex={0}
+          productTitle={previewImage.title}
+        />
+      )}
     </div>
   );
 }

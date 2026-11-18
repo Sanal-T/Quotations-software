@@ -1,9 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box, Sliders, Copy, Eye, Tag, ChevronDown, Settings, RotateCcw, RotateCw } from 'lucide-react';
+import { 
+  Database, Plus, Search, Trash2, Edit3, Check, ArrowLeft, RefreshCw, Layers, Zap, Upload, 
+  CheckCircle2, AlertCircle, X, TrendingUp, TrendingDown, History, BarChart3, ArrowUpRight, 
+  ArrowDownRight, Activity, Sparkles, Grid, FileSpreadsheet, Box, Sliders, Copy, Eye, Tag, 
+  ChevronDown, Settings, RotateCcw, RotateCw, Download, CheckSquare, Square, Filter, 
+  ArrowUpDown, ChevronLeft, ChevronRight, Info, ExternalLink, FileText
+} from 'lucide-react';
 import axios from 'axios';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { normalizeUnit, STANDARD_UNITS } from '../utils/unitUtils';
+import { normalizeUnit, STANDARD_UNITS, is8x4SheetItem } from '../utils/unitUtils';
 
 export default function MaterialsPage({ onUpdateUndoState }) {
   const navigate = useNavigate();
@@ -78,12 +84,108 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [customLoading, setCustomLoading] = useState(false);
   const [editingCustomName, setEditingCustomName] = useState(null);
   const [customEditRate, setCustomEditRate] = useState('');
+  const [editingCustomUnitName, setEditingCustomUnitName] = useState(null);
+  const [customEditUnitValue, setCustomEditUnitValue] = useState('SQFT');
   const [customSelectedUnit, setCustomSelectedUnit] = useState('ALL');
   const [customSearchQuery, setCustomSearchQuery] = useState('');
   const [customFilterMaster, setCustomFilterMaster] = useState('ALL'); // 'ALL' | 'IN_MASTER' | 'NOT_IN_MASTER'
+  const [customUsageFilter, setCustomUsageFilter] = useState('ALL'); // 'ALL' | 'HIGH' | 'MODERATE' | 'UNUSED'
+  const [customSortBy, setCustomSortBy] = useState('PRESETS_DESC'); // 'PRESETS_DESC' | 'PRESETS_ASC' | 'NAME_ASC' | 'NAME_DESC' | 'RATE_DESC' | 'RATE_ASC'
+  const [customPage, setCustomPage] = useState(1);
+  const [customPerPage, setCustomPerPage] = useState(25); // 25 | 50 | 100 | 'ALL'
+  const [selectedCustomNames, setSelectedCustomNames] = useState([]);
+  const [deleteCustomModal, setDeleteCustomModal] = useState({ isOpen: false, item: null, isBulk: false, bulkItems: [] });
+  const [inspectPresetsModal, setInspectPresetsModal] = useState({ isOpen: false, material: null });
   const [expandedPresetsName, setExpandedPresetsName] = useState(null);
   const [customActionMsg, setCustomActionMsg] = useState('');
   const [inlineCustomForm, setInlineCustomForm] = useState({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
+
+  // Global Professional Confirmation Modal State (replaces browser window.confirm)
+  const [confirmModal, setConfirmModal] = useState({
+    isOpen: false,
+    title: '',
+    message: '',
+    subMessage: '',
+    confirmText: 'Confirm',
+    cancelText: 'Cancel',
+    variant: 'danger', // 'danger' | 'warning' | 'amber' | 'primary' | 'teal'
+    icon: 'alert', // 'alert' | 'trash' | 'sparkles' | 'info'
+    onConfirm: null
+  });
+
+  const openConfirmDialog = ({
+    title,
+    message,
+    subMessage = '',
+    confirmText = 'Confirm',
+    cancelText = 'Cancel',
+    variant = 'danger',
+    icon = 'alert',
+    onConfirm
+  }) => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      message,
+      subMessage,
+      confirmText,
+      cancelText,
+      variant,
+      icon,
+      onConfirm
+    });
+  };
+
+  const closeConfirmDialog = () => {
+    setConfirmModal(prev => ({ ...prev, isOpen: false, onConfirm: null }));
+  };
+
+  // Global Professional Toast Notification State (replaces browser alert)
+  const [toastNotification, setToastNotification] = useState({
+    show: false,
+    message: '',
+    type: 'success' // 'success' | 'error' | 'info'
+  });
+
+  const showToast = (message, type = 'success') => {
+    setToastNotification({ show: true, message, type });
+  };
+
+  useEffect(() => {
+    if (toastNotification.show) {
+      const timer = setTimeout(() => {
+        setToastNotification(prev => ({ ...prev, show: false }));
+      }, 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [toastNotification.show]);
+
+  // Global Keydown Listener for Modal Accessibility (Escape closes, Enter confirms)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (confirmModal.isOpen) {
+          e.preventDefault();
+          closeConfirmDialog();
+        } else if (deleteCustomModal.isOpen) {
+          e.preventDefault();
+          setDeleteCustomModal({ isOpen: false, item: null, isBulk: false, bulkItems: [] });
+        } else if (inspectPresetsModal.isOpen) {
+          e.preventDefault();
+          setInspectPresetsModal({ isOpen: false, material: null });
+        }
+      } else if (e.key === 'Enter' && confirmModal.isOpen) {
+        if (document.activeElement?.tagName !== 'BUTTON' || document.activeElement?.type === 'submit') {
+          e.preventDefault();
+          const cb = confirmModal.onConfirm;
+          closeConfirmDialog();
+          if (typeof cb === 'function') cb();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmModal, deleteCustomModal, inspectPresetsModal]);
 
   // Structure & Frame Materials State (Square Pipes & Frame Profiles)
   const [structureMaterials, setStructureMaterials] = useState([]);
@@ -398,24 +500,25 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       const res = await axios.post('/api/custom-dropdowns', duplicateData);
       setPast(prev => [...prev, { type: 'DUPLICATE_DROPDOWN', item: res.data || duplicateData, createdId: res.data?.id }]);
       setFuture([]);
-      setDropdownActionMsg(`✅ Duplicated "${d.name}".`);
+      showToast(`Duplicated "${d.name}".`, 'success');
+      setDropdownActionMsg(`Duplicated "${d.name}".`);
       fetchCustomDropdowns();
       setTimeout(() => setDropdownActionMsg(''), 5000);
     } catch (err) {
       console.error('Duplicate dropdown error:', err);
-      alert(err.response?.data?.error || 'Failed to duplicate dropdown.');
+      showToast(err.response?.data?.error || 'Failed to duplicate dropdown.', 'error');
     }
   };
 
   const handleSaveDropdown = async (e) => {
     e.preventDefault();
     if (!dropdownForm.name.trim()) {
-      alert('Dropdown Name is required.');
+      showToast('Dropdown Name is required.', 'error');
       return;
     }
     const validOptions = (dropdownForm.options || []).filter(o => o.name && o.name.trim());
     if (validOptions.length === 0) {
-      alert('Please add at least one option with an item name.');
+      showToast('Please add at least one option with an item name.', 'error');
       return;
     }
 
@@ -447,19 +550,21 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         const res = await axios.put(`/api/custom-dropdowns/${editingDropdownId}`, payload);
         setPast(prev => [...prev, { type: 'EDIT_DROPDOWN', id: editingDropdownId, oldDropdown: oldD, newDropdown: payload }]);
         setFuture([]);
-        setDropdownActionMsg(`✅ Updated custom dropdown "${payload.name}".`);
+        showToast(`Updated custom dropdown "${payload.name}".`, 'success');
+        setDropdownActionMsg(`Updated custom dropdown "${payload.name}".`);
       } else {
         const res = await axios.post('/api/custom-dropdowns', payload);
         setPast(prev => [...prev, { type: 'CREATE_DROPDOWN', item: res.data || payload, createdId: res.data?.id }]);
         setFuture([]);
-        setDropdownActionMsg(`✅ Created custom dropdown "${payload.name}".`);
+        showToast(`Created custom dropdown "${payload.name}".`, 'success');
+        setDropdownActionMsg(`Created custom dropdown "${payload.name}".`);
       }
       setShowDropdownModal(false);
       fetchCustomDropdowns();
       setTimeout(() => setDropdownActionMsg(''), 5000);
     } catch (err) {
       console.error('Save dropdown error:', err);
-      alert(err.response?.data?.error || 'Failed to save custom dropdown.');
+      showToast(err.response?.data?.error || 'Failed to save custom dropdown.', 'error');
     }
   };
 
@@ -504,7 +609,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         category: m.category || 'General',
         unit: normalizeUnit(m.unit),
         rate: m.default_rate !== undefined && m.default_rate !== null ? m.default_rate : (m.rate || 0),
-        qty: 1,
+        qty: 0,
         specs: m.specs || m.description || '',
         source: 'Master Catalog',
         sourceType: 'MASTER'
@@ -522,7 +627,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           category: c.category || 'Custom Preset',
           unit: normalizeUnit(c.unit),
           rate: c.rate !== undefined && c.rate !== null ? c.rate : 0,
-          qty: 1,
+          qty: 0,
           specs: c.specs || c.description || '',
           source: 'Custom Preset',
           sourceType: 'CUSTOM'
@@ -613,19 +718,30 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
 
 
-  const handleDeleteDropdown = async (d) => {
-    if (!window.confirm(`Are you sure you want to delete the custom dropdown "${d.name}"?`)) return;
-    try {
-      await axios.delete(`/api/custom-dropdowns/${d.id}`);
-      setPast(prev => [...prev, { type: 'DELETE_DROPDOWN', item: d }]);
-      setFuture([]);
-      setDropdownActionMsg(`✅ Deleted custom dropdown "${d.name}".`);
-      fetchCustomDropdowns();
-      setTimeout(() => setDropdownActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Delete dropdown error:', err);
-      alert('Failed to delete dropdown.');
-    }
+  const handleDeleteDropdown = (d) => {
+    openConfirmDialog({
+      title: 'Delete Custom Dropdown?',
+      message: `Are you sure you want to delete the custom dropdown "${d.name}"?`,
+      subMessage: 'Quotation items will no longer trigger this custom dropdown selector.',
+      confirmText: 'Delete Dropdown',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        try {
+          await axios.delete(`/api/custom-dropdowns/${d.id}`);
+          setPast(prev => [...prev, { type: 'DELETE_DROPDOWN', item: d }]);
+          setFuture([]);
+          showToast(`Deleted custom dropdown "${d.name}".`, 'success');
+          setDropdownActionMsg(`Deleted custom dropdown "${d.name}".`);
+          fetchCustomDropdowns();
+          setTimeout(() => setDropdownActionMsg(''), 5000);
+        } catch (err) {
+          console.error('Delete dropdown error:', err);
+          showToast('Failed to delete dropdown.', 'error');
+        }
+      }
+    });
   };
 
   const getDropdownThemeStyle = (badgeColor = 'indigo') => {
@@ -648,11 +764,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         };
       case 'emerald':
         return {
-          pill: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-          dot: 'bg-emerald-500',
-          box: 'bg-emerald-500/10 dark:bg-slate-950/90 border-emerald-500/30',
-          label: 'text-emerald-600 dark:text-emerald-400',
-          select: 'text-emerald-700 dark:text-emerald-300 focus:ring-emerald-500'
+          pill: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+          dot: 'bg-amber-500',
+          box: 'bg-amber-500/10 dark:bg-slate-950/90 border-amber-500/30',
+          label: 'text-amber-600 dark:text-amber-400',
+          select: 'text-amber-700 dark:text-amber-300 focus:ring-amber-500'
         };
       case 'purple':
         return {
@@ -736,7 +852,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
   const handleSaveCustomRate = async (materialName) => {
     if (!materialName || customEditRate === '' || isNaN(parseFloat(customEditRate))) {
-      alert('Please enter a valid rate.');
+      showToast('Please enter a valid rate.', 'error');
       return;
     }
 
@@ -745,11 +861,21 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       const currentItem = customMaterials.find(m => m.name === materialName);
       const oldRate = currentItem ? currentItem.rate : 0;
 
+      // Optimistically update custom materials locally
+      setCustomMaterials(prev => prev.map(m => {
+        if ((m.name || '').trim().toLowerCase() === materialName.trim().toLowerCase()) {
+          return { ...m, rate: rateNum };
+        }
+        return m;
+      }));
+
       const res = await axios.put('/api/materials/custom/rate', {
         materialName,
-        newRate: rateNum
+        newRate: rateNum,
+        unit: currentItem ? currentItem.unit : undefined
       });
-      setCustomActionMsg(`✅ ${res.data.message || `Updated rate for "${materialName}" to ₹${rateNum}.`}`);
+      showToast(`${res.data.message || `Updated rate for "${materialName}" to ₹${rateNum}.`}`, 'success');
+      setCustomActionMsg(`${res.data.message || `Updated rate for "${materialName}" to ₹${rateNum}.`}`);
       setEditingCustomName(null);
 
       if (oldRate !== rateNum) {
@@ -762,12 +888,12 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         setFuture([]);
       }
 
-      fetchCustomMaterials();
+      await fetchCustomMaterials();
       fetchRateHistory();
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Update custom rate error:', err);
-      alert(err.response?.data?.error || 'Failed to update rate across presets.');
+      showToast(err.response?.data?.error || 'Failed to update rate across presets.', 'error');
     }
   };
 
@@ -780,7 +906,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         category: 'Preset Custom'
       });
       const createdId = res.data?.id;
-      setCustomActionMsg(`✅ ${res.data.message || `Added "${item.name}" to Master Materials Catalog.`}`);
+      showToast(`${res.data.message || `Added "${item.name}" to Master Materials Catalog.`}`, 'success');
+      setCustomActionMsg(`${res.data.message || `Added "${item.name}" to Master Materials Catalog.`}`);
 
       setPast(prev => [...prev, {
         type: 'ADD_CUSTOM_TO_MASTER',
@@ -794,44 +921,52 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Add custom to master error:', err);
-      alert(err.response?.data?.error || 'Failed to add material to master catalog.');
+      showToast(err.response?.data?.error || 'Failed to add material to master catalog.', 'error');
     }
   };
 
-  const handleMakePresetOnly = async (item) => {
+  const handleMakePresetOnly = (item) => {
     if (!item) return;
-    if (!window.confirm(`Change "${item.name}" into 'Preset only'?\n\nThis will remove it from the Master Materials Catalog, but keep it active in all presets.`)) {
-      return;
-    }
+    openConfirmDialog({
+      title: 'Change into Preset Only?',
+      message: `Change "${item.name}" into 'Preset Only'?`,
+      subMessage: 'This will remove it from the Master Materials Catalog, but keep it active across all preset templates.',
+      confirmText: 'To Preset Only ↩',
+      cancelText: 'Keep in Master',
+      variant: 'amber',
+      icon: 'sparkles',
+      onConfirm: async () => {
+        try {
+          const res = await axios.post('/api/materials/custom/remove-from-master', {
+            name: item.name,
+            master_id: item.master_id
+          });
 
-    try {
-      const res = await axios.post('/api/materials/custom/remove-from-master', {
-        name: item.name,
-        master_id: item.master_id
-      });
+          showToast(`Changed "${item.name}" into Preset Only (removed from Master Catalog).`, 'success');
+          setCustomActionMsg(`Changed "${item.name}" into Preset Only (removed from Master Catalog).`);
 
-      setCustomActionMsg(`✅ Changed "${item.name}" into Preset Only (removed from Master Catalog).`);
+          setPast(prev => [...prev, {
+            type: 'MAKE_PRESET_ONLY',
+            item,
+            masterItem: {
+              id: item.master_id,
+              name: item.name,
+              unit: item.unit,
+              default_rate: item.master_rate || item.rate,
+              category: item.master_category || 'Preset Custom'
+            }
+          }]);
+          setFuture([]);
 
-      setPast(prev => [...prev, {
-        type: 'MAKE_PRESET_ONLY',
-        item,
-        masterItem: {
-          id: item.master_id,
-          name: item.name,
-          unit: item.unit,
-          default_rate: item.master_rate || item.rate,
-          category: item.master_category || 'Preset Custom'
+          fetchCustomMaterials();
+          fetchMaterials();
+          setTimeout(() => setCustomActionMsg(''), 5000);
+        } catch (err) {
+          console.error('Make preset only error:', err);
+          showToast(err.response?.data?.error || 'Failed to change material to Preset Only.', 'error');
         }
-      }]);
-      setFuture([]);
-
-      fetchCustomMaterials();
-      fetchMaterials();
-      setTimeout(() => setCustomActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Make preset only error:', err);
-      alert(err.response?.data?.error || 'Failed to change material to Preset Only.');
-    }
+      }
+    });
   };
 
   const standardUnitOptions = useMemo(() => {
@@ -861,56 +996,207 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const handleInlineAddStructure = async (e) => {
     e.preventDefault();
     if (!inlineStructureForm.item.trim()) {
-      alert('Pipe specification is required.');
+      showToast('Pipe specification is required.', 'error');
       return;
     }
     try {
       const res = await axios.post('/api/materials/structure', inlineStructureForm);
       setPast(prev => [...prev, { type: 'ADD_STRUCTURE', item: res.data || inlineStructureForm }]);
       setFuture([]);
-      setStructureActionMsg(`✅ Added "${inlineStructureForm.item}" to Structure & Frame Materials.`);
+      showToast(`Added "${inlineStructureForm.item}" to Structure & Frame Materials.`, 'success');
+      setStructureActionMsg(`Added "${inlineStructureForm.item}" to Structure & Frame Materials.`);
       setInlineStructureForm({ item: '', unit: '14 Gauge', kg: '', rate: '' });
       fetchStructureMaterials();
       setTimeout(() => setStructureActionMsg(''), 5000);
     } catch (err) {
       console.error('Add inline structure material error:', err);
-      alert(err.response?.data?.error || 'Failed to add structure profile.');
+      showToast(err.response?.data?.error || 'Failed to add structure profile.', 'error');
     }
   };
 
   const handleInlineAddCustomMaterial = async (e) => {
     e.preventDefault();
     if (!inlineCustomForm.name.trim()) {
-      alert('Custom material name is required.');
+      showToast('Custom material name is required.', 'error');
       return;
     }
     try {
       const res = await axios.post('/api/materials/custom', inlineCustomForm);
       setPast(prev => [...prev, { type: 'ADD_CUSTOM_MATERIAL', item: res.data || inlineCustomForm }]);
       setFuture([]);
-      setCustomActionMsg(`✅ Added "${inlineCustomForm.name}" to Custom Materials.`);
+      showToast(`Added "${inlineCustomForm.name}" to Custom Materials.`, 'success');
+      setCustomActionMsg(`Added "${inlineCustomForm.name}" to Custom Materials.`);
       setInlineCustomForm({ name: '', unit: 'SQFT', rate: '', category: 'Custom / Preset' });
       fetchCustomMaterials();
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Add custom material error:', err);
-      alert(err.response?.data?.error || 'Failed to add custom material.');
+      showToast(err.response?.data?.error || 'Failed to add custom material.', 'error');
     }
   };
 
-  const handleDeleteCustomMaterial = async (item) => {
-    if (!window.confirm(`Delete custom material "${item.name}"?`)) return;
+  const handleToggleSelectCustom = (name) => {
+    setSelectedCustomNames(prev => 
+      prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]
+    );
+  };
+
+  const handleSelectAllFilteredCustom = () => {
+    if (selectedCustomNames.length === filteredCustomMaterials.length && filteredCustomMaterials.length > 0) {
+      setSelectedCustomNames([]);
+    } else {
+      setSelectedCustomNames(filteredCustomMaterials.map(m => m.name));
+    }
+  };
+
+  const handleOpenDeleteCustomModal = (item) => {
+    setDeleteCustomModal({
+      isOpen: true,
+      item,
+      isBulk: false,
+      bulkItems: []
+    });
+  };
+
+  const handleOpenBulkDeleteCustomModal = () => {
+    const bulkItems = customMaterials.filter(m => selectedCustomNames.includes(m.name));
+    setDeleteCustomModal({
+      isOpen: true,
+      item: null,
+      isBulk: true,
+      bulkItems
+    });
+  };
+
+  const handleConfirmDeleteCustom = async () => {
     try {
-      await axios.delete('/api/materials/custom', { data: { name: item.name, id: item.id } });
-      setPast(prev => [...prev, { type: 'DELETE_CUSTOM_MATERIAL', item }]);
-      setFuture([]);
-      setCustomActionMsg(`✅ Deleted "${item.name}".`);
+      if (deleteCustomModal.isBulk) {
+        const namesToDelete = selectedCustomNames;
+        const res = await axios.post('/api/materials/custom/bulk-delete', { names: namesToDelete });
+        showToast(`${res.data?.message || `Deleted ${namesToDelete.length} custom materials.`}`, 'success');
+        setCustomActionMsg(`${res.data?.message || `Deleted ${namesToDelete.length} custom materials.`}`);
+        setSelectedCustomNames([]);
+      } else if (deleteCustomModal.item) {
+        const item = deleteCustomModal.item;
+        const res = await axios.delete('/api/materials/custom', { data: { name: item.name, id: item.id } });
+        setPast(prev => [...prev, { type: 'DELETE_CUSTOM_MATERIAL', item }]);
+        setFuture([]);
+        showToast(`${res.data?.message || `Deleted "${item.name}".`}`, 'success');
+        setCustomActionMsg(`${res.data?.message || `Deleted "${item.name}".`}`);
+        setSelectedCustomNames(prev => prev.filter(n => n !== item.name));
+      }
+      setDeleteCustomModal({ isOpen: false, item: null, isBulk: false, bulkItems: [] });
       fetchCustomMaterials();
       setTimeout(() => setCustomActionMsg(''), 5000);
     } catch (err) {
       console.error('Delete custom material error:', err);
-      alert(err.response?.data?.error || 'Failed to delete custom material.');
+      showToast(err.response?.data?.error || 'Failed to delete custom material.', 'error');
     }
+  };
+
+  const handleDeleteCustomMaterial = (item) => {
+    handleOpenDeleteCustomModal(item);
+  };
+
+  const handleBulkAddToMaster = async () => {
+    const selectedItems = customMaterials.filter(m => selectedCustomNames.includes(m.name) && !m.is_in_master);
+    if (selectedItems.length === 0) {
+      showToast('All selected items are already in the Master Catalog.', 'info');
+      return;
+    }
+
+    try {
+      const res = await axios.post('/api/materials/custom/bulk-to-master', { materials: selectedItems });
+      showToast(`${res.data?.message || `Added ${selectedItems.length} materials to Master Catalog.`}`, 'success');
+      setCustomActionMsg(`${res.data?.message || `Added ${selectedItems.length} materials to Master Catalog.`}`);
+      setSelectedCustomNames([]);
+      fetchCustomMaterials();
+      fetchMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Bulk add to master error:', err);
+      showToast(err.response?.data?.error || 'Failed to add materials to master catalog.', 'error');
+    }
+  };
+
+  const handleBulkMakePresetOnly = () => {
+    const selectedItems = customMaterials.filter(m => selectedCustomNames.includes(m.name) && m.is_in_master);
+    if (selectedItems.length === 0) {
+      showToast('None of the selected items are currently in the Master Catalog.', 'info');
+      return;
+    }
+
+    openConfirmDialog({
+      title: `Change ${selectedItems.length} Materials to Preset Only?`,
+      message: `Remove ${selectedItems.length} selected material(s) from Master Materials Catalog?`,
+      subMessage: 'They will remain available in your preset templates.',
+      confirmText: 'To Preset Only ↩',
+      cancelText: 'Cancel',
+      variant: 'amber',
+      icon: 'sparkles',
+      onConfirm: async () => {
+        try {
+          const res = await axios.post('/api/materials/custom/bulk-remove-from-master', {
+            names: selectedItems.map(m => m.name)
+          });
+          showToast(`${res.data?.message || `Changed ${selectedItems.length} materials to Preset Only.`}`, 'success');
+          setCustomActionMsg(`${res.data?.message || `Changed ${selectedItems.length} materials to Preset Only.`}`);
+          setSelectedCustomNames([]);
+          fetchCustomMaterials();
+          fetchMaterials();
+          setTimeout(() => setCustomActionMsg(''), 5000);
+        } catch (err) {
+          console.error('Bulk make preset only error:', err);
+          showToast(err.response?.data?.error || 'Failed to remove materials from master catalog.', 'error');
+        }
+      }
+    });
+  };
+
+  const handleSaveCustomUnit = async (materialName, newUnit) => {
+    try {
+      const res = await axios.put('/api/materials/custom/unit', {
+        materialName,
+        newUnit
+      });
+      showToast(`${res.data?.message || `Updated unit for "${materialName}" to ${newUnit}.`}`, 'success');
+      setCustomActionMsg(`${res.data?.message || `Updated unit for "${materialName}" to ${newUnit}.`}`);
+      setEditingCustomUnitName(null);
+      fetchCustomMaterials();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Update custom unit error:', err);
+      showToast(err.response?.data?.error || 'Failed to update unit.', 'error');
+    }
+  };
+
+  const handleExportCustomCSV = () => {
+    if (filteredCustomMaterials.length === 0) {
+      showToast('No custom materials to export.', 'info');
+      return;
+    }
+    const headers = ['#', 'Material Name', 'Unit', 'Preset Rate (INR)', 'Used In Presets Count', 'Master Catalog Status', 'Preset Templates'];
+    const rows = filteredCustomMaterials.map((m, idx) => {
+      const presetsList = (m.presets || []).map(p => `#${p.id} ${p.title}`).join('; ');
+      return [
+        idx + 1,
+        `"${(m.name || '').replace(/"/g, '""')}"`,
+        `"${normalizeUnit(m.unit)}"`,
+        parseFloat(m.rate) || 0,
+        m.preset_count || 0,
+        m.is_in_master ? 'In Master Catalog' : 'Preset Only',
+        `"${presetsList.replace(/"/g, '""')}"`
+      ];
+    });
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `custom_materials_export_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleStartEditStructure = (item) => {
@@ -930,29 +1216,41 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       const res = await axios.put(`/api/materials/structure/${id}`, structureEditForm);
       setPast(prev => [...prev, { type: 'EDIT_STRUCTURE', id, oldItem: existing, newItem: res.data || structureEditForm }]);
       setFuture([]);
-      setStructureActionMsg(`✅ Updated structure material.`);
+      showToast('Updated structure material.', 'success');
+      setStructureActionMsg(`Updated structure material.`);
       setEditingStructureId(null);
       fetchStructureMaterials();
       setTimeout(() => setStructureActionMsg(''), 5000);
     } catch (err) {
       console.error('Update structure material error:', err);
-      alert('Failed to update structure material.');
+      showToast('Failed to update structure material.', 'error');
     }
   };
 
-  const handleDeleteStructureMaterial = async (item) => {
-    if (!window.confirm(`Delete "${item.item}" (${item.unit})?`)) return;
-    try {
-      await axios.delete(`/api/materials/structure/${item.id}`);
-      setPast(prev => [...prev, { type: 'DELETE_STRUCTURE', item }]);
-      setFuture([]);
-      setStructureActionMsg(`✅ Deleted "${item.item}".`);
-      fetchStructureMaterials();
-      setTimeout(() => setStructureActionMsg(''), 5000);
-    } catch (err) {
-      console.error('Delete structure material error:', err);
-      alert('Failed to delete structure material.');
-    }
+  const handleDeleteStructureMaterial = (item) => {
+    openConfirmDialog({
+      title: 'Delete Structure Material Profile?',
+      message: `Are you sure you want to delete "${item.item}" (${item.unit})?`,
+      subMessage: 'This will remove the profile from your structure catalog.',
+      confirmText: 'Delete Profile',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        try {
+          await axios.delete(`/api/materials/structure/${item.id}`);
+          setPast(prev => [...prev, { type: 'DELETE_STRUCTURE', item }]);
+          setFuture([]);
+          showToast(`Deleted "${item.item}".`, 'success');
+          setStructureActionMsg(`Deleted "${item.item}".`);
+          fetchStructureMaterials();
+          setTimeout(() => setStructureActionMsg(''), 5000);
+        } catch (err) {
+          console.error('Delete structure material error:', err);
+          showToast('Failed to delete structure material.', 'error');
+        }
+      }
+    });
   };
 
   const handleExportStructureCSV = () => {
@@ -985,13 +1283,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         tallyHost: '103.25.126.203',
         tallyPort: 9000
       });
-      setTallyMessage(`✅ ${res.data.message}`);
+      setTallyMessage(`${res.data.message}`);
       fetchMaterials();
       fetchRateHistory();
     } catch (err) {
       console.error('Tally Sync Error:', err);
       const errMsg = err.response?.data?.error || 'Could not connect to Tally Cloud Server on 103.25.126.203:9000.';
-      setTallyMessage(`⚠️ ${errMsg}`);
+      setTallyMessage(`${errMsg}`);
     } finally {
       setTallySyncing(false);
     }
@@ -1009,13 +1307,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         const res = await axios.post('/api/materials/upload-tally-excel', formData, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
-        alert(`✅ ${res.data.message}`);
+        showToast(`${res.data.message}`, 'success');
         setShowTallyModal(false);
         fetchMaterials();
         fetchRateHistory();
       } catch (err) {
         console.error('Tally Excel upload error:', err);
-        alert(err.response?.data?.error || 'Failed to parse Tally Excel file.');
+        showToast(err.response?.data?.error || 'Failed to parse Tally Excel file.', 'error');
       }
       return;
     }
@@ -1051,18 +1349,18 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         }
 
         if (parsedRates.length === 0) {
-          alert('Could not parse material rates from file. Please ensure the file contains Stock Name and Rates.');
+          showToast('Could not parse material rates from file. Please ensure the file contains Stock Name and Rates.', 'error');
           return;
         }
 
         const res = await axios.post('/api/materials/sync-tally', { rates: parsedRates });
-        alert(`✅ ${res.data.message}`);
+        showToast(`${res.data.message}`, 'success');
         setShowTallyModal(false);
         fetchMaterials();
         fetchRateHistory();
       } catch (err) {
         console.error('Tally import error:', err);
-        alert('Failed to parse Tally rates file.');
+        showToast('Failed to parse Tally rates file.', 'error');
       }
     };
     reader.readAsText(file);
@@ -1317,27 +1615,38 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       setPast(prev => [...prev, { type: 'EDIT_RATE', item, oldRate, newRate: newRateVal }]);
       setFuture([]);
       setEditingId(null);
+      showToast(`Updated rate for "${item.name}" to ₹${newRateVal}.`, 'success');
       fetchMaterials();
       fetchRateHistory();
     } catch (err) {
       console.error('Update rate error:', err);
-      alert('Failed to update rate.');
+      showToast('Failed to update rate.', 'error');
     }
   };
 
-  const handleDelete = async (item) => {
-    if (!window.confirm(`Delete material "${item.name}"?`)) return;
-
-    try {
-      await axios.delete(`/api/materials/${item.id}`);
-      setPast(prev => [...prev, { type: 'DELETE', item }]);
-      setFuture([]);
-      fetchMaterials();
-      fetchRateHistory();
-    } catch (err) {
-      console.error('Delete material error:', err);
-      alert('Failed to delete material.');
-    }
+  const handleDelete = (item) => {
+    openConfirmDialog({
+      title: 'Delete Material from Master Catalog?',
+      message: `Are you sure you want to delete "${item.name}"?`,
+      subMessage: 'This item will be permanently removed from the Master Materials Catalog.',
+      confirmText: 'Delete Material',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        try {
+          await axios.delete(`/api/materials/${item.id}`);
+          setPast(prev => [...prev, { type: 'DELETE', item }]);
+          setFuture([]);
+          showToast(`Deleted material "${item.name}".`, 'success');
+          fetchMaterials();
+          fetchRateHistory();
+        } catch (err) {
+          console.error('Delete material error:', err);
+          showToast('Failed to delete material.', 'error');
+        }
+      }
+    });
   };
 
   const categories = ['ALL', ...Array.from(new Set(materials.map(m => m.category || 'General')))];
@@ -1378,11 +1687,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   }, [customMaterials]);
 
   const filteredCustomMaterials = useMemo(() => {
-    return (customMaterials || []).filter(item => {
+    const list = (customMaterials || []).filter(item => {
       const itemUnit = normalizeUnit(item.unit);
       if (customSelectedUnit !== 'ALL' && itemUnit !== normalizeUnit(customSelectedUnit)) return false;
       if (customFilterMaster === 'IN_MASTER' && !item.is_in_master) return false;
       if (customFilterMaster === 'NOT_IN_MASTER' && item.is_in_master) return false;
+
+      // Usage filter
+      if (customUsageFilter === 'HIGH' && (item.preset_count || 0) < 10) return false;
+      if (customUsageFilter === 'MODERATE' && ((item.preset_count || 0) < 1 || (item.preset_count || 0) >= 10)) return false;
+      if (customUsageFilter === 'UNUSED' && (item.preset_count || 0) > 0) return false;
 
       if (!customSearchQuery || !customSearchQuery.trim()) return true;
 
@@ -1393,7 +1707,39 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
       return nameMatch || unitMatch || presetMatch;
     });
-  }, [customMaterials, customSelectedUnit, customFilterMaster, customSearchQuery]);
+
+    // Sort
+    list.sort((a, b) => {
+      if (customSortBy === 'PRESETS_DESC') {
+        if (b.preset_count !== a.preset_count) return b.preset_count - a.preset_count;
+        return a.name.localeCompare(b.name);
+      }
+      if (customSortBy === 'PRESETS_ASC') {
+        if (a.preset_count !== b.preset_count) return a.preset_count - b.preset_count;
+        return a.name.localeCompare(b.name);
+      }
+      if (customSortBy === 'NAME_ASC') return a.name.localeCompare(b.name);
+      if (customSortBy === 'NAME_DESC') return b.name.localeCompare(a.name);
+      if (customSortBy === 'RATE_DESC') return (parseFloat(b.rate) || 0) - (parseFloat(a.rate) || 0);
+      if (customSortBy === 'RATE_ASC') return (parseFloat(a.rate) || 0) - (parseFloat(b.rate) || 0);
+      return 0;
+    });
+
+    return list;
+  }, [customMaterials, customSelectedUnit, customFilterMaster, customUsageFilter, customSearchQuery, customSortBy]);
+
+  const totalCustomPages = useMemo(() => {
+    if (customPerPage === 'ALL') return 1;
+    const perPageNum = parseInt(customPerPage, 10) || 25;
+    return Math.max(1, Math.ceil(filteredCustomMaterials.length / perPageNum));
+  }, [filteredCustomMaterials.length, customPerPage]);
+
+  const paginatedCustomMaterials = useMemo(() => {
+    if (customPerPage === 'ALL') return filteredCustomMaterials;
+    const perPageNum = parseInt(customPerPage, 10) || 25;
+    const start = (customPage - 1) * perPageNum;
+    return filteredCustomMaterials.slice(start, start + perPageNum);
+  }, [filteredCustomMaterials, customPage, customPerPage]);
 
   const filteredStructureMaterials = useMemo(() => {
     return structureMaterials.filter(item => {
@@ -1452,12 +1798,12 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       <div className="p-5 rounded-2xl bg-slate-900 text-white border border-slate-800 space-y-3 shadow-xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-teal-400" />
+            <Activity className="w-5 h-5 text-amber-400" />
             <h3 className="text-sm font-extrabold">
               Price Revision Trend Graph ({selectedHistoryItem === 'ALL' ? 'Recent Market Revisions' : selectedHistoryItem})
             </h3>
           </div>
-          <span className="text-xs font-mono text-teal-400 bg-teal-500/10 px-2.5 py-1 rounded-lg border border-teal-500/20">
+          <span className="text-xs font-mono text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20">
             {chartData.length} Revisions Logged
           </span>
         </div>
@@ -1512,7 +1858,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           </button>
           <div>
             <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-              <Database className="w-6 h-6 text-teal-600 dark:text-teal-400" />
+              <Database className="w-6 h-6 text-amber-600 dark:text-amber-400" />
               Materials Master Catalog & Price Trends
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1528,13 +1874,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               type="button"
               onClick={undo}
               disabled={past.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-teal-400 shadow-xs cursor-pointer active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-amber-600 dark:hover:text-amber-400 shadow-xs cursor-pointer active:scale-95"
               title="Undo last materials action (Ctrl+Z)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Undo</span>
               {past.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono font-black">
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/20 text-amber-700 dark:text-amber-300 font-mono font-black">
                   {past.length}
                 </span>
               )}
@@ -1543,13 +1889,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               type="button"
               onClick={redo}
               disabled={future.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-teal-600 dark:hover:text-teal-400 shadow-xs cursor-pointer active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-amber-600 dark:hover:text-amber-400 shadow-xs cursor-pointer active:scale-95"
               title="Redo action (Ctrl+Y)"
             >
               <RotateCw className="w-3.5 h-3.5" />
               <span>Redo</span>
               {future.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-teal-500/20 text-teal-700 dark:text-teal-300 font-mono font-black">
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/20 text-amber-700 dark:text-amber-300 font-mono font-black">
                   {future.length}
                 </span>
               )}
@@ -1559,14 +1905,14 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           <button
             onClick={handleSyncTally}
             disabled={tallySyncing}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition disabled:opacity-50"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/25 transition disabled:opacity-50 cursor-pointer"
             title="Automatically Sync Purchase Rates from Tally Cloud (103.25.126.203:9000)"
           >
-            <Zap className="w-4 h-4 text-amber-300 animate-pulse" />
+            <Zap className="w-4 h-4 text-slate-950 animate-pulse" />
             <span>{tallySyncing ? 'Syncing Tally...' : 'Sync Rates from Tally'}</span>
           </button>
 
-          <label className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 cursor-pointer transition hover:scale-[1.02] active:scale-95">
+          <label className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/25 cursor-pointer transition hover:scale-[1.02] active:scale-95">
             <Upload className="w-4 h-4 text-white" />
             <span>Upload Tally Excel File</span>
             <input
@@ -1588,7 +1934,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       </div>
 
       {tallyMessage && (
-        <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-800 dark:text-teal-200 text-xs font-bold flex items-center justify-between shadow-sm">
+        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-between shadow-sm">
           <span>{tallyMessage}</span>
           <button onClick={() => setTallyMessage('')} className="text-slate-400 hover:text-slate-600">
             <X className="w-4 h-4" />
@@ -1602,7 +1948,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           onClick={() => handleTabChange('catalog')}
           className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
             activeTab === 'catalog'
-              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -1614,7 +1960,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           onClick={() => handleTabChange('structure')}
           className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
             activeTab === 'structure'
-              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -1631,7 +1977,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           onClick={() => handleTabChange('custom')}
           className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
             activeTab === 'custom'
-              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -1648,7 +1994,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           onClick={() => handleTabChange('dropdowns')}
           className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
             activeTab === 'dropdowns'
-              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -1665,7 +2011,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           onClick={() => handleTabChange('history')}
           className={`px-4 py-2 rounded-xl text-xs font-extrabold transition flex items-center gap-2 cursor-pointer ${
             activeTab === 'history'
-              ? 'bg-teal-600 text-white shadow-md shadow-teal-600/30'
+              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/30'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -1687,7 +2033,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           {/* Add New Material Form */}
           <div className="bg-white dark:bg-slate-800/90 p-6 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-4">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Plus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <Plus className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               Add New Master Material Item
             </h2>
 
@@ -1700,7 +2046,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Material Title / Specification Name"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -1708,7 +2054,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 <select
                   value={newUnit}
                   onChange={(e) => setNewUnit(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
                 >
                   {standardUnitOptions.map(u => (
                     <option key={u} value={u}>
@@ -1725,13 +2071,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   value={newRate}
                   onChange={(e) => setNewRate(e.target.value)}
                   placeholder="Default Rate (₹)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-teal-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-amber-500 outline-none"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition flex items-center justify-center gap-1.5"
+                className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-md shadow-amber-600/20 transition flex items-center justify-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Item</span>
@@ -1749,7 +2095,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search material catalog..."
-                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs outline-none focus:border-teal-500"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs outline-none focus:border-amber-500"
               />
               {searchQuery && (
                 <button
@@ -1822,26 +2168,43 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 step="0.01"
                                 value={editRate}
                                 onChange={(e) => setEditRate(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveRate(item);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingId(null);
+                                  }
+                                }}
                                 className="w-24 px-2 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-400 font-mono font-bold text-right text-xs outline-none"
+                                autoFocus
                               />
                               <button
                                 onClick={() => handleSaveRate(item)}
-                                className="p-1 rounded text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+                                className="p-1 rounded text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50"
                               >
                                 <Check className="w-4 h-4" />
                               </button>
                             </div>
                           ) : (
-                            <span className="font-mono font-extrabold text-amber-600 dark:text-amber-400 text-sm">
-                              ₹{item.default_rate.toLocaleString()}
-                            </span>
+                            <div className="flex flex-col">
+                              <span className="font-mono font-extrabold text-amber-600 dark:text-amber-400 text-sm">
+                                ₹{item.default_rate.toLocaleString()}
+                              </span>
+                              {is8x4SheetItem(item.name) && (
+                                <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 font-mono mt-0.5" title="Full 8x4 Sheet (32 Sq.Ft) converted rate">
+                                  8*4 Sheet • ₹{(item.default_rate / 32).toFixed(2)} / Sq.Ft
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td className="p-3.5 text-center">
                           <div className="flex items-center justify-center gap-2">
                             <button
                               onClick={() => { setEditingId(item.id); setEditRate(item.default_rate); }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 transition"
                               title="Edit Rate"
                             >
                               <Edit3 className="w-4 h-4" />
@@ -1869,15 +2232,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       {activeTab === 'structure' && (
         <div className="space-y-6 animate-fadeIn">
           {/* Informational Banner */}
-          <div className="bg-gradient-to-r from-teal-500/10 via-indigo-500/10 to-blue-500/10 dark:from-teal-500/20 dark:via-indigo-500/20 dark:to-blue-500/20 p-5 rounded-3xl border border-teal-500/20 dark:border-teal-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
+          <div className="bg-gradient-to-r from-teal-500/10 via-indigo-500/10 to-blue-500/10 dark:from-teal-500/20 dark:via-indigo-500/20 dark:to-blue-500/20 p-5 rounded-3xl border border-amber-500/20 dark:border-amber-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm">
             <div className="flex items-center gap-3.5">
-              <div className="p-3 bg-teal-500/20 rounded-2xl text-teal-600 dark:text-teal-400">
+              <div className="p-3 bg-amber-500/20 rounded-2xl text-amber-600 dark:text-amber-400">
                 <Grid className="w-6 h-6" />
               </div>
               <div>
                 <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
                   <span>Structure & Frame Materials</span>
-                  <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/30">
+                  <span className="px-2.5 py-0.5 text-[10px] font-extrabold uppercase rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
                     MS Square Pipes & Profiles
                   </span>
                 </h2>
@@ -1893,7 +2256,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition cursor-pointer"
                 title="Export Structure Materials to CSV/Excel"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <FileSpreadsheet className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                 <span>Export CSV</span>
               </button>
 
@@ -1910,7 +2273,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
           {/* Feedback Message */}
           {structureActionMsg && (
-            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between shadow-sm">
+            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-between shadow-sm">
               <span>{structureActionMsg}</span>
               <button onClick={() => setStructureActionMsg('')} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
@@ -1921,7 +2284,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           {/* Quick-Add Structure & Frame Profile Inline Form */}
           <div className="bg-white dark:bg-slate-800/90 p-5 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md space-y-3">
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200 flex items-center gap-2">
-              <Plus className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <Plus className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               <span>Add Structure & Frame Profile / MS Pipe</span>
             </h3>
 
@@ -1933,7 +2296,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   value={inlineStructureForm.item}
                   onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, item: e.target.value })}
                   placeholder='Pipe Specification (e.g. Squire Pipe 2" x 2")'
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -1941,7 +2304,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 <select
                   value={inlineStructureForm.unit}
                   onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, unit: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none text-slate-900 dark:text-slate-100 cursor-pointer"
                 >
                   <option value="14 Gauge">14 Gauge</option>
                   <option value="16 Gauge">16 Gauge</option>
@@ -1961,7 +2324,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   value={inlineStructureForm.kg}
                   onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, kg: e.target.value })}
                   placeholder="KG (Weight, e.g. 14.5)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold text-emerald-600 focus:border-teal-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-semibold text-amber-600 focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -1972,14 +2335,14 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   value={inlineStructureForm.rate}
                   onChange={(e) => setInlineStructureForm({ ...inlineStructureForm, rate: e.target.value })}
                   placeholder="Rate (₹, e.g. 85)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-teal-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-mono font-bold text-amber-600 focus:border-amber-500 outline-none"
                 />
               </div>
 
               <div>
                 <button
                   type="submit"
-                  className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md shadow-teal-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-95"
+                  className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs shadow-md shadow-amber-600/20 transition flex items-center justify-center gap-1.5 cursor-pointer hover:scale-[1.02] active:scale-95"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add Profile</span>
@@ -1991,7 +2354,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
                 <Box className="w-5 h-5" />
               </div>
               <div>
@@ -2033,11 +2396,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
 
             <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
                 <Grid className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xl font-black font-mono text-emerald-600 dark:text-emerald-400">
+                <div className="text-xl font-black font-mono text-amber-600 dark:text-amber-400">
                   {gauge18Count}
                 </div>
                 <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -2057,7 +2420,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 value={structureSearchQuery}
                 onChange={(e) => setStructureSearchQuery(e.target.value)}
                 placeholder="Search pipe size, e.g. 1/2, 2x1, 14 Gauge, 8.4 kg..."
-                className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
+                className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none"
               />
               {structureSearchQuery && (
                 <button
@@ -2129,7 +2492,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         : is16G
                         ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
                         : is18G
-                        ? 'bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-700/60'
                         : 'bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
 
                       if (isEditing) {
@@ -2140,6 +2503,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 type="number"
                                 value={structureEditForm.sl_no}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, sl_no: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
+                                }}
                                 className="w-12 px-1.5 py-1 text-center font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
                               />
                             </td>
@@ -2148,6 +2515,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 type="text"
                                 value={structureEditForm.item}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, item: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
+                                }}
                                 className="w-full px-2 py-1 font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
                               />
                             </td>
@@ -2155,6 +2526,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               <select
                                 value={structureEditForm.unit}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, unit: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
+                                }}
                                 className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none font-bold"
                               >
                                 <option value="14 Gauge">14 Gauge</option>
@@ -2172,6 +2547,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 step="0.1"
                                 value={structureEditForm.kg}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, kg: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
+                                }}
                                 placeholder="KG"
                                 className="w-20 px-2 py-1 text-right font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
                               />
@@ -2182,6 +2561,10 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 step="0.01"
                                 value={structureEditForm.rate}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, rate: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
+                                }}
                                 placeholder="Rate"
                                 className="w-20 px-2 py-1 text-right font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none text-amber-600"
                               />
@@ -2190,7 +2573,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               <div className="flex items-center justify-center gap-1.5">
                                 <button
                                   onClick={() => handleSaveStructureEdit(item.id)}
-                                  className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                                  className="p-1.5 rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition"
                                   title="Save Changes"
                                 >
                                   <Check className="w-3.5 h-3.5" />
@@ -2225,7 +2608,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                           </td>
                           <td className="p-3.5 text-right font-mono font-bold">
                             {item.kg !== null && item.kg !== undefined && item.kg !== '' ? (
-                              <span className="text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+                              <span className="text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
                                 {item.kg} KG
                               </span>
                             ) : (
@@ -2239,7 +2622,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             <div className="flex items-center justify-center gap-2">
                               <button
                                 onClick={() => handleStartEditStructure(item)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-teal-600 dark:hover:text-teal-400 transition"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 transition"
                                 title="Edit Profile"
                               >
                                 <Edit3 className="w-4 h-4" />
@@ -2300,7 +2683,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
           {/* Feedback Message */}
           {customActionMsg && (
-            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-between shadow-sm">
+            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-between shadow-sm">
               <span>{customActionMsg}</span>
               <button onClick={() => setCustomActionMsg('')} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
@@ -2379,11 +2762,11 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
 
             <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+              <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xl font-black font-mono text-teal-600 dark:text-teal-400">
+                <div className="text-xl font-black font-mono text-amber-600 dark:text-amber-400">
                   {customMaterials.filter(m => m.is_in_master).length}
                 </div>
                 <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
@@ -2421,54 +2804,158 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
           </div>
 
-          {/* Search and Filters Bar */}
-          <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="relative w-full sm:w-96">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                ref={customSearchInputRef}
-                type="text"
-                value={customSearchQuery}
-                onChange={(e) => setCustomSearchQuery(e.target.value)}
-                placeholder="Search custom material, spec, or preset title..."
-                className="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-teal-500 outline-none"
-              />
-              {customSearchQuery && (
+          {/* Search, Filters, and Sorting Bar */}
+          <div className="bg-white dark:bg-slate-800/90 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col gap-3">
+            <div className="flex flex-col lg:flex-row items-center justify-between gap-3">
+              {/* Search Bar */}
+              <div className="relative w-full lg:w-96">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={customSearchInputRef}
+                  type="text"
+                  value={customSearchQuery}
+                  onChange={(e) => setCustomSearchQuery(e.target.value)}
+                  placeholder="Search material name, unit, or preset title..."
+                  className="w-full pl-9 pr-8 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold focus:border-amber-500 outline-none transition"
+                />
+                {customSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomSearchQuery('');
+                      customSearchInputRef.current?.focus();
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Filters & Export Bar */}
+              <div className="flex items-center gap-2 w-full lg:w-auto flex-wrap justify-start lg:justify-end">
+                {/* Unit Filter */}
+                <select
+                  value={customSelectedUnit}
+                  onChange={(e) => setCustomSelectedUnit(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 transition"
+                  title="Filter by Material Unit"
+                >
+                  <option value="ALL">All Units ({customAvailableUnits.length})</option>
+                  {customAvailableUnits.map(u => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+
+                {/* Master Catalog Status Filter */}
+                <select
+                  value={customFilterMaster}
+                  onChange={(e) => setCustomFilterMaster(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 transition"
+                  title="Filter by Master Catalog Status"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="NOT_IN_MASTER">Preset Exclusive (Not in Master)</option>
+                  <option value="IN_MASTER">In Master Catalog</option>
+                </select>
+
+                {/* Usage Level Filter */}
+                <select
+                  value={customUsageFilter}
+                  onChange={(e) => setCustomUsageFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 transition"
+                  title="Filter by Usage in Presets"
+                >
+                  <option value="ALL">All Usage Levels</option>
+                  <option value="HIGH">High-Usage (10+ Presets)</option>
+                  <option value="MODERATE">Moderate (1–9 Presets)</option>
+                  <option value="UNUSED">Custom Direct (0 Presets)</option>
+                </select>
+
+                {/* Sort By Selector */}
+                <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <select
+                    value={customSortBy}
+                    onChange={(e) => setCustomSortBy(e.target.value)}
+                    className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
+                    title="Sort Materials List"
+                  >
+                    <option value="PRESETS_DESC">Most Presets Used</option>
+                    <option value="PRESETS_ASC">Least Presets Used</option>
+                    <option value="NAME_ASC">Name (A → Z)</option>
+                    <option value="NAME_DESC">Name (Z → A)</option>
+                    <option value="RATE_DESC">Highest Rate (₹)</option>
+                    <option value="RATE_ASC">Lowest Rate (₹)</option>
+                  </select>
+                </div>
+
+                {/* Export CSV Button */}
                 <button
                   type="button"
-                  onClick={() => {
-                    setCustomSearchQuery('');
-                    customSearchInputRef.current?.focus();
-                  }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  onClick={handleExportCustomCSV}
+                  className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  title="Export filtered custom materials to CSV"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Export CSV</span>
                 </button>
-              )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-              <select
-                value={customSelectedUnit}
-                onChange={(e) => setCustomSelectedUnit(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
-              >
-                <option value="ALL">All Units</option>
-                {customAvailableUnits.map(u => (
-                  <option key={u} value={u}>{u}</option>
-                ))}
-              </select>
+            {/* Bulk Action Sticky Bar (Visible when 1 or more items selected) */}
+            {selectedCustomNames.length > 0 && (
+              <div className="p-3 bg-indigo-500/10 dark:bg-indigo-950/40 border border-indigo-500/30 rounded-xl flex flex-wrap items-center justify-between gap-2.5 animate-fadeIn">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-600 text-white">
+                    {selectedCustomNames.length}
+                  </span>
+                  <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                    item{selectedCustomNames.length > 1 ? 's' : ''} selected
+                  </span>
+                </div>
 
-              <select
-                value={customFilterMaster}
-                onChange={(e) => setCustomFilterMaster(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="NOT_IN_MASTER">Preset Exclusive (Not in Master)</option>
-                <option value="IN_MASTER">In Master Catalog</option>
-              </select>
-            </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleBulkAddToMaster}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    title="Add all selected materials to Master Catalog"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>To Master ({selectedCustomNames.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleBulkMakePresetOnly}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                    title="Change selected items to Preset Only"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Preset Only</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenBulkDeleteCustomModal}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    title="Delete selected materials from custom list and presets"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Selected ({selectedCustomNames.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCustomNames([])}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-300 text-xs font-semibold transition cursor-pointer"
+                  >
+                    Deselect All
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Custom Materials Data Table */}
@@ -2477,90 +2964,187 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="p-3.5 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={filteredCustomMaterials.length > 0 && selectedCustomNames.length === filteredCustomMaterials.length}
+                        onChange={handleSelectAllFilteredCustom}
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        title="Select/Deselect All Filtered"
+                      />
+                    </th>
                     <th className="p-3.5 w-12 text-center">#</th>
                     <th className="p-3.5">Material Name & Specifications</th>
-                    <th className="p-3.5 w-24">Unit</th>
+                    <th className="p-3.5 w-28">Unit</th>
                     <th className="p-3.5 w-36 text-right">Preset Rate (₹)</th>
-                    <th className="p-3.5">Used In Presets</th>
+                    <th className="p-3.5 min-w-[220px]">Used In Presets</th>
                     <th className="p-3.5 w-40 text-center">Master Catalog Status</th>
-                    <th className="p-3.5 w-48 text-right">Actions</th>
+                    <th className="p-3.5 w-52 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
-                  {filteredCustomMaterials.length === 0 ? (
+                  {paginatedCustomMaterials.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-8 text-center text-slate-400">
-                        {customLoading ? 'Loading custom materials...' : 'No custom materials found matching your search.'}
+                      <td colSpan={8} className="p-12 text-center text-slate-400">
+                        {customLoading ? (
+                          <div className="flex items-center justify-center gap-2">
+                            <RefreshCw className="w-4 h-4 animate-spin text-amber-500" />
+                            <span>Loading custom materials catalog...</span>
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <p className="font-bold text-slate-600 dark:text-slate-300">No custom materials found</p>
+                            <p className="text-[11px] text-slate-400">Try adjusting your search query, unit filter, or usage filter.</p>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ) : (
-                    filteredCustomMaterials.map((item, idx) => {
-                      const isEditing = editingCustomName === item.name;
+                    paginatedCustomMaterials.map((item, idx) => {
+                      const isEditingRate = editingCustomName === item.name;
+                      const isEditingUnit = editingCustomUnitName === item.name;
                       const isExpanded = expandedPresetsName === item.name;
-                      const displayedPresets = isExpanded ? item.presets : item.presets.slice(0, 3);
+                      const displayedPresets = isExpanded ? item.presets : (item.presets || []).slice(0, 3);
+                      const isSelected = selectedCustomNames.includes(item.name);
+                      const globalIdx = customPerPage === 'ALL' ? idx + 1 : ((customPage - 1) * parseInt(customPerPage, 10)) + idx + 1;
 
                       return (
-                        <tr key={item.name} className="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
-                          <td className="p-3.5 text-center font-mono text-[11px] text-slate-400">
-                            {idx + 1}
+                        <tr 
+                          key={item.name} 
+                          className={`transition ${isSelected ? 'bg-indigo-500/5 dark:bg-indigo-950/20' : 'hover:bg-slate-50 dark:hover:bg-slate-700/30'}`}
+                        >
+                          {/* Checkbox */}
+                          <td className="p-3.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleToggleSelectCustom(item.name)}
+                              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
                           </td>
 
+                          {/* Index */}
+                          <td className="p-3.5 text-center font-mono text-[11px] text-slate-400">
+                            {globalIdx}
+                          </td>
+
+                          {/* Material Name */}
                           <td className="p-3.5">
                             <div className="font-bold text-slate-900 dark:text-white text-sm">
                               {item.name}
                             </div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">
+                            <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
                               {item.preset_count > 0 ? (
-                                `Configured across ${item.preset_count} preset template${item.preset_count > 1 ? 's' : ''}`
+                                <span className={`inline-flex items-center gap-1 font-semibold ${item.preset_count >= 10 ? 'text-purple-600 dark:text-purple-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
+                                  Configured across {item.preset_count} preset template{item.preset_count > 1 ? 's' : ''}
+                                </span>
                               ) : (
-                                <span className="text-amber-600 dark:text-amber-400 font-semibold">Custom Material</span>
+                                <span className="text-amber-600 dark:text-amber-400 font-semibold inline-flex items-center gap-1">
+                                  <Sparkles className="w-3 h-3" /> Direct Custom Material
+                                </span>
                               )}
                             </div>
                           </td>
 
+                          {/* Unit (Clickable Inline Selector) */}
                           <td className="p-3.5">
-                            <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 font-mono font-bold text-slate-700 dark:text-slate-300 text-[11px]">
-                              {normalizeUnit(item.unit)}
-                            </span>
+                            {isEditingUnit ? (
+                              <div className="flex items-center gap-1">
+                                <select
+                                  value={customEditUnitValue}
+                                  onChange={(e) => setCustomEditUnitValue(e.target.value)}
+                                  className="px-2 py-1 bg-white dark:bg-slate-900 border border-amber-500 rounded-lg text-xs font-mono font-bold text-amber-600 dark:text-amber-400 outline-none"
+                                  autoFocus
+                                >
+                                  {STANDARD_UNITS.map(u => (
+                                    <option key={u} value={u}>{u}</option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveCustomUnit(item.name, customEditUnitValue)}
+                                  className="p-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white"
+                                  title="Save Unit"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingCustomUnitName(null)}
+                                  className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-300"
+                                  title="Cancel"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1 group/unit">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCustomUnitName(item.name);
+                                    setCustomEditUnitValue(normalizeUnit(item.unit));
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono font-bold text-slate-700 dark:text-slate-300 text-[11px] transition cursor-pointer flex items-center gap-1"
+                                  title="Click to edit unit across presets"
+                                >
+                                  <span>{normalizeUnit(item.unit)}</span>
+                                  <Edit3 className="w-2.5 h-2.5 opacity-0 group-hover/unit:opacity-100 text-slate-400" />
+                                </button>
+                              </div>
+                            )}
                           </td>
 
+                          {/* Preset Rate (₹) */}
                           <td className="p-3.5 text-right font-mono font-bold">
-                            {isEditing ? (
+                            {isEditingRate ? (
                               <div className="flex items-center justify-end gap-1">
                                 <input
                                   type="number"
                                   step="0.01"
                                   value={customEditRate}
                                   onChange={(e) => setCustomEditRate(e.target.value)}
-                                  className="w-24 px-2 py-1 bg-white dark:bg-slate-900 border border-teal-500 rounded-lg text-xs font-mono font-bold text-teal-600 dark:text-teal-400 outline-none"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleSaveCustomRate(item.name);
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingCustomName(null);
+                                    }
+                                  }}
+                                  className="w-24 px-2 py-1 bg-white dark:bg-slate-900 border border-amber-500 rounded-lg text-xs font-mono font-bold text-amber-600 dark:text-amber-400 outline-none shadow-xs"
                                   autoFocus
                                 />
                                 <button
+                                  type="button"
                                   onClick={() => handleSaveCustomRate(item.name)}
-                                  className="p-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white"
-                                  title="Save Rate"
+                                  className="p-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+                                  title="Save Rate (Enter)"
                                 >
                                   <Check className="w-3.5 h-3.5" />
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={() => setEditingCustomName(null)}
-                                  className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-300"
-                                  title="Cancel"
+                                  className="p-1 rounded-lg bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 text-slate-700 dark:text-slate-300 cursor-pointer"
+                                  title="Cancel (Esc)"
                                 >
                                   <X className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             ) : (
-                              <div className="flex items-center justify-end gap-1.5 group">
+                              <div className="flex items-center justify-end gap-1.5 group/rate">
                                 <span className="text-amber-600 dark:text-amber-400 text-sm">
-                                  ₹{parseFloat(item.rate).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                  ₹{parseFloat(item.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                 </span>
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     setEditingCustomName(item.name);
                                     setCustomEditRate(item.rate);
                                   }}
-                                  className="p-1 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                                  className="p-1 rounded opacity-0 group-hover/rate:opacity-100 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
                                   title="Edit rate across all presets"
                                 >
                                   <Edit3 className="w-3 h-3" />
@@ -2569,6 +3153,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             )}
                           </td>
 
+                          {/* Used In Presets */}
                           <td className="p-3.5">
                             {item.presets && item.presets.length > 0 ? (
                               <div className="flex items-center gap-1.5 flex-wrap">
@@ -2576,7 +3161,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                   <span
                                     key={p.id}
                                     className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600"
-                                    title={`Preset #${p.id}: ${p.title}`}
+                                    title={`Preset #${p.id}: ${p.title} (Rate: ₹${p.rate})`}
                                   >
                                     #{p.id} {p.title}
                                   </span>
@@ -2584,10 +3169,12 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
                                 {item.presets.length > 3 && (
                                   <button
-                                    onClick={() => setExpandedPresetsName(isExpanded ? null : item.name)}
-                                    className="px-1.5 py-0.5 rounded text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                                    type="button"
+                                    onClick={() => setInspectPresetsModal({ isOpen: true, material: item })}
+                                    className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/20 transition cursor-pointer"
+                                    title="View all preset templates using this material"
                                   >
-                                    {isExpanded ? 'Show less' : `+${item.presets.length - 3} more`}
+                                    +{item.presets.length - 3} more
                                   </button>
                                 )}
                               </div>
@@ -2596,15 +3183,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             )}
                           </td>
 
+                          {/* Master Catalog Status */}
                           <td className="p-3.5 text-center">
                             {item.is_in_master ? (
                               <button
                                 type="button"
                                 onClick={() => handleMakePresetOnly(item)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-teal-500/10 hover:bg-rose-500/15 text-teal-700 hover:text-rose-600 dark:text-teal-300 dark:hover:text-rose-400 border border-teal-500/20 hover:border-rose-500/40 transition group cursor-pointer shadow-xs"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-500/10 hover:bg-rose-500/15 text-amber-700 hover:text-rose-600 dark:text-amber-300 dark:hover:text-rose-400 border border-amber-500/20 hover:border-rose-500/40 transition group cursor-pointer shadow-xs"
                                 title="Click to change to 'Preset only' (removes from Master Catalog)"
                               >
-                                <CheckCircle2 className="w-3 h-3 group-hover:hidden text-teal-600 dark:text-teal-400" />
+                                <CheckCircle2 className="w-3 h-3 group-hover:hidden text-amber-600 dark:text-amber-400" />
                                 <X className="w-3 h-3 hidden group-hover:inline text-rose-500" />
                                 <span className="group-hover:hidden">Master (₹{item.master_rate})</span>
                                 <span className="hidden group-hover:inline font-bold">To Preset Only ↩</span>
@@ -2617,14 +3205,16 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             )}
                           </td>
 
+                          {/* Actions (Edit Rate, To Master, and DELETE BUTTON ON EVERY ROW) */}
                           <td className="p-3.5 text-right">
                             <div className="flex items-center justify-end gap-1.5">
                               <button
+                                type="button"
                                 onClick={() => {
                                   setEditingCustomName(item.name);
                                   setCustomEditRate(item.rate);
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-[10px] transition flex items-center gap-1"
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-[10px] transition flex items-center gap-1 cursor-pointer"
                                 title="Edit rate across all presets"
                               >
                                 <Edit3 className="w-3 h-3" />
@@ -2633,8 +3223,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
                               {!item.is_in_master ? (
                                 <button
+                                  type="button"
                                   onClick={() => handleAddToMaster(item)}
-                                  className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[10px] shadow-sm transition flex items-center gap-1 cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] shadow-sm transition flex items-center gap-1 cursor-pointer"
                                   title="Add to Master Materials Catalog"
                                 >
                                   <Plus className="w-3 h-3" />
@@ -2642,6 +3233,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 </button>
                               ) : (
                                 <button
+                                  type="button"
                                   onClick={() => handleMakePresetOnly(item)}
                                   className="px-2.5 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold text-[10px] transition flex items-center gap-1 cursor-pointer"
                                   title="Change to Preset Only (remove from Master Catalog)"
@@ -2651,16 +3243,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 </button>
                               )}
 
-                              {item.is_direct && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCustomMaterial(item)}
-                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                                  title="Delete Custom Material"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              {/* DELETE BUTTON - Always Available for Every Material */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteCustomModal(item)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                                title={`Delete "${item.name}" (removes from custom materials & presets)`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -2670,6 +3261,80 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                 </tbody>
               </table>
             </div>
+
+            {/* Pagination & Summary Footer */}
+            <div className="p-4 bg-slate-50 dark:bg-slate-900/60 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+              <div className="text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-2">
+                <span>
+                  Showing{' '}
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    {filteredCustomMaterials.length === 0 ? 0 : customPerPage === 'ALL' ? 1 : ((customPage - 1) * parseInt(customPerPage, 10)) + 1}
+                  </span>{' '}
+                  to{' '}
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    {customPerPage === 'ALL' ? filteredCustomMaterials.length : Math.min(customPage * parseInt(customPerPage, 10), filteredCustomMaterials.length)}
+                  </span>{' '}
+                  of{' '}
+                  <span className="font-bold text-slate-900 dark:text-white">{filteredCustomMaterials.length}</span>{' '}
+                  materials
+                </span>
+                {filteredCustomMaterials.length < customMaterials.length && (
+                  <span className="text-[11px] text-amber-600 dark:text-amber-400 font-bold">
+                    (filtered from {customMaterials.length} total)
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                {/* Per Page Selector */}
+                <div className="flex items-center gap-1.5 text-slate-500 text-xs">
+                  <span>Per page:</span>
+                  <select
+                    value={customPerPage}
+                    onChange={(e) => {
+                      const val = e.target.value === 'ALL' ? 'ALL' : parseInt(e.target.value, 10);
+                      setCustomPerPage(val);
+                      setCustomPage(1);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none cursor-pointer"
+                  >
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                    <option value="ALL">All ({filteredCustomMaterials.length})</option>
+                  </select>
+                </div>
+
+                {/* Page Navigation Controls */}
+                {customPerPage !== 'ALL' && totalCustomPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setCustomPage(prev => Math.max(1, prev - 1))}
+                      disabled={customPage <= 1}
+                      className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                      title="Previous Page"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    <span className="px-2.5 py-1 rounded-lg font-mono font-bold text-xs text-slate-700 dark:text-slate-300">
+                      {customPage} / {totalCustomPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() => setCustomPage(prev => Math.min(totalCustomPages, prev + 1))}
+                      disabled={customPage >= totalCustomPages}
+                      className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                      title="Next Page"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -2678,7 +3343,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       {activeTab === 'dropdowns' && (
         <div className="space-y-6">
           {dropdownActionMsg && (
-            <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-800 dark:text-teal-200 text-xs font-bold flex items-center justify-between shadow-sm animate-fadeIn">
+            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-between shadow-sm animate-fadeIn">
               <span>{dropdownActionMsg}</span>
               <button onClick={() => setDropdownActionMsg('')} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
@@ -2929,7 +3594,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
               <div className="flex items-center justify-between text-xs font-bold text-slate-500">
                 <span>Total Rate Revisions</span>
-                <History className="w-4 h-4 text-teal-500" />
+                <History className="w-4 h-4 text-amber-500" />
               </div>
               <p className="text-2xl font-black text-slate-900 dark:text-white font-mono">{totalRevisions}</p>
               <p className="text-[11px] text-slate-400">Recorded price updates</p>
@@ -2945,20 +3610,20 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
 
             <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
-              <div className="flex items-center justify-between text-xs font-bold text-emerald-500">
+              <div className="flex items-center justify-between text-xs font-bold text-amber-500">
                 <span>Price Reductions</span>
-                <ArrowDownRight className="w-4 h-4 text-emerald-500" />
+                <ArrowDownRight className="w-4 h-4 text-amber-500" />
               </div>
-              <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">{priceDecreases}</p>
+              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 font-mono">{priceDecreases}</p>
               <p className="text-[11px] text-slate-400">Lower purchase rates</p>
             </div>
 
             <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 shadow-md space-y-1">
               <div className="flex items-center justify-between text-xs font-bold text-slate-500">
                 <span>Avg Rate Variance</span>
-                <Activity className="w-4 h-4 text-teal-500" />
+                <Activity className="w-4 h-4 text-amber-500" />
               </div>
-              <p className={`text-2xl font-black font-mono ${parseFloat(avgChangePct) >= 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+              <p className={`text-2xl font-black font-mono ${parseFloat(avgChangePct) >= 0 ? 'text-rose-500' : 'text-amber-500'}`}>
                 {avgChangePct > 0 ? `+${avgChangePct}%` : `${avgChangePct}%`}
               </p>
               <p className="text-[11px] text-slate-400">Average price shift</p>
@@ -2974,7 +3639,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               <select
                 value={selectedHistoryItem}
                 onChange={(e) => setSelectedHistoryItem(e.target.value)}
-                className="px-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold outline-none focus:border-teal-500"
+                className="px-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-semibold outline-none focus:border-amber-500"
               >
                 <option value="ALL">-- All Recent Material Revisions --</option>
                 {Array.from(new Set(rateHistory.map(h => h.material_name))).map(name => (
@@ -2990,7 +3655,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
           <div className="bg-white dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-md overflow-hidden">
             <div className="p-4 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <History className="w-4 h-4 text-teal-500" />
+                <History className="w-4 h-4 text-amber-500" />
                 Material Rate Revision Audit Trail
               </h2>
               <span className="text-xs text-slate-400 font-semibold">
@@ -3044,14 +3709,14 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold font-mono ${
                               isUp
                                 ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
-                                : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                             }`}>
                               {isUp ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
                               <span>{isUp ? `+₹${item.rate_diff.toFixed(2)} (${item.change_percent}%)` : `₹${item.rate_diff.toFixed(2)} (${item.change_percent}%)`}</span>
                             </span>
                           </td>
                           <td className="p-3.5 text-center">
-                            <span className="px-2.5 py-1 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300 font-semibold border border-teal-500/20 text-[11px]">
+                            <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold border border-amber-500/20 text-[11px]">
                               {item.source}
                             </span>
                           </td>
@@ -3087,7 +3752,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
             {/* Header */}
             <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="p-3 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/20">
+              <div className="p-3 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                 <Upload className="w-6 h-6" />
               </div>
               <div>
@@ -3101,9 +3766,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             </div>
 
             {/* Information Alert Box */}
-            <div className="p-4 rounded-2xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-slate-800 dark:text-teal-200 text-xs space-y-1.5">
-              <div className="font-bold text-teal-900 dark:text-teal-300 flex items-center gap-2">
-                <Zap className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-700/60 text-slate-800 dark:text-amber-200 text-xs space-y-1.5">
+              <div className="font-bold text-amber-900 dark:text-amber-300 flex items-center gap-2">
+                <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 <span>Automated Rate Sync & History Tracking</span>
               </div>
               <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
@@ -3114,8 +3779,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             {/* File Drag & Drop Upload Zone */}
             <div className="space-y-3">
               <label className="block w-full cursor-pointer group">
-                <div className="p-6 border-2 border-dashed border-teal-500/50 hover:border-teal-500 bg-slate-50 hover:bg-teal-50/50 dark:bg-slate-950 dark:hover:bg-slate-800/80 rounded-2xl text-center transition-all shadow-inner">
-                  <Upload className="w-8 h-8 text-teal-600 dark:text-teal-400 mx-auto mb-2 group-hover:scale-110 transition-transform" />
+                <div className="p-6 border-2 border-dashed border-amber-500/50 hover:border-amber-500 bg-slate-50 hover:bg-amber-50/50 dark:bg-slate-950 dark:hover:bg-slate-800/80 rounded-2xl text-center transition-all shadow-inner">
+                  <Upload className="w-8 h-8 text-amber-600 dark:text-amber-400 mx-auto mb-2 group-hover:scale-110 transition-transform" />
                   <span className="text-sm font-extrabold text-slate-900 dark:text-white block">
                     Click to Select Tally Export File
                   </span>
@@ -3194,28 +3859,28 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     onClick={() => handleApplyPresetTemplate('squire_pipes')}
                     className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
                   >
-                    <span>🔩 MS Squire Pipes (Gauge ➔ Pipe Size)</span>
+                    <span>MS Squire Pipes (Gauge → Pipe Size)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleApplyPresetTemplate('power_supplies')}
                     className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/50 text-amber-700 dark:text-amber-300 font-bold text-xs border border-amber-200 dark:border-amber-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
                   >
-                    <span>⚡ Power Supplies (Brand ➔ Wattage)</span>
+                    <span>Power Supplies (Brand → Wattage)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleApplyPresetTemplate('led_modules')}
                     className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-cyan-50 dark:hover:bg-cyan-950/50 text-cyan-700 dark:text-cyan-300 font-bold text-xs border border-cyan-200 dark:border-cyan-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
                   >
-                    <span>💡 LED Modules (Series ➔ Module)</span>
+                    <span>LED Modules (Series → Module)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleApplyPresetTemplate('acrylic_sheets')}
                     className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-purple-50 dark:hover:bg-purple-950/50 text-purple-700 dark:text-purple-300 font-bold text-xs border border-purple-200 dark:border-purple-800 shadow-xs transition flex items-center gap-1.5 cursor-pointer hover:scale-105 active:scale-95"
                   >
-                    <span>📄 Acrylic Sheets (Grade ➔ Thickness)</span>
+                    <span>Acrylic Sheets (Grade → Thickness)</span>
                   </button>
                 </div>
               </div>
@@ -3283,7 +3948,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     {[
                       { id: 'indigo', label: 'Indigo', dot: 'bg-indigo-500', selected: 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-400/40 shadow-xs shadow-indigo-500/20', unselected: 'bg-indigo-50/80 hover:bg-indigo-100/80 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/80' },
                       { id: 'amber', label: 'Amber', dot: 'bg-amber-500', selected: 'bg-amber-500 text-white border-amber-500 ring-2 ring-amber-400/40 shadow-xs shadow-amber-500/20', unselected: 'bg-amber-50/80 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/80' },
-                      { id: 'emerald', label: 'Emerald', dot: 'bg-emerald-500', selected: 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-400/40 shadow-xs shadow-emerald-500/20', unselected: 'bg-emerald-50/80 hover:bg-emerald-100/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/80' },
+                      { id: 'emerald', label: 'Emerald', dot: 'bg-amber-500', selected: 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-400/40 shadow-xs shadow-amber-500/20', unselected: 'bg-amber-50/80 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/80' },
                       { id: 'cyan', label: 'Cyan', dot: 'bg-cyan-500', selected: 'bg-cyan-600 text-white border-cyan-600 ring-2 ring-cyan-400/40 shadow-xs shadow-cyan-500/20', unselected: 'bg-cyan-50/80 hover:bg-cyan-100/80 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 text-cyan-700 dark:text-cyan-300 border-cyan-200/80 dark:border-cyan-800/80' },
                       { id: 'purple', label: 'Purple', dot: 'bg-purple-500', selected: 'bg-purple-600 text-white border-purple-600 ring-2 ring-purple-400/40 shadow-xs shadow-purple-500/20', unselected: 'bg-purple-50/80 hover:bg-purple-100/80 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-800/80' },
                       { id: 'rose', label: 'Rose', dot: 'bg-rose-500', selected: 'bg-rose-600 text-white border-rose-600 ring-2 ring-rose-400/40 shadow-xs shadow-rose-500/20', unselected: 'bg-rose-50/80 hover:bg-rose-100/80 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/80' }
@@ -3312,8 +3977,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               <div className="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/60">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 overflow-hidden">
-                    <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 shrink-0">
-                      ⚡ Auto-Linked Keywords:
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1 shrink-0">
+                      Auto-Linked Keywords:
                     </span>
                     <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
                       {dropdownForm.trigger_keywords || autoDetectDropdownSettings(dropdownForm.name).keywords || '(will auto-generate from name)'}
@@ -3366,9 +4031,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         setMaterialPickerSourceFilter('ALL');
                         setShowMaterialPickerModal(true);
                       }}
-                      className="px-3.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-bold text-xs border border-emerald-300 dark:border-emerald-800 transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      className="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 font-bold text-xs border border-amber-300 dark:border-amber-800 transition flex items-center gap-1.5 cursor-pointer shadow-xs"
                     >
-                      <Database className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <Database className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                       <span>Add from Materials List</span>
                     </button>
                     <button
@@ -3557,13 +4222,13 @@ export default function MaterialsPage({ onUpdateUndoState }) {
             {/* Modal Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                   <Database className="w-5 h-5" />
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                     <span>Select Products from Materials List</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
                       {allAvailableMaterials.length} Items Available
                     </span>
                   </h2>
@@ -3593,7 +4258,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     value={materialPickerSearch}
                     onChange={(e) => setMaterialPickerSearch(e.target.value)}
                     placeholder="Search materials by name, category, or specifications..."
-                    className="w-full pl-10 pr-8 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500 shadow-2xs"
+                    className="w-full pl-10 pr-8 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 shadow-2xs"
                   />
                   {materialPickerSearch && (
                     <button
@@ -3663,7 +4328,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   )}
                 </div>
                 <div className="text-slate-500 font-medium">
-                  Showing <span className="font-bold text-slate-800 dark:text-slate-200">{filteredPickerMaterials.length}</span> matching materials • <span className="font-bold text-emerald-600 dark:text-emerald-400">{materialPickerSelectedKeys.length} selected</span>
+                  Showing <span className="font-bold text-slate-800 dark:text-slate-200">{filteredPickerMaterials.length}</span> matching materials • <span className="font-bold text-amber-600 dark:text-amber-400">{materialPickerSelectedKeys.length} selected</span>
                 </div>
               </div>
             </div>
@@ -3686,7 +4351,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         onClick={() => handleTogglePickerSelection(mat.uniqueKey)}
                         className={`p-3 rounded-xl border transition cursor-pointer flex items-start gap-3 select-none ${
                           isSelected
-                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-400 dark:border-emerald-600/80 shadow-xs'
+                            ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-400 dark:border-amber-600/80 shadow-xs'
                             : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
@@ -3694,14 +4359,14 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => {}} 
-                          className="mt-1 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
+                          className="mt-1 w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                               {mat.name}
                             </span>
-                            <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
+                            <span className="text-xs font-bold font-mono text-amber-600 dark:text-amber-400 shrink-0">
                               ₹{mat.rate || 0} <span className="text-[10px] font-normal text-slate-400">/{mat.unit}</span>
                             </span>
                           </div>
@@ -3769,7 +4434,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   type="button"
                   disabled={materialPickerSelectedKeys.length === 0}
                   onClick={handleImportSelectedMaterials}
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-md shadow-emerald-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs shadow-md shadow-amber-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
                   <span>Add {materialPickerSelectedKeys.length} Selected Product{materialPickerSelectedKeys.length === 1 ? '' : 's'}</span>
@@ -3777,6 +4442,306 @@ export default function MaterialsPage({ onUpdateUndoState }) {
               </div>
             </div>
           </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Custom Material Delete Confirmation Modal (Portaled) */}
+      {deleteCustomModal.isOpen && createPortal(
+        <div 
+          className="fixed inset-0 z-[9999] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDeleteCustomModal({ isOpen: false, item: null, isBulk: false, bulkItems: [] });
+          }}
+        >
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+            {/* Header */}
+            <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-start gap-4">
+              <div className="p-3 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 shrink-0">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <div className="flex-1">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {deleteCustomModal.isBulk ? `Delete ${deleteCustomModal.bulkItems.length} Custom Materials?` : `Delete "${deleteCustomModal.item?.name}"?`}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  This action will permanently delete the material{deleteCustomModal.isBulk ? 's' : ''} from the custom catalog and remove {deleteCustomModal.isBulk ? 'them' : 'it'} from all preset templates where {deleteCustomModal.isBulk ? 'they are' : 'it is'} configured.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteCustomModal({ isOpen: false, item: null, isBulk: false, bulkItems: [] })}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body: Affected details */}
+            <div className="p-6 space-y-4 max-h-72 overflow-y-auto">
+              {!deleteCustomModal.isBulk && deleteCustomModal.item && (
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Material Name:</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{deleteCustomModal.item.name}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Unit & Preset Rate:</span>
+                    <span className="font-bold font-mono text-amber-600 dark:text-amber-400">
+                      ₹{parseFloat(deleteCustomModal.item.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })} / {normalizeUnit(deleteCustomModal.item.unit)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Used In Presets:</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      {deleteCustomModal.item.preset_count > 0 ? `${deleteCustomModal.item.preset_count} preset templates` : 'None (Direct Custom Item)'}
+                    </span>
+                  </div>
+                  {deleteCustomModal.item.presets && deleteCustomModal.item.presets.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1.5">
+                        Affected Presets ({deleteCustomModal.item.presets.length}):
+                      </span>
+                      <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                        {deleteCustomModal.item.presets.map(p => (
+                          <span key={p.id} className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                            #{p.id} {p.title}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {deleteCustomModal.isBulk && (
+                <div className="space-y-2">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                    Materials to be deleted ({deleteCustomModal.bulkItems.length}):
+                  </span>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-xl overflow-hidden max-h-48 overflow-y-auto">
+                    {deleteCustomModal.bulkItems.map(m => (
+                      <div key={m.name} className="p-2.5 flex items-center justify-between text-xs bg-slate-50/50 dark:bg-slate-800/40">
+                        <span className="font-bold text-slate-800 dark:text-slate-200 truncate mr-2">{m.name}</span>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {m.preset_count > 0 ? `${m.preset_count} presets` : 'Direct'} • ₹{m.rate}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteCustomModal({ isOpen: false, item: null, isBulk: false, bulkItems: [] })}
+                className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteCustom}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md shadow-rose-600/30 transition hover:scale-[1.02] active:scale-95 cursor-pointer flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Confirm Delete</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Presets Inspector Modal (Portaled) */}
+      {inspectPresetsModal.isOpen && inspectPresetsModal.material && createPortal(
+        <div 
+          className="fixed inset-0 z-[9999] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectPresetsModal({ isOpen: false, material: null });
+          }}
+        >
+          <div className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[85vh]">
+            {/* Header */}
+            <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <span className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                  <Layers className="w-5 h-5" />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    {inspectPresetsModal.material.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Configured across {inspectPresetsModal.material.presets?.length || 0} preset templates • Preset Rate: ₹{parseFloat(inspectPresetsModal.material.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}/{normalizeUnit(inspectPresetsModal.material.unit)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectPresetsModal({ isOpen: false, material: null })}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body: Presets List */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                All Preset Templates Configured With This Material
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {(inspectPresetsModal.material.presets || []).map(p => (
+                  <div
+                    key={p.id}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 flex items-center justify-between gap-2 shadow-xs"
+                  >
+                    <div className="min-w-0 flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shrink-0">
+                        #{p.id}
+                      </span>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                        {p.title}
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400 shrink-0">
+                      ₹{parseFloat(p.rate || inspectPresetsModal.material.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                Editing rate or unit here synchronizes across all these presets automatically.
+              </span>
+              <button
+                type="button"
+                onClick={() => setInspectPresetsModal({ isOpen: false, material: null })}
+                className="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Global Professional Confirmation Modal (Portaled) */}
+      {confirmModal.isOpen && createPortal(
+        <div 
+          className="fixed inset-0 z-[99999] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeConfirmDialog();
+          }}
+        >
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col p-6 animate-scaleIn">
+            <div className="flex items-start gap-4">
+              <div className={`p-3.5 rounded-2xl shrink-0 ${
+                confirmModal.icon === 'trash' || confirmModal.variant === 'danger'
+                  ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                  : confirmModal.icon === 'sparkles'
+                  ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20'
+                  : confirmModal.icon === 'info'
+                  ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20'
+                  : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+              }`}>
+                {confirmModal.icon === 'trash' ? (
+                  <Trash2 className="w-6 h-6" />
+                ) : confirmModal.icon === 'sparkles' ? (
+                  <Sparkles className="w-6 h-6" />
+                ) : confirmModal.icon === 'info' ? (
+                  <Info className="w-6 h-6" />
+                ) : (
+                  <AlertCircle className="w-6 h-6" />
+                )}
+              </div>
+              <div className="flex-1 min-w-0 pt-0.5">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
+                  {confirmModal.title}
+                </h3>
+                <p className="mt-2 text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed">
+                  {confirmModal.message}
+                </p>
+                {confirmModal.subMessage && (
+                  <div className="mt-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 text-[11px] text-slate-500 dark:text-slate-400 font-mono break-all leading-tight">
+                    {confirmModal.subMessage}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={closeConfirmDialog}
+                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs transition cursor-pointer"
+              >
+                {confirmModal.cancelText || 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cb = confirmModal.onConfirm;
+                  closeConfirmDialog();
+                  if (typeof cb === 'function') cb();
+                }}
+                className={`px-5 py-2 rounded-xl text-white font-bold text-xs shadow-md transition hover:scale-[1.02] active:scale-95 cursor-pointer flex items-center gap-1.5 ${
+                  confirmModal.variant === 'danger'
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/30'
+                    : confirmModal.variant === 'amber' || confirmModal.variant === 'warning'
+                    ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/30'
+                    : confirmModal.variant === 'teal'
+                    ? 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/30'
+                    : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/30'
+                }`}
+              >
+                {confirmModal.confirmText || 'Confirm'}
+              </button>
+            </div>
+            <div className="mt-2 text-[10px] text-slate-400 text-center flex items-center justify-center gap-2">
+              <span>Press <kbd className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[9px] font-mono">Enter ↵</kbd> to confirm</span>
+              <span>•</span>
+              <span><kbd className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[9px] font-mono">Esc</kbd> to cancel</span>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Global Professional Toast Notification Banner (Portaled) */}
+      {toastNotification.show && createPortal(
+        <div className={`fixed top-5 right-5 z-[999999] flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border backdrop-blur-md animate-slideDown max-w-md ${
+          toastNotification.type === 'error'
+            ? 'bg-rose-950/95 text-rose-100 border-rose-500/40 shadow-rose-950/50'
+            : toastNotification.type === 'info'
+            ? 'bg-slate-900/95 text-slate-100 border-indigo-500/40 shadow-slate-950/50'
+            : 'bg-amber-950/95 text-amber-100 border-amber-500/40 shadow-amber-950/50'
+        }`}>
+          {toastNotification.type === 'error' ? (
+            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
+          ) : toastNotification.type === 'info' ? (
+            <Info className="w-5 h-5 text-indigo-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 text-amber-400 shrink-0" />
+          )}
+          <span className="text-xs font-medium leading-snug flex-1">
+            {toastNotification.message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setToastNotification(prev => ({ ...prev, show: false }))}
+            className="p-1 rounded-lg text-slate-400 hover:text-white transition cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>,
         document.body
       )}

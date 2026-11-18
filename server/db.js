@@ -164,6 +164,103 @@ db.serialize(() => {
               { group: 'Specialty Modules', name: '4 Lens module 1 SQFEET 1 6 INCH THICK 3W', specs: '3W (1 Sqft 16" Thick)', unit: 'NOS', qty: 1, rate: 38 },
               { group: 'Specialty Modules', name: 'LED with PCB 1 mtr DC S/S 12 modl 18W', specs: '18W (1mtr DC S/S 12 modl)', unit: 'NOS', qty: 1, rate: 55 }
             ])
+          },
+          {
+            name: 'ACP',
+            trigger_keywords: 'acp, acp sheet, archer, alstone, eurobond, acp er, wooden acp, mirror acp, burgandy, burgundy, acp cladding',
+            label: 'Select ACP:',
+            target_section: 'all',
+            badge_color: 'amber',
+            options: JSON.stringify([
+              { group: 'Archer & Alstone', name: 'Archer 1111 3mm', specs: '3mm', unit: 'Sqft', qty: 1, rate: 72 },
+              { group: 'Archer & Alstone', name: 'Alstone', specs: 'Standard', unit: 'sqft', qty: 1, rate: 90 },
+              { group: 'Eurobond Standard', name: 'Eurobond Normal Colour 3mm', specs: '3mm Normal Colour', unit: 'Sqft', qty: 1, rate: 98 },
+              { group: 'Eurobond Standard', name: 'Eurobond 4mm x 0.25mm', specs: '4mm x 0.25mm', unit: 'Sqft', qty: 1, rate: 102 },
+              { group: 'Eurobond Standard', name: 'Eurobond 4mm x 0.5mm', specs: '4mm x 0.5mm', unit: 'Sqft', qty: 1, rate: 153 },
+              { group: 'Eurobond Specialty & Wooden', name: 'Eurobond wooden acp 3mm', specs: '3mm Wooden', unit: 'Sqft', qty: 1, rate: 136 },
+              { group: 'Eurobond Specialty & Wooden', name: 'Eurobond wooden acp 4mm', specs: '4mm Wooden', unit: 'Sqft', qty: 1, rate: 203 },
+              { group: 'Eurobond Specialty & Wooden', name: 'Eurobond Mirror gold & silver 3mm', specs: '3mm Mirror Gold & Silver', unit: 'Sqft', qty: 1, rate: 170 },
+              { group: 'ACP ER Series', name: 'Acp ER 1021', specs: 'ER 1021', unit: 'sqft', qty: 1, rate: 110 },
+              { group: 'ACP ER Series', name: 'Acp ER 2035', specs: 'ER 2035', unit: 'sqft', qty: 1, rate: 125 },
+              { group: 'Specialty ACP', name: 'VA 116 35M Burgundy', specs: 'VA 116 35M Burgundy', unit: 'Sqft', qty: 1, rate: 99 }
+            ])
+          },
+          {
+            name: 'Multiwood',
+            trigger_keywords: 'multiwood, bestwood, thomson, eco plus, besrwood, multi wood',
+            label: 'Select Multiwood:',
+            target_section: 'structure',
+            badge_color: 'amber',
+            options: JSON.stringify([
+              { group: 'Bestwood', name: '5mm Best wood', specs: '5mm', unit: 'NOS', qty: 1, rate: 1792 },
+              { group: 'Bestwood', name: '8MM(bestwood)', specs: '8mm', unit: 'NOS', qty: 1, rate: 2470 },
+              { group: 'Bestwood', name: '17 MM(besrwood)', specs: '17mm', unit: 'NOS', qty: 1, rate: 4216 },
+              { group: 'Thomson', name: '5mm Thomson Eco Plus', specs: '5mm Eco Plus', unit: 'NOS', qty: 1, rate: 1441 }
+            ])
+          },
+          {
+            name: 'Squire Pipe',
+            trigger_keywords: 'squire pipe, square pipe, ms pipe, ms square pipe, box pipe, pipe frame, squire',
+            label: 'Select:',
+            target_section: 'structure',
+            badge_color: 'indigo',
+            options: JSON.stringify([
+              { group: 'Squire Pipe 1/2"', name: 'Squire Pipe 1/2" - 14 Gauge (5.5 KG)', specs: '14 Gauge (5.5 KG)', unit: 'Kg', qty: 5.5, rate: 0, kg: 5.5, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1/2"', name: 'Squire Pipe 1/2" - 16 Gauge (4 KG)', specs: '16 Gauge (4 KG)', unit: 'Kg', qty: 4, rate: 0, kg: 4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1/2"', name: 'Squire Pipe 1/2" - 18 Gauge (3.2 KG)', specs: '18 Gauge (3.2 KG)', unit: 'Kg', qty: 3.2, rate: 0, kg: 3.2, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 3/4"', name: 'Squire Pipe 3/4" - 14 Gauge (7.2 KG)', specs: '14 Gauge (7.2 KG)', unit: 'Kg', qty: 7.2, rate: 0, kg: 7.2, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 3/4"', name: 'Squire Pipe 3/4" - 16 Gauge (5 KG)', specs: '16 Gauge (5 KG)', unit: 'Kg', qty: 5, rate: 0, kg: 5, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 3/4"', name: 'Squire Pipe 3/4" - 18 Gauge (4 KG)', specs: '18 Gauge (4 KG)', unit: 'Kg', qty: 4, rate: 0, kg: 4, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 1"', name: 'Squire Pipe 1" - 14 Gauge (7.2 KG)', specs: '14 Gauge (7.2 KG)', unit: 'Kg', qty: 7.2, rate: 0, kg: 7.2, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1"', name: 'Squire Pipe 1" - 16 Gauge (6.3 KG)', specs: '16 Gauge (6.3 KG)', unit: 'Kg', qty: 6.3, rate: 0, kg: 6.3, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1"', name: 'Squire Pipe 1" - 18 Gauge (5.5 KG)', specs: '18 Gauge (5.5 KG)', unit: 'Kg', qty: 5.5, rate: 0, kg: 5.5, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 1" x 1/2"', name: 'Squire Pipe 1" x 1/2" - 14 Gauge (6.8 KG)', specs: '14 Gauge (6.8 KG)', unit: 'Kg', qty: 6.8, rate: 0, kg: 6.8, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1" x 1/2"', name: 'Squire Pipe 1" x 1/2" - 16 Gauge (5.4 KG)', specs: '16 Gauge (5.4 KG)', unit: 'Kg', qty: 5.4, rate: 0, kg: 5.4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1" x 1/2"', name: 'Squire Pipe 1" x 1/2" - 18 Gauge (4.3 KG)', specs: '18 Gauge (4.3 KG)', unit: 'Kg', qty: 4.3, rate: 0, kg: 4.3, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 1.1/4"', name: 'Squire Pipe 1.1/4" - 14 Gauge (9.7 KG)', specs: '14 Gauge (9.7 KG)', unit: 'Kg', qty: 9.7, rate: 0, kg: 9.7, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1.1/4"', name: 'Squire Pipe 1.1/4" - 16 Gauge (7.4 KG)', specs: '16 Gauge (7.4 KG)', unit: 'Kg', qty: 7.4, rate: 0, kg: 7.4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1.1/4"', name: 'Squire Pipe 1.1/4" - 18 Gauge (6.6 KG)', specs: '18 Gauge (6.6 KG)', unit: 'Kg', qty: 6.6, rate: 0, kg: 6.6, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 1.5"', name: 'Squire Pipe 1.5" - 14 Gauge (12.2 KG)', specs: '14 Gauge (12.2 KG)', unit: 'Kg', qty: 12.2, rate: 0, kg: 12.2, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1.5"', name: 'Squire Pipe 1.5" - 16 Gauge (9.6 KG)', specs: '16 Gauge (9.6 KG)', unit: 'Kg', qty: 9.6, rate: 0, kg: 9.6, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1.5"', name: 'Squire Pipe 1.5" - 18 Gauge (8.4 KG)', specs: '18 Gauge (8.4 KG)', unit: 'Kg', qty: 8.4, rate: 0, kg: 8.4, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 1 x 1.5"', name: 'Squire Pipe 1 x 1.5" - 14 Gauge (10.7 KG)', specs: '14 Gauge (10.7 KG)', unit: 'Kg', qty: 10.7, rate: 0, kg: 10.7, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1 x 1.5"', name: 'Squire Pipe 1 x 1.5" - 16 Gauge (7.4 KG)', specs: '16 Gauge (7.4 KG)', unit: 'Kg', qty: 7.4, rate: 0, kg: 7.4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1 x 1.5"', name: 'Squire Pipe 1 x 1.5" - 18 Gauge (6.6 KG)', specs: '18 Gauge (6.6 KG)', unit: 'Kg', qty: 6.6, rate: 0, kg: 6.6, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 2"', name: 'Squire Pipe 2" - 14 Gauge (16.5 KG)', specs: '14 Gauge (16.5 KG)', unit: 'Kg', qty: 16.5, rate: 0, kg: 16.5, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 2"', name: 'Squire Pipe 2" - 16 Gauge (12.8 KG)', specs: '16 Gauge (12.8 KG)', unit: 'Kg', qty: 12.8, rate: 0, kg: 12.8, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 2"', name: 'Squire Pipe 2" - 18 Gauge (11.4 KG)', specs: '18 Gauge (11.4 KG)', unit: 'Kg', qty: 11.4, rate: 0, kg: 11.4, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 1.5" x 3/4"', name: 'Squire Pipe 1.5" x 3/4" - 14 Gauge (10.7 KG)', specs: '14 Gauge (10.7 KG)', unit: 'Kg', qty: 10.7, rate: 0, kg: 10.7, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 1.5" x 3/4"', name: 'Squire Pipe 1.5" x 3/4" - 16 Gauge (7.4 KG)', specs: '16 Gauge (7.4 KG)', unit: 'Kg', qty: 7.4, rate: 0, kg: 7.4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 1.5" x 3/4"', name: 'Squire Pipe 1.5" x 3/4" - 18 Gauge (6.6 KG)', specs: '18 Gauge (6.6 KG)', unit: 'Kg', qty: 6.6, rate: 0, kg: 6.6, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 2" x 1"', name: 'Squire Pipe 2" x 1" - 14 Gauge (15 KG)', specs: '14 Gauge (15 KG)', unit: 'Kg', qty: 15, rate: 0, kg: 15, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 2" x 1"', name: 'Squire Pipe 2" x 1" - 16 Gauge (9.6 KG)', specs: '16 Gauge (9.6 KG)', unit: 'Kg', qty: 9.6, rate: 0, kg: 9.6, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 2" x 1"', name: 'Squire Pipe 2" x 1" - 18 Gauge (8.4 KG)', specs: '18 Gauge (8.4 KG)', unit: 'Kg', qty: 8.4, rate: 0, kg: 8.4, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 2.5" X 1.5"', name: 'Squire Pipe 2.5" X 1.5" - 14 Gauge (18 KG)', specs: '14 Gauge (18 KG)', unit: 'Kg', qty: 18, rate: 0, kg: 18, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 2.5" X 1.5"', name: 'Squire Pipe 2.5" X 1.5" - 16 Gauge (13 KG)', specs: '16 Gauge (13 KG)', unit: 'Kg', qty: 13, rate: 0, kg: 13, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 2.5" X 1.5"', name: 'Squire Pipe 2.5" X 1.5" - 18 Gauge (11 KG)', specs: '18 Gauge (11 KG)', unit: 'Kg', qty: 11, rate: 0, kg: 11, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 3" X 1.5"', name: 'Squire Pipe 3" X 1.5" - 14 Gauge (19.3 KG)', specs: '14 Gauge (19.3 KG)', unit: 'Kg', qty: 19.3, rate: 0, kg: 19.3, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 3" X 1.5"', name: 'Squire Pipe 3" X 1.5" - 16 Gauge (15.4 KG)', specs: '16 Gauge (15.4 KG)', unit: 'Kg', qty: 15.4, rate: 0, kg: 15.4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 3" X 1.5"', name: 'Squire Pipe 3" X 1.5" - 18 Gauge (13.2 KG)', specs: '18 Gauge (13.2 KG)', unit: 'Kg', qty: 13.2, rate: 0, kg: 13.2, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 4" x 2"', name: 'Squire Pipe 4" x 2" - 14 Gauge (24.8 KG)', specs: '14 Gauge (24.8 KG)', unit: 'Kg', qty: 24.8, rate: 0, kg: 24.8, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 4" x 2"', name: 'Squire Pipe 4" x 2" - 16 Gauge (19.7 KG)', specs: '16 Gauge (19.7 KG)', unit: 'Kg', qty: 19.7, rate: 0, kg: 19.7, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 4" x 2"', name: 'Squire Pipe 4" x 2" - 18 Gauge (16.2 KG)', specs: '18 Gauge (16.2 KG)', unit: 'Kg', qty: 16.2, rate: 0, kg: 16.2, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 4" x 1"', name: 'Squire Pipe 4" x 1" - 16 Gauge (15.4 KG)', specs: '16 Gauge (15.4 KG)', unit: 'Kg', qty: 15.4, rate: 0, kg: 15.4, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 3 X 1', name: 'Squire Pipe 3 X 1 - 14 Gauge (17.6 KG)', specs: '14 Gauge (17.6 KG)', unit: 'Kg', qty: 17.6, rate: 0, kg: 17.6, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 3 X 1', name: 'Squire Pipe 3 X 1 - 16 Gauge (13 KG)', specs: '16 Gauge (13 KG)', unit: 'Kg', qty: 13, rate: 0, kg: 13, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 3 X 1', name: 'Squire Pipe 3 X 1 - 18 Gauge (11 KG)', specs: '18 Gauge (11 KG)', unit: 'Kg', qty: 11, rate: 0, kg: 11, gauge: '18 Gauge' },
+              { group: 'Squire Pipe 3"', name: 'Squire Pipe 3" - 14 Gauge (27 KG)', specs: '14 Gauge (27 KG)', unit: 'Kg', qty: 27, rate: 0, kg: 27, gauge: '14 Gauge' },
+              { group: 'Squire Pipe 3"', name: 'Squire Pipe 3" - 16 Gauge (23.5 KG)', specs: '16 Gauge (23.5 KG)', unit: 'Kg', qty: 23.5, rate: 0, kg: 23.5, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 4 x 4 14 Gauge', name: 'Squire Pipe 4 x 4 14 Gauge - 14 Gauge (38 KG)', specs: '14 Gauge (38 KG)', unit: 'Kg', qty: 38, rate: 0, kg: 38, gauge: '14 Gauge' },
+              { group: 'Squire pipe 1.5 x 1/2', name: 'Squire pipe 1.5 x 1/2 - 16 Gauge (5.8 KG)', specs: '16 Gauge (5.8 KG)', unit: 'Kg', qty: 5.8, rate: 0, kg: 5.8, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 6 X 1', name: 'Squire Pipe 6 X 1 - 16 Gauge (26 KG)', specs: '16 Gauge (26 KG)', unit: 'Kg', qty: 26, rate: 0, kg: 26, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 7 X 1', name: 'Squire Pipe 7 X 1 - 16 Gauge (30 KG)', specs: '16 Gauge (30 KG)', unit: 'Kg', qty: 30, rate: 0, kg: 30, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 8 X 1', name: 'Squire Pipe 8 X 1 - 16 Gauge (36 KG)', specs: '16 Gauge (36 KG)', unit: 'Kg', qty: 36, rate: 0, kg: 36, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 10 X 1', name: 'Squire Pipe 10 X 1 - 16 Gauge (43 KG)', specs: '16 Gauge (43 KG)', unit: 'Kg', qty: 43, rate: 0, kg: 43, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 6 X 3', name: 'Squire Pipe 6 X 3 - 16 Gauge (43 KG)', specs: '16 Gauge (43 KG)', unit: 'Kg', qty: 43, rate: 0, kg: 43, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 5 x 2.5', name: 'Squire Pipe 5 x 2.5 - 16 Gauge (34 KG)', specs: '16 Gauge (34 KG)', unit: 'Kg', qty: 34, rate: 0, kg: 34, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 2.5 x 1/2', name: 'Squire Pipe 2.5 x 1/2 - 16 Gauge (8 KG)', specs: '16 Gauge (8 KG)', unit: 'Kg', qty: 8, rate: 0, kg: 8, gauge: '16 Gauge' },
+              { group: 'Squire Pipe 5/8', name: 'Squire Pipe 5/8 - 18 Gauge (3.2 KG)', specs: '18 Gauge (3.2 KG)', unit: 'Kg', qty: 3.2, rate: 0, kg: 3.2, gauge: '18 Gauge' }
+            ])
           }
         ];
 
@@ -216,11 +313,18 @@ db.serialize(() => {
       tax_percent REAL DEFAULT 18,
       tax_amount REAL DEFAULT 0,
       frame_items TEXT,
+      frame_images TEXT,
       frame_total REAL DEFAULT 0,
       grand_total REAL DEFAULT 0,
       rounded_total REAL DEFAULT 0,
       terms_conditions TEXT,
-      status TEXT DEFAULT 'Draft',
+      status TEXT DEFAULT 'Designer Part',
+      options TEXT,
+      active_option_index INTEGER DEFAULT 0,
+      approval_status TEXT DEFAULT 'pending',
+      approved_by TEXT,
+      approved_at DATETIME,
+      approval_notes TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
@@ -236,6 +340,7 @@ db.serialize(() => {
         { name: 'estimator_name', type: 'TEXT' },
         { name: 'images', type: 'TEXT' },
         { name: 'frame_items', type: 'TEXT' },
+        { name: 'frame_images', type: 'TEXT' },
         { name: 'frame_total', type: 'REAL DEFAULT 0' },
         { name: 'rounded_total', type: 'REAL DEFAULT 0' },
         { name: 'category', type: "TEXT DEFAULT 'Signage (BS)'" },
@@ -246,7 +351,15 @@ db.serialize(() => {
         { name: 'is_locked', type: 'INTEGER DEFAULT 0' },
         { name: 'locked_by', type: 'TEXT' },
         { name: 'locked_at', type: 'DATETIME' },
-        { name: 'lock_reason', type: 'TEXT' }
+        { name: 'lock_reason', type: 'TEXT' },
+        { name: 'quotation_line_items', type: 'TEXT' },
+        { name: 'options', type: 'TEXT' },
+        { name: 'active_option_index', type: 'INTEGER DEFAULT 0' },
+        { name: 'approval_status', type: "TEXT DEFAULT 'pending'" },
+        { name: 'approved_by', type: 'TEXT' },
+        { name: 'approved_at', type: 'DATETIME' },
+        { name: 'approval_notes', type: 'TEXT' },
+        { name: 'ms_rate_mode', type: "TEXT DEFAULT 'separate'" }
       ];
 
       requiredColumns.forEach(col => {
@@ -258,6 +371,11 @@ db.serialize(() => {
           });
         }
       });
+
+      // Migrate legacy workflow statuses to updated naming
+      db.run("UPDATE quotations SET status = 'Designer Part' WHERE status = 'Draft'");
+      db.run("UPDATE quotations SET status = 'Estimator Part' WHERE status = 'Forwarded to Cost Manager'");
+      db.run("UPDATE quotations SET status = 'FO/Coordinator Part' WHERE status = 'Forwarded to Front Office'");
     });
   });
 

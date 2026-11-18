@@ -289,41 +289,226 @@ router.post('/custom', (req, res) => {
   });
 });
 
-// DELETE CUSTOM MATERIAL
+// DELETE CUSTOM MATERIAL (Deletes from custom_materials and all presets where it is used)
 router.delete('/custom', (req, res) => {
-  const { name, id } = req.body;
+  const { name, id, removeFromPresets = true } = req.body;
   if (!name && !id) return res.status(400).json({ error: 'Material name or id is required.' });
 
-  const query = id ? "DELETE FROM custom_materials WHERE id = ?" : "DELETE FROM custom_materials WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))";
-  const param = id ? id : (name || '').trim();
+  const rawName = (name || '').trim();
+  const normTarget = rawName.toLowerCase();
 
-  db.run(query, [param], function(err) {
-    if (err) return res.status(500).json({ error: err.message });
-    res.json({ success: true, message: `Deleted custom material.` });
+  db.serialize(() => {
+    db.run("BEGIN TRANSACTION");
+
+    // 1. Delete from custom_materials
+    if (id) {
+      db.run("DELETE FROM custom_materials WHERE id = ?", [id]);
+    }
+    if (normTarget) {
+      db.run("DELETE FROM custom_materials WHERE LOWER(TRIM(name)) = ?", [normTarget]);
+    }
+
+    // 2. Remove from presets if requested
+    let updatedPresetsCount = 0;
+    if (removeFromPresets && normTarget) {
+      db.all("SELECT id, title, material_items FROM presets", [], (err, rows) => {
+        if (err) {
+          db.run("ROLLBACK");
+          return res.status(500).json({ error: err.message });
+        }
+
+        const stmt = db.prepare("UPDATE presets SET material_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+        (rows || []).forEach(p => {
+          let items = [];
+          try {
+            items = JSON.parse(p.material_items || '[]');
+          } catch (e) {
+            items = [];
+          }
+
+          const originalLen = items.length;
+          const filtered = items.filter(m => (m.name || '').trim().toLowerCase() !== normTarget);
+
+          if (filtered.length !== originalLen) {
+            stmt.run(JSON.stringify(filtered), p.id);
+            updatedPresetsCount++;
+          }
+        });
+        stmt.finalize();
+
+        db.run("COMMIT", (commitErr) => {
+          if (commitErr) return res.status(500).json({ error: commitErr.message });
+          res.json({
+            success: true,
+            message: `Deleted "${rawName || 'Material'}"${updatedPresetsCount > 0 ? ` and removed it from ${updatedPresetsCount} preset templates` : ''}.`,
+            updatedPresetsCount
+          });
+        });
+      });
+      return;
+    }
+
+    db.run("COMMIT", (commitErr) => {
+      if (commitErr) return res.status(500).json({ error: commitErr.message });
+      res.json({ success: true, message: `Deleted custom material "${rawName}".` });
+    });
   });
 });
 
-// UPDATE CUSTOM MATERIAL RATE ACROSS ALL PRESETS
-router.put('/custom/rate', (req, res) => {
-  const { materialName, newRate } = req.body;
-  if (!materialName || newRate === undefined || isNaN(parseFloat(newRate))) {
-    return res.status(400).json({ error: 'Valid materialName and newRate are required.' });
+// BULK DELETE CUSTOM MATERIALS
+router.post('/custom/bulk-delete', (req, res) => {
+  const { names, removeFromPresets = true } = req.body;
+  if (!Array.isArray(names) || names.length === 0) {
+    return res.status(400).json({ error: 'Array of material names is required.' });
   }
 
-  const normTarget = materialName.trim().toLowerCase();
-  const rateNum = parseFloat(newRate);
+  const targets = new Set(names.map(n => (n || '').trim().toLowerCase()).filter(Boolean));
+  if (targets.size === 0) {
+    return res.status(400).json({ error: 'No valid material names provided.' });
+  }
 
-  db.all("SELECT id, title, material_items FROM presets", [], (err, rows) => {
-    if (err) return res.status(500).json({ error: err.message });
+  db.serialize(() => {
+    db.run("BEGIN TRANSACTION");
 
+    // 1. Delete matching from custom_materials
+    const placeholders = Array.from(targets).map(() => '?').join(',');
+    db.run(`DELETE FROM custom_materials WHERE LOWER(TRIM(name)) IN (${placeholders})`, Array.from(targets));
+
+    // 2. Remove matching from presets
     let updatedPresetsCount = 0;
-    let oldRate = null;
+    if (removeFromPresets) {
+      db.all("SELECT id, title, material_items FROM presets", [], (err, rows) => {
+        if (err) {
+          db.run("ROLLBACK");
+          return res.status(500).json({ error: err.message });
+        }
 
-    db.serialize(() => {
-      db.run("BEGIN TRANSACTION");
+        const stmt = db.prepare("UPDATE presets SET material_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+        (rows || []).forEach(p => {
+          let items = [];
+          try {
+            items = JSON.parse(p.material_items || '[]');
+          } catch (e) {
+            items = [];
+          }
+
+          const originalLen = items.length;
+          const filtered = items.filter(m => !targets.has((m.name || '').trim().toLowerCase()));
+
+          if (filtered.length !== originalLen) {
+            stmt.run(JSON.stringify(filtered), p.id);
+            updatedPresetsCount++;
+          }
+        });
+        stmt.finalize();
+
+        db.run("COMMIT", (commitErr) => {
+          if (commitErr) return res.status(500).json({ error: commitErr.message });
+          res.json({
+            success: true,
+            message: `Deleted ${targets.size} materials${updatedPresetsCount > 0 ? ` and cleaned ${updatedPresetsCount} preset templates` : ''}.`,
+            deletedCount: targets.size,
+            updatedPresetsCount
+          });
+        });
+      });
+      return;
+    }
+
+    db.run("COMMIT", (commitErr) => {
+      if (commitErr) return res.status(500).json({ error: commitErr.message });
+      res.json({ success: true, message: `Deleted ${targets.size} custom materials.`, deletedCount: targets.size });
+    });
+  });
+});
+
+// BULK ADD CUSTOM MATERIALS TO MASTER CATALOG
+router.post('/custom/bulk-to-master', (req, res) => {
+  const { materials } = req.body;
+  if (!Array.isArray(materials) || materials.length === 0) {
+    return res.status(400).json({ error: 'Array of materials is required.' });
+  }
+
+  db.serialize(() => {
+    db.run("BEGIN TRANSACTION");
+    const stmt = db.prepare(`
+      INSERT INTO materials (name, unit, default_rate, category)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET unit = excluded.unit, default_rate = excluded.default_rate, category = excluded.category
+    `);
+
+    let count = 0;
+    materials.forEach(m => {
+      if (m && m.name && m.name.trim()) {
+        const name = m.name.trim();
+        const unit = normalizeUnit(m.unit);
+        const rate = parseFloat(m.rate || m.default_rate) || 0;
+        const cat = m.category || 'Preset Custom';
+        stmt.run(name, unit, rate, cat);
+        count++;
+      }
+    });
+
+    stmt.finalize();
+    db.run("COMMIT", (commitErr) => {
+      if (commitErr) return res.status(500).json({ error: commitErr.message });
+      res.json({
+        success: true,
+        message: `Added/Updated ${count} material${count > 1 ? 's' : ''} in Master Materials Catalog.`,
+        count
+      });
+    });
+  });
+});
+
+// BULK REMOVE CUSTOM MATERIALS FROM MASTER CATALOG
+router.post('/custom/bulk-remove-from-master', (req, res) => {
+  const { names } = req.body;
+  if (!Array.isArray(names) || names.length === 0) {
+    return res.status(400).json({ error: 'Array of material names is required.' });
+  }
+
+  const targets = Array.from(new Set(names.map(n => (n || '').trim().toLowerCase()).filter(Boolean)));
+  if (targets.length === 0) {
+    return res.status(400).json({ error: 'No valid material names provided.' });
+  }
+
+  const placeholders = targets.map(() => '?').join(',');
+  db.run(`DELETE FROM materials WHERE LOWER(TRIM(name)) IN (${placeholders})`, targets, function(err) {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json({
+      success: true,
+      message: `Changed ${this.changes || targets.length} material(s) into Preset Only.`,
+      affected: this.changes
+    });
+  });
+});
+
+// UPDATE CUSTOM MATERIAL UNIT ACROSS ALL PRESETS & CUSTOM_MATERIALS
+router.put('/custom/unit', (req, res) => {
+  const { materialName, newUnit } = req.body;
+  if (!materialName || !newUnit) {
+    return res.status(400).json({ error: 'materialName and newUnit are required.' });
+  }
+
+  const rawName = materialName.trim();
+  const normTarget = rawName.toLowerCase();
+  const matUnit = normalizeUnit(newUnit);
+
+  db.serialize(() => {
+    db.run("BEGIN TRANSACTION");
+
+    db.run("UPDATE custom_materials SET unit = ? WHERE LOWER(TRIM(name)) = ?", [matUnit, normTarget]);
+
+    db.all("SELECT id, material_items FROM presets", [], (err, rows) => {
+      if (err) {
+        db.run("ROLLBACK");
+        return res.status(500).json({ error: err.message });
+      }
+
       const stmt = db.prepare("UPDATE presets SET material_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
-
-      rows.forEach(p => {
+      let updatedPresetsCount = 0;
+      (rows || []).forEach(p => {
         let items = [];
         try {
           items = JSON.parse(p.material_items || '[]');
@@ -334,10 +519,7 @@ router.put('/custom/rate', (req, res) => {
         let changed = false;
         items.forEach(m => {
           if ((m.name || '').trim().toLowerCase() === normTarget) {
-            if (oldRate === null && m.rate !== undefined) oldRate = parseFloat(m.rate);
-            m.rate = rateNum;
-            const qty = parseFloat(m.sqft) || 0;
-            m.total = Number((qty * rateNum).toFixed(2));
+            m.unit = matUnit;
             changed = true;
           }
         });
@@ -347,24 +529,127 @@ router.put('/custom/rate', (req, res) => {
           updatedPresetsCount++;
         }
       });
-
       stmt.finalize();
-
-      if (oldRate !== null && Math.abs(oldRate - rateNum) > 0.01) {
-        const diff = rateNum - oldRate;
-        const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
-        db.run(
-          "INSERT INTO material_rate_history (material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?)",
-          [materialName.trim(), oldRate, rateNum, diff, pct, 'Presets Custom Materials Editor']
-        );
-      }
 
       db.run("COMMIT", (commitErr) => {
         if (commitErr) return res.status(500).json({ error: commitErr.message });
         res.json({
           success: true,
-          message: `Updated rate for "${materialName}" to ₹${rateNum} across ${updatedPresetsCount} preset(s).`,
+          message: `Updated unit for "${rawName}" to ${matUnit}.`,
           updatedPresetsCount
+        });
+      });
+    });
+  });
+});
+
+// UPDATE CUSTOM MATERIAL RATE ACROSS ALL PRESETS & CUSTOM_MATERIALS
+router.put('/custom/rate', (req, res) => {
+  const { materialName, newRate, unit } = req.body;
+  if (!materialName || newRate === undefined || isNaN(parseFloat(newRate))) {
+    return res.status(400).json({ error: 'Valid materialName and newRate are required.' });
+  }
+
+  const rawName = materialName.trim();
+  const normTarget = rawName.toLowerCase();
+  const rateNum = parseFloat(newRate);
+  const matUnit = unit ? normalizeUnit(unit) : 'NOS';
+
+  db.all("SELECT id, title, material_items FROM presets", [], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+
+    db.all("SELECT id, name, options FROM custom_dropdowns", [], (cdErr, dropdownRows) => {
+      let updatedPresetsCount = 0;
+      let oldRate = null;
+
+      db.serialize(() => {
+        db.run("BEGIN TRANSACTION");
+
+        // 1. Update or Insert into custom_materials table
+        db.run(`
+          INSERT INTO custom_materials (name, unit, rate, category)
+          VALUES (?, ?, ?, 'Custom / Preset')
+          ON CONFLICT(name) DO UPDATE SET rate = excluded.rate, unit = excluded.unit
+        `, [rawName, matUnit, rateNum], function(cmErr) {
+          if (cmErr) {
+            db.run(`UPDATE custom_materials SET rate = ?, unit = ? WHERE LOWER(TRIM(name)) = ?`, [rateNum, matUnit, normTarget]);
+          }
+        });
+
+        // 2. Update all presets containing this material
+        const stmt = db.prepare("UPDATE presets SET material_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+
+        (rows || []).forEach(p => {
+          let items = [];
+          try {
+            items = JSON.parse(p.material_items || '[]');
+          } catch (e) {
+            items = [];
+          }
+
+          let changed = false;
+          items.forEach(m => {
+            if ((m.name || '').trim().toLowerCase() === normTarget) {
+              if (oldRate === null && m.rate !== undefined) oldRate = parseFloat(m.rate);
+              m.rate = rateNum;
+              const qty = parseFloat(m.sqft) || 0;
+              m.total = Number((qty * rateNum).toFixed(2));
+              changed = true;
+            }
+          });
+
+          if (changed) {
+            stmt.run(JSON.stringify(items), p.id);
+            updatedPresetsCount++;
+          }
+        });
+
+        stmt.finalize();
+
+        // 3. Update custom_dropdowns options if this material exists in any dropdown
+        if (!cdErr && Array.isArray(dropdownRows)) {
+          const cdStmt = db.prepare("UPDATE custom_dropdowns SET options = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+          dropdownRows.forEach(cd => {
+            let opts = [];
+            try { opts = JSON.parse(cd.options || '[]'); } catch (e) { opts = []; }
+            let cdChanged = false;
+            opts.forEach(opt => {
+              if ((opt.name || '').trim().toLowerCase() === normTarget) {
+                opt.rate = rateNum;
+                cdChanged = true;
+              }
+            });
+            if (cdChanged) {
+              cdStmt.run(JSON.stringify(opts), cd.id);
+            }
+          });
+          cdStmt.finalize();
+        }
+
+        // 4. Update structure_materials if this item exists in structure materials catalog
+        db.run(
+          "UPDATE structure_materials SET rate = ?, default_rate = ? WHERE LOWER(TRIM(item)) = ? OR LOWER(TRIM(item || ' - ' || unit)) = ? OR LOWER(TRIM(item)) LIKE ?",
+          [rateNum, rateNum, normTarget, normTarget, `%${normTarget}%`]
+        );
+
+        // 5. Rate History record
+        if (oldRate !== null && Math.abs(oldRate - rateNum) > 0.01) {
+          const diff = rateNum - oldRate;
+          const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
+          db.run(
+            "INSERT INTO material_rate_history (material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?)",
+            [rawName, oldRate, rateNum, diff, pct, 'Presets Custom Materials Editor']
+          );
+        }
+
+        db.run("COMMIT", (commitErr) => {
+          if (commitErr) return res.status(500).json({ error: commitErr.message });
+          res.json({
+            success: true,
+            message: `Updated rate for "${rawName}" to ₹${rateNum}.`,
+            updatedPresetsCount,
+            newRate: rateNum
+          });
         });
       });
     });
@@ -682,13 +967,13 @@ router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) 
               if (this.changes > 0) updatedCount++;
             });
 
-            historyStmt.run(existing.id, existing.name, oldRate, item.rate, diff, pct, '📁 Excel Import');
+            historyStmt.run(existing.id, existing.name, oldRate, item.rate, diff, pct, 'Excel Import');
           }
         } else {
           const unit = normalizeUnit(item.unit);
           insertStmt.run(item.name, unit, item.rate, 'General', function() {
             if (this.changes > 0) updatedCount++;
-            historyStmt.run(this.lastID, item.name, 0, item.rate, item.rate, 100, '📁 Excel Import (New)');
+            historyStmt.run(this.lastID, item.name, 0, item.rate, item.rate, 100, 'Excel Import (New)');
           });
         }
       });

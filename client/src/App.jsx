@@ -19,11 +19,13 @@ import Step3QuotationView from './components/Step3QuotationView';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import ManageStaffModal from './components/ManageStaffModal';
 import QuotationHistoryModal from './components/QuotationHistoryModal';
+import UndoHistoryModal from './components/UndoHistoryModal';
 import ErrorBoundary from './components/ErrorBoundary';
 
-import { createDefaultProduct, recalculateProductTotals, recalculateQuoteTotals } from './utils/productUtils';
+import { createDefaultProduct, createDefaultOption, recalculateProductTotals, recalculateQuoteTotals } from './utils/productUtils';
 import { canUnlockQuote, canLockQuote } from './utils/authUtils';
-export { recalculateQuoteTotals, recalculateProductTotals, createDefaultProduct };
+import { DialogProvider } from './context/DialogContext';
+export { recalculateQuoteTotals, recalculateProductTotals, createDefaultProduct, createDefaultOption };
 
 function MainAppContent() {
   const navigate = useNavigate();
@@ -34,17 +36,18 @@ function MainAppContent() {
   const [notification, setNotification] = useState(null);
 
   // Fetch Master Materials catalog on initial app mount
-  useEffect(() => {
-    const fetchMasterMaterials = async () => {
-      try {
-        const res = await axios.get('/api/materials');
-        if (res.data && Array.isArray(res.data)) {
-          setMaterialsList(res.data);
-        }
-      } catch (err) {
-        console.error('Error loading materials catalog in App:', err);
+  const fetchMasterMaterials = async () => {
+    try {
+      const res = await axios.get('/api/materials');
+      if (res.data && Array.isArray(res.data)) {
+        setMaterialsList(res.data);
       }
-    };
+    } catch (err) {
+      console.error('Error loading materials catalog in App:', err);
+    }
+  };
+
+  useEffect(() => {
     fetchMasterMaterials();
   }, []);
 
@@ -79,6 +82,7 @@ function MainAppContent() {
 
   // Initial State template for fresh quotation
   const defaultFirstProduct = createDefaultProduct(1, '');
+  const defaultFirstOption = createDefaultOption(1, 'Option 1', [defaultFirstProduct]);
   const initialQuote = {
     quote_id: '',
     project_name: '',
@@ -89,14 +93,25 @@ function MainAppContent() {
     quote_date: new Date().toISOString().split('T')[0],
     designer_name: currentUser && currentUser.department === 'Designers' ? currentUser.name : '',
     estimator_name: currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : '',
+    options: [defaultFirstOption],
+    activeOptionIndex: 0,
     products: [defaultFirstProduct],
     activeProductIndex: 0,
     terms_conditions: '',
-    status: 'Draft'
+    status: 'Designer Part'
   };
 
   const [past, setPast] = useState([]);
   const [future, setFuture] = useState([]);
+
+  // Power-failure protection: Real-time Autosave & Local Persistence State
+  const [autosaveStatus, setAutosaveStatus] = useState({
+    status: 'saved', // 'saved' | 'saving' | 'unsaved' | 'offline'
+    lastSaved: null,
+    error: null
+  });
+  const autosaveTimerRef = React.useRef(null);
+  const isInitialMountRef = React.useRef(true);
 
   // Restore working quotation from localStorage on page refresh so project is never lost
   const [quoteData, setQuoteData] = useState(() => {
@@ -125,8 +140,15 @@ function MainAppContent() {
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isManageStaffOpen, setIsManageStaffOpen] = useState(false);
   const [historyModalQuoteId, setHistoryModalQuoteId] = useState(null);
+  const [isUndoHistoryOpen, setIsUndoHistoryOpen] = useState(false);
 
-  // Automatically save current quoteData to localStorage on every change
+  // Synchronous ref to prevent stale closures in undo/redo state actions
+  const quoteDataRef = React.useRef(quoteData);
+  useEffect(() => {
+    quoteDataRef.current = quoteData;
+  }, [quoteData]);
+
+  // 1. Instant Local Storage Persistence (Guarantees 100% data safety against instant power cuts)
   useEffect(() => {
     if (!quoteData) return;
     try {
@@ -138,6 +160,84 @@ function MainAppContent() {
       console.warn('Failed to persist active quote to localStorage:', e);
     }
   }, [quoteData]);
+
+  // 2. Debounced Continuous Server Auto-Save Engine (Saves to database seamlessly in background)
+  useEffect(() => {
+    if (!quoteData || !quoteData.quote_id) return;
+
+    // Skip autosave on initial component mount
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      return;
+    }
+
+    // Do not attempt to autosave locked quotations
+    if (quoteData.is_locked) {
+      return;
+    }
+
+    // Mark status as 'unsaved' during active editing
+    setAutosaveStatus(prev => ({
+      ...prev,
+      status: 'unsaved',
+      error: null
+    }));
+
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+    }
+
+    autosaveTimerRef.current = setTimeout(async () => {
+      try {
+        setAutosaveStatus(prev => ({ ...prev, status: 'saving' }));
+        await axios.post('/api/quotes', {
+          ...quoteData,
+          currentUser,
+          is_autosave: true
+        });
+        setAutosaveStatus({
+          status: 'saved',
+          lastSaved: new Date(),
+          error: null
+        });
+      } catch (err) {
+        console.warn('Background server autosave encountered issue, safely retained in browser cache:', err);
+        setAutosaveStatus(prev => ({
+          status: 'offline',
+          lastSaved: prev.lastSaved,
+          error: err.response?.data?.error || err.message
+        }));
+      }
+    }, 1500);
+
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+      }
+    };
+  }, [quoteData, currentUser]);
+
+  // 3. Heartbeat Retry: sync every 25s if connection was interrupted
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (autosaveStatus.status === 'offline' || autosaveStatus.status === 'unsaved') {
+        if (quoteData && quoteData.quote_id && !quoteData.is_locked) {
+          axios.post('/api/quotes', {
+            ...quoteData,
+            currentUser,
+            is_autosave: true
+          }).then(() => {
+            setAutosaveStatus({
+              status: 'saved',
+              lastSaved: new Date(),
+              error: null
+            });
+          }).catch(() => {});
+        }
+      }
+    }, 25000);
+    return () => clearInterval(interval);
+  }, [autosaveStatus.status, quoteData, currentUser]);
 
   // Keep track of active step so navigating between tabs or refreshing returns to same step
   useEffect(() => {
@@ -171,14 +271,59 @@ function MainAppContent() {
     }
   };
 
-  // URL query parameter (?id=...) sync & backup loader
+  // URL query parameter (?id=...) sync & fresh server loader
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const queryId = params.get('id') || params.get('quote_id');
-    if (queryId && String(quoteData?.quote_id) !== String(queryId)) {
+    if (queryId) {
       handleLoadQuote(queryId);
     }
   }, [location.search]);
+
+  // Live multi-user background status synchronization:
+  // When an approver (Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh) approves the quote,
+  // all other connected staffs (Front Office, Management, Estimator) receive the update live
+  // within seconds without refreshing!
+  useEffect(() => {
+    const activeId = quoteData?.quote_id;
+    if (!activeId || !location.pathname.startsWith('/quote/')) return;
+
+    const syncLiveQuoteStatus = async () => {
+      try {
+        const res = await axios.get(`/api/quotes/${activeId}`);
+        if (res.data) {
+          // If approval status, locked status, or workflow status changed on server, sync live into client state
+          if (
+            res.data.approval_status !== quoteData.approval_status ||
+            res.data.approved_by !== quoteData.approved_by ||
+            res.data.status !== quoteData.status ||
+            Boolean(res.data.is_locked) !== Boolean(quoteData.is_locked)
+          ) {
+            setQuoteData(prev => ({
+              ...prev,
+              approval_status: res.data.approval_status,
+              approved_by: res.data.approved_by,
+              approved_at: res.data.approved_at,
+              approval_notes: res.data.approval_notes,
+              status: res.data.status,
+              is_locked: res.data.is_locked,
+              locked_by: res.data.locked_by,
+              locked_at: res.data.locked_at
+            }));
+          }
+        }
+      } catch (e) {}
+    };
+
+    const interval = setInterval(syncLiveQuoteStatus, 2000);
+    const handleFocus = () => syncLiveQuoteStatus();
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [quoteData?.quote_id, quoteData?.approval_status, quoteData?.approved_by, quoteData?.status, quoteData?.is_locked, location.pathname]);
 
   // Keep active quote ID in URL query parameter when in estimate workflow
   useEffect(() => {
@@ -191,87 +336,271 @@ function MainAppContent() {
     }
   }, [location.pathname, quoteData?.quote_id]);
 
+  const isUndoRedoingRef = React.useRef(false);
+
+  const getActionDescription = (fields, prev, nextState) => {
+    if (!fields || typeof fields !== 'object') return 'Modified quotation';
+    if (fields.client_name !== undefined) return `Client Name: "${fields.client_name || 'Blank'}"`;
+    if (fields.project_name !== undefined) return `Project Name: "${fields.project_name || 'Blank'}"`;
+    if (fields.quote_id !== undefined) return `Quote ID: #${fields.quote_id}`;
+    if (fields.contact_number !== undefined) return `Contact: "${fields.contact_number || 'Blank'}"`;
+    if (fields.place !== undefined) return `Location: "${fields.place || 'Blank'}"`;
+    if (fields.site_address !== undefined) return `Site Address: "${fields.site_address || 'Blank'}"`;
+    if (fields.quote_date !== undefined) return `Quote Date: ${fields.quote_date}`;
+    if (fields.designer_name !== undefined) return `Designer: ${fields.designer_name || 'None'}`;
+    if (fields.estimator_name !== undefined) return `Estimator: ${fields.estimator_name || 'None'}`;
+    if (fields.terms_conditions !== undefined) return 'Terms & Conditions Updated';
+    if (fields.approval_status !== undefined) return `Approval Status: ${fields.approval_status}`;
+    if (fields.status !== undefined) return `Workflow Status: ${fields.status}`;
+    if (fields.activeOptionIndex !== undefined && fields.options === undefined) {
+      return `Switched to Option ${(fields.activeOptionIndex || 0) + 1}`;
+    }
+    if (fields.options !== undefined) return 'Quotation Options Updated';
+    if (fields.activeProductIndex !== undefined && fields.products === undefined) {
+      return `Switched to Product ${(fields.activeProductIndex || 0) + 1}`;
+    }
+    if (fields.products !== undefined) return 'Quotation Products Updated';
+    if (fields.material_items !== undefined) return 'Material Specs / Items Updated';
+    if (fields.expenses !== undefined) return 'Additional Expenses Updated';
+    if (fields.profit_percent !== undefined || fields.profit_amount !== undefined) return 'Profit Margin Updated';
+    if (fields.design_transport_percent !== undefined || fields.service_charge_percent !== undefined) return 'Overhead Percentages Updated';
+    if (fields.title !== undefined) return `Product Title: "${fields.title || 'Untitled'}"`;
+    if (fields.category !== undefined) return `Product Category: ${fields.category}`;
+    if (fields.specification !== undefined) return 'Product Specification Updated';
+    if (fields.work_description !== undefined) return 'Work Description Updated';
+    if (fields.frame_items !== undefined || fields.include_frame !== undefined) return 'Frame Structure & Specs Updated';
+    if (fields.custom_amount_override !== undefined || fields.custom_rounded_total !== undefined) return 'Custom Price Override Updated';
+    if (fields.images !== undefined || fields.frame_images !== undefined || fields.mockup_image !== undefined) return 'Product Images Updated';
+    return 'Updated Quotation Data';
+  };
+
   // Centralized State Update with automatic financial recalculations & history tracking
   const updateQuoteData = (fields) => {
     setQuoteData(prev => {
-      // If quotation is locked and we are not unlocking or simply switching active product index, block modification
-      if (prev?.is_locked && fields.is_locked === undefined && Object.keys(fields).some(k => k !== 'activeProductIndex')) {
+      if (!prev) return prev;
+      // If quotation is locked and we are not unlocking or simply switching active product index or option index, block modification
+      if (prev?.is_locked && fields.is_locked === undefined && Object.keys(fields).some(k => k !== 'activeProductIndex' && k !== 'activeOptionIndex')) {
         console.warn(`Quotation #${prev.quote_id} is locked. Modifications blocked.`);
         return prev;
       }
 
-      let updatedProducts = Array.isArray(prev.products) ? [...prev.products] : [];
-      let activeIdx = typeof prev.activeProductIndex === 'number' ? prev.activeProductIndex : 0;
-      if (typeof fields.activeProductIndex === 'number') {
-        activeIdx = fields.activeProductIndex;
+      let updatedOptions = Array.isArray(prev.options) ? prev.options.map(o => ({ ...o })) : [];
+      let activeOptIdx = typeof prev.activeOptionIndex === 'number' ? prev.activeOptionIndex : 0;
+      const prevOptIdx = activeOptIdx;
+      if (typeof fields.activeOptionIndex === 'number') {
+        activeOptIdx = fields.activeOptionIndex;
+      }
+      if (fields.options) {
+        updatedOptions = fields.options;
       }
 
-      if (fields.products) {
-        updatedProducts = fields.products;
-      } else if (updatedProducts.length > 0 && activeIdx >= 0 && activeIdx < updatedProducts.length) {
-        // Apply active product field updates
-        const activeProd = { ...updatedProducts[activeIdx] };
-        let prodChanged = false;
+      let updatedProducts;
+      let activeIdx;
 
-        const prodFields = [
-          'material_items', 'expenses', 'images', 'frame_items', 'include_frame',
-          'profit_percent', 'profit_amount', '_lastProfitEdit',
-          'design_transport_percent', 'service_charge_percent',
-          'design_transport_amount', 'service_charge_amount', '_lastOverheadEdit',
-          'title', 'category', 'specification', 'work_description', 'custom_rounded_total',
-          'frame_margin_percent', 'mockup_image',
-          'designer_name', 'estimator_name',
-          'quantity', 'units', 'rate', 'amount', 'rounded_total'
-        ];
-
-        prodFields.forEach(f => {
-          if (fields[f] !== undefined) {
-            activeProd[f] = fields[f];
-            prodChanged = true;
-          }
-        });
-
-        if (prodChanged) {
-          updatedProducts[activeIdx] = activeProd;
+      // If switching active option and products were not explicitly provided in this call,
+      // load the target option's products and activeProductIndex
+      if (fields.activeOptionIndex !== undefined && fields.activeOptionIndex !== prevOptIdx && !fields.products) {
+        // Save current active option state into updatedOptions first before leaving
+        if (prevOptIdx >= 0 && updatedOptions[prevOptIdx]) {
+          updatedOptions[prevOptIdx] = {
+            ...updatedOptions[prevOptIdx],
+            products: Array.isArray(prev.products) ? prev.products.map(p => ({ ...p })) : [],
+            activeProductIndex: typeof prev.activeProductIndex === 'number' ? prev.activeProductIndex : 0,
+            quotation_line_items: prev.quotation_line_items || null,
+            rounded_total: prev.rounded_total,
+            grand_total: prev.grand_total,
+            custom_amount_override: prev.custom_amount_override,
+            custom_rounded_total: prev.custom_rounded_total
+          };
         }
+
+        const targetOpt = updatedOptions[activeOptIdx] || updatedOptions[0] || {};
+        updatedProducts = Array.isArray(targetOpt.products) && targetOpt.products.length > 0
+          ? targetOpt.products.map(p => ({ ...p }))
+          : [createDefaultProduct(1, '', prev.designer_name, prev.estimator_name)];
+        activeIdx = typeof targetOpt.activeProductIndex === 'number' ? targetOpt.activeProductIndex : 0;
+        fields.quotation_line_items = targetOpt.quotation_line_items || null;
+        fields.custom_amount_override = targetOpt.custom_amount_override || false;
+        fields.custom_rounded_total = targetOpt.custom_rounded_total || undefined;
+        fields.rounded_total = targetOpt.rounded_total || 0;
+        fields.grand_total = targetOpt.grand_total || 0;
+      } else {
+        updatedProducts = Array.isArray(prev.products) ? prev.products.map(p => ({ ...p })) : [];
+        activeIdx = typeof prev.activeProductIndex === 'number' ? prev.activeProductIndex : 0;
+        if (typeof fields.activeProductIndex === 'number') {
+          activeIdx = fields.activeProductIndex;
+        }
+
+        if (fields.products) {
+          updatedProducts = fields.products;
+        } else if (updatedProducts.length > 0 && activeIdx >= 0 && activeIdx < updatedProducts.length) {
+          // Apply active product field updates
+          const activeProd = { ...updatedProducts[activeIdx] };
+          let prodChanged = false;
+
+          const prodFields = [
+            'material_items', 'expenses', 'images', 'frame_items', 'include_frame', 'frame_images',
+            'profit_percent', 'profit_amount', '_lastProfitEdit',
+            'design_transport_percent', 'service_charge_percent',
+            'design_transport_amount', 'service_charge_amount', '_lastOverheadEdit',
+            'title', 'category', 'specification', 'work_description', 'custom_rounded_total',
+            'frame_margin_percent', 'mockup_image',
+            'designer_name', 'estimator_name',
+            'quantity', 'units', 'rate', 'amount', 'rounded_total', 'show_specification'
+          ];
+
+          prodFields.forEach(f => {
+            if (fields[f] !== undefined) {
+              activeProd[f] = fields[f];
+              prodChanged = true;
+            }
+          });
+
+          if (prodChanged) {
+            updatedProducts[activeIdx] = activeProd;
+          }
+        }
+      }
+
+      // Sync active option's products in updatedOptions
+      if (updatedOptions.length > 0 && activeOptIdx >= 0 && activeOptIdx < updatedOptions.length) {
+        updatedOptions[activeOptIdx] = {
+          ...updatedOptions[activeOptIdx],
+          products: updatedProducts,
+          activeProductIndex: activeIdx
+        };
       }
 
       const merged = {
         ...prev,
         ...fields,
+        options: updatedOptions,
+        activeOptionIndex: activeOptIdx,
         products: updatedProducts,
         activeProductIndex: activeIdx
       };
 
       const nextState = recalculateQuoteTotals(merged);
-      if (JSON.stringify(prev) !== JSON.stringify(nextState)) {
-        setPast(p => [...p.slice(-49), prev]); // Limit history to last 50 states
-        setFuture([]);
+      const prevJson = JSON.stringify(prev);
+      const nextJson = JSON.stringify(nextState);
+
+      if (prevJson !== nextJson && !isUndoRedoingRef.current) {
+        try {
+          const snapshot = JSON.parse(prevJson);
+          const desc = getActionDescription(fields, prev, nextState);
+          const historyEntry = {
+            snapshot,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            description: desc
+          };
+          setPast(p => [...p.slice(-49), historyEntry]); // Limit history to last 50 states
+          setFuture([]); // New action resets redo stack
+        } catch (e) {}
       }
       return nextState;
     });
   };
 
   const undo = () => {
-    setQuoteData(current => {
-      if (past.length === 0) return current;
-      const previous = past[past.length - 1];
-      setPast(p => p.slice(0, p.length - 1));
-      setFuture(f => [current, ...f]);
-      showToast('Undone last change ↩️');
-      return previous;
-    });
+    if (!past || past.length === 0) return;
+    const previousItem = past[past.length - 1];
+    const previousSnapshot = previousItem?.snapshot || previousItem;
+    const currentData = quoteDataRef.current || quoteData;
+    const currentSnapshot = JSON.parse(JSON.stringify(currentData));
+
+    const currentDesc = previousItem?.description ? `Undid: ${previousItem.description}` : 'Previous State';
+    const futureItem = {
+      snapshot: currentSnapshot,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      description: currentDesc
+    };
+
+    isUndoRedoingRef.current = true;
+    setPast(p => p.slice(0, p.length - 1));
+    setFuture(f => [futureItem, ...f]);
+    setQuoteData(previousSnapshot);
+
+    setTimeout(() => {
+      isUndoRedoingRef.current = false;
+    }, 150);
+
+    showToast('↶ Undone last change');
   };
 
   const redo = () => {
-    setQuoteData(current => {
-      if (future.length === 0) return current;
-      const next = future[0];
-      setFuture(f => f.slice(1));
-      setPast(p => [...p, current]);
-      showToast('Redone change ↪️');
-      return next;
-    });
+    if (!future || future.length === 0) return;
+    const nextItem = future[0];
+    const nextSnapshot = nextItem?.snapshot || nextItem;
+    const currentData = quoteDataRef.current || quoteData;
+    const currentSnapshot = JSON.parse(JSON.stringify(currentData));
+
+    const pastItem = {
+      snapshot: currentSnapshot,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      description: nextItem?.description ? `Redid: ${nextItem.description}` : 'Restored Action'
+    };
+
+    isUndoRedoingRef.current = true;
+    setFuture(f => f.slice(1));
+    setPast(p => [...p, pastItem]);
+    setQuoteData(nextSnapshot);
+
+    setTimeout(() => {
+      isUndoRedoingRef.current = false;
+    }, 150);
+
+    showToast('↷ Redone change');
+  };
+
+  const jumpToHistory = (index, type) => {
+    if (type === 'past') {
+      if (index < 0 || index >= past.length) return;
+      const targetItem = past[index];
+      const targetSnapshot = targetItem?.snapshot || targetItem;
+      const currentData = quoteDataRef.current || quoteData;
+      const currentSnapshot = JSON.parse(JSON.stringify(currentData));
+
+      const itemsToMoveToFuture = [
+        ...past.slice(index + 1),
+        {
+          snapshot: currentSnapshot,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          description: 'Current State'
+        }
+      ].reverse();
+
+      isUndoRedoingRef.current = true;
+      setPast(past.slice(0, index));
+      setFuture(f => [...itemsToMoveToFuture, ...f]);
+      setQuoteData(targetSnapshot);
+      setTimeout(() => { isUndoRedoingRef.current = false; }, 150);
+    } else if (type === 'future') {
+      if (index < 0 || index >= future.length) return;
+      const targetItem = future[index];
+      const targetSnapshot = targetItem?.snapshot || targetItem;
+      const currentData = quoteDataRef.current || quoteData;
+      const currentSnapshot = JSON.parse(JSON.stringify(currentData));
+
+      const itemsToMoveToPast = [
+        {
+          snapshot: currentSnapshot,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          description: 'Current State'
+        },
+        ...future.slice(0, index)
+      ];
+
+      isUndoRedoingRef.current = true;
+      setPast(p => [...p, ...itemsToMoveToPast]);
+      setFuture(future.slice(index + 1));
+      setQuoteData(targetSnapshot);
+      setTimeout(() => { isUndoRedoingRef.current = false; }, 150);
+    }
+  };
+
+  const clearHistory = () => {
+    setPast([]);
+    setFuture([]);
   };
 
   const [materialsUndoState, setMaterialsUndoState] = useState({
@@ -281,13 +610,52 @@ function MainAppContent() {
     redo: () => {}
   });
 
+  const [presetsUndoState, setPresetsUndoState] = useState({
+    canUndo: false,
+    canRedo: false,
+    undo: () => {},
+    redo: () => {}
+  });
+
   const isLoginPage = location.pathname === '/login';
   const isMaterialsPage = location.pathname.startsWith('/materials');
+  const isPresetsPage = location.pathname.startsWith('/presets');
 
-  const activeCanUndo = isMaterialsPage ? materialsUndoState.canUndo : past.length > 0;
-  const activeCanRedo = isMaterialsPage ? materialsUndoState.canRedo : future.length > 0;
-  const activeUndo = isMaterialsPage ? materialsUndoState.undo : undo;
-  const activeRedo = isMaterialsPage ? materialsUndoState.redo : redo;
+  const activeCanUndo = isMaterialsPage
+    ? materialsUndoState.canUndo
+    : isPresetsPage
+    ? presetsUndoState.canUndo
+    : past.length > 0;
+
+  const activeCanRedo = isMaterialsPage
+    ? materialsUndoState.canRedo
+    : isPresetsPage
+    ? presetsUndoState.canRedo
+    : future.length > 0;
+
+  const activeUndo = isMaterialsPage
+    ? materialsUndoState.undo
+    : isPresetsPage
+    ? presetsUndoState.undo
+    : undo;
+
+  const activeRedo = isMaterialsPage
+    ? materialsUndoState.redo
+    : isPresetsPage
+    ? presetsUndoState.redo
+    : redo;
+
+  const activeUndoCount = isMaterialsPage
+    ? (materialsUndoState.undoCount ?? (materialsUndoState.canUndo ? 1 : 0))
+    : isPresetsPage
+    ? (presetsUndoState.undoCount ?? (presetsUndoState.canUndo ? 1 : 0))
+    : past.length;
+
+  const activeRedoCount = isMaterialsPage
+    ? (materialsUndoState.redoCount ?? (materialsUndoState.canRedo ? 1 : 0))
+    : isPresetsPage
+    ? (presetsUndoState.redoCount ?? (presetsUndoState.canRedo ? 1 : 0))
+    : future.length;
 
   // Global Keyboard shortcut listener for Ctrl+Z and Ctrl+Y / Ctrl+Shift+Z
   useEffect(() => {
@@ -331,47 +699,48 @@ function MainAppContent() {
   };
 
   const handleNewQuote = async () => {
-    let nextId = '201';
     try {
-      const res = await axios.get('/api/quotes/next-id');
-      if (res.data && res.data.nextQuoteId) {
-        nextId = res.data.nextQuoteId;
+      setSaving(true);
+      const initialDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : '';
+      const initialEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : '';
+
+      const draftPayload = {
+        ...initialQuote,
+        designer_name: initialDesigner,
+        estimator_name: initialEstimator,
+        products: [createDefaultProduct(1, '', initialDesigner, initialEstimator)],
+        currentUser
+      };
+
+      const res = await axios.post('/api/quotes/create-draft', draftPayload);
+      if (res.data && (res.data.quote_id || res.data.id)) {
+        const freshQuote = recalculateQuoteTotals(res.data);
+        setQuoteData(freshQuote);
+        try {
+          localStorage.setItem('interext_active_quote', JSON.stringify(freshQuote));
+          localStorage.setItem('interext_active_quote_id', String(freshQuote.quote_id));
+        } catch (e) {}
+        setPast([]);
+        setFuture([]);
+        setAutosaveStatus({ status: 'saved', lastSaved: new Date(), error: null });
+        showToast(`Created draft #${freshQuote.quote_id}`);
+        navigate(`/quote/step1?id=${freshQuote.quote_id}`);
+        return freshQuote;
       }
     } catch (err) {
-      console.error('Error fetching next quote ID:', err);
+      console.error('Error creating atomic draft quote:', err);
+      // Resilient fallback
+      let fallbackId = '201';
+      try {
+        const nextRes = await axios.get('/api/quotes/next-id');
+        if (nextRes.data?.nextQuoteId) fallbackId = nextRes.data.nextQuoteId;
+      } catch (e) {}
+      const fallbackQuote = recalculateQuoteTotals({ ...initialQuote, quote_id: fallbackId });
+      setQuoteData(fallbackQuote);
+      navigate(`/quote/step1?id=${fallbackId}`);
+    } finally {
+      setSaving(false);
     }
-
-    const initialDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : '';
-    const initialEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : '';
-    const freshQuote = recalculateQuoteTotals({
-      ...initialQuote,
-      quote_id: nextId,
-      project_name: '',
-      client_name: '',
-      contact_number: '',
-      place: '',
-      site_address: '',
-      quote_date: new Date().toISOString().split('T')[0],
-      designer_name: initialDesigner,
-      estimator_name: initialEstimator,
-      products: [createDefaultProduct(1, '', initialDesigner, initialEstimator)],
-      activeProductIndex: 0,
-      status: 'Draft',
-      is_locked: 0,
-      locked_by: null,
-      locked_at: null,
-      lock_reason: null
-    });
-
-    setQuoteData(freshQuote);
-    try {
-      localStorage.setItem('interext_active_quote', JSON.stringify(freshQuote));
-      localStorage.setItem('interext_active_quote_id', String(nextId));
-    } catch (e) {}
-    setPast([]);
-    setFuture([]);
-    showToast(`Created new estimate: ${nextId}`);
-    navigate(`/quote/step1?id=${nextId}`);
   };
 
   const handleLockQuote = async (quoteId, reason = 'Finalized and fixed') => {
@@ -418,7 +787,7 @@ function MainAppContent() {
         }));
       } catch (e) {}
 
-      alert(`🔒 Quotation #${targetId} is now LOCKED. Accidental edits are prevented.`);
+      alert(`Quotation #${targetId} is now LOCKED. Accidental edits are prevented.`);
     } catch (err) {
       console.error('Lock quote error:', err);
       alert('Failed to lock quotation: ' + (err.response?.data?.error || err.message));
@@ -465,7 +834,7 @@ function MainAppContent() {
         }));
       } catch (e) {}
 
-      alert(`🔓 Quotation #${targetId} has been UNLOCKED. You may now edit and save.`);
+      alert(`Quotation #${targetId} has been UNLOCKED. You may now edit and save.`);
     } catch (err) {
       console.error('Unlock quote error:', err);
       alert('Failed to unlock quotation: ' + (err.response?.data?.error || err.message));
@@ -509,37 +878,49 @@ function MainAppContent() {
 
   const handleCloneQuote = async (quoteId) => {
     try {
+      setSaving(true);
       const res = await axios.get(`/api/quotes/${quoteId}`);
       if (res.data) {
-        const nextIdRes = await axios.get('/api/quotes/next-id');
-        const nextQuoteId = nextIdRes.data?.nextQuoteId || `QT-${Date.now()}`;
         const activeDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : (res.data.designer_name || '');
         const activeEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : (res.data.estimator_name || '');
-        const cloned = recalculateQuoteTotals({
+        
+        const draftPayload = {
           ...res.data,
           id: undefined,
-          quote_id: nextQuoteId,
+          quote_id: undefined,
+          quote_number: undefined,
           project_name: `${res.data.project_name || 'Estimate'} (Copy)`,
           quote_date: new Date().toISOString().split('T')[0],
           designer_name: activeDesigner,
           estimator_name: activeEstimator,
-          status: 'Draft',
+          status: 'Designer Part',
           is_locked: 0,
           locked_by: null,
           locked_at: null,
-          lock_reason: null
-        });
-        setQuoteData(cloned);
-        try {
-          localStorage.setItem('interext_active_quote', JSON.stringify(cloned));
-          localStorage.setItem('interext_active_quote_id', String(nextQuoteId));
-        } catch (e) {}
-        showToast(`Cloned into new estimate ${cloned.quote_id}`);
-        navigate(`/quote/step1?id=${nextQuoteId}`);
+          lock_reason: null,
+          currentUser
+        };
+
+        const createRes = await axios.post('/api/quotes/create-draft', draftPayload);
+        if (createRes.data) {
+          const cloned = recalculateQuoteTotals(createRes.data);
+          setQuoteData(cloned);
+          try {
+            localStorage.setItem('interext_active_quote', JSON.stringify(cloned));
+            localStorage.setItem('interext_active_quote_id', String(cloned.quote_id));
+          } catch (e) {}
+          setPast([]);
+          setFuture([]);
+          setAutosaveStatus({ status: 'saved', lastSaved: new Date(), error: null });
+          showToast(`Cloned into new estimate #${cloned.quote_id}`);
+          navigate(`/quote/step1?id=${cloned.quote_id}`);
+        }
       }
     } catch (err) {
       console.error('Clone quote error:', err);
       showToast('Failed to clone quotation.', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -580,46 +961,64 @@ function MainAppContent() {
       setPast([]);
       setFuture([]);
       showToast(`Loaded quotation #${record.quote_number || record.id}`);
-      navigate(`/quote/step2?id=${recalculated.quote_id}`);
+      if (recalculated.status && (recalculated.status.includes('FO') || recalculated.status.includes('Coordinator') || recalculated.status.includes('Front Office'))) {
+        navigate(`/quote/step3?id=${recalculated.quote_id}`);
+      } else {
+        navigate(`/quote/step2?id=${recalculated.quote_id}`);
+      }
     } catch (err) {
       console.error('Error in handleLoadQuoteFromVault:', err);
       showToast('Failed to load quotation details.', 'error');
     }
   };
 
-  const handleDuplicateQuoteFromVault = (quoteRecord) => {
+  const handleDuplicateQuoteFromVault = async (quoteRecord) => {
     if (!quoteRecord) return;
     const dataToLoad = quoteRecord.quote_data && typeof quoteRecord.quote_data === 'object' && Object.keys(quoteRecord.quote_data).length > 0
       ? quoteRecord.quote_data
       : quoteRecord;
 
-    const newQuoteNo = `Q-${Date.now().toString().slice(-6)}`;
     const activeDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : (quoteRecord.designer_name || dataToLoad.designer_name || '');
     const activeEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : (quoteRecord.estimator_name || dataToLoad.estimator_name || '');
-    const duplicated = recalculateQuoteTotals({
-      ...dataToLoad,
-      id: undefined,
-      quote_id: newQuoteNo,
-      project_name: `${quoteRecord.project_name || dataToLoad.project_name || 'Estimate'} (Copy)`,
-      quote_date: new Date().toISOString().split('T')[0],
-      designer_name: activeDesigner,
-      estimator_name: activeEstimator,
-      status: 'Draft',
-      is_locked: 0,
-      locked_by: null,
-      locked_at: null,
-      lock_reason: null
-    });
 
-    setQuoteData(duplicated);
     try {
-      localStorage.setItem('interext_active_quote', JSON.stringify(duplicated));
-      localStorage.setItem('interext_active_quote_id', String(newQuoteNo));
-    } catch (e) {}
-    setPast([]);
-    setFuture([]);
-    showToast(`Duplicated as new estimate ${newQuoteNo}`);
-    navigate(`/quote/step1?id=${newQuoteNo}`);
+      setSaving(true);
+      const draftPayload = {
+        ...dataToLoad,
+        id: undefined,
+        quote_id: undefined,
+        quote_number: undefined,
+        project_name: `${quoteRecord.project_name || dataToLoad.project_name || 'Estimate'} (Copy)`,
+        quote_date: new Date().toISOString().split('T')[0],
+        designer_name: activeDesigner,
+        estimator_name: activeEstimator,
+        status: 'Designer Part',
+        is_locked: 0,
+        locked_by: null,
+        locked_at: null,
+        lock_reason: null,
+        currentUser
+      };
+
+      const res = await axios.post('/api/quotes/create-draft', draftPayload);
+      if (res.data) {
+        const duplicated = recalculateQuoteTotals(res.data);
+        setQuoteData(duplicated);
+        try {
+          localStorage.setItem('interext_active_quote', JSON.stringify(duplicated));
+          localStorage.setItem('interext_active_quote_id', String(duplicated.quote_id));
+        } catch (e) {}
+        setPast([]);
+        setFuture([]);
+        setAutosaveStatus({ status: 'saved', lastSaved: new Date(), error: null });
+        showToast(`Duplicated as new estimate #${duplicated.quote_id}`);
+        navigate(`/quote/step1?id=${duplicated.quote_id}`);
+      }
+    } catch (err) {
+      console.error('Error duplicating quote from vault:', err);
+    } finally {
+      setSaving(false);
+    }
   };
 
   // Determine current active step for the workflow stepper on /quote/* routes
@@ -630,7 +1029,7 @@ function MainAppContent() {
   const userDept = currentUser?.department || 'Designers';
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-teal-500 selection:text-white transition-colors duration-300">
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950 transition-colors duration-300">
       {/* Multi-Page Navigation Header (Hidden on Login Page) */}
       {!isLoginPage && (
         <Navbar
@@ -648,7 +1047,11 @@ function MainAppContent() {
           canRedo={activeCanRedo}
           undo={activeUndo}
           redo={activeRedo}
+          undoCount={activeUndoCount}
+          redoCount={activeRedoCount}
+          onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
           onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
+          autosaveStatus={autosaveStatus}
         />
       )}
 
@@ -675,6 +1078,19 @@ function MainAppContent() {
         onClose={() => setHistoryModalQuoteId(null)}
       />
 
+      {/* Visual Undo & Redo Action History Timeline Modal */}
+      <UndoHistoryModal
+        isOpen={isUndoHistoryOpen}
+        onClose={() => setIsUndoHistoryOpen(false)}
+        past={past}
+        future={future}
+        currentQuoteData={quoteData}
+        onUndo={undo}
+        onRedo={redo}
+        onJumpToState={jumpToHistory}
+        onClearHistory={clearHistory}
+      />
+
       {/* Workflow Stepper Navigation (Only shown on estimate step pages) */}
       {!isLoginPage && location.pathname.startsWith('/quote/') && (
         <WorkflowStepper
@@ -682,110 +1098,126 @@ function MainAppContent() {
           setStep={(s) => navigate(`/quote/step${s}${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
           currentUser={currentUser}
           quoteData={quoteData}
+          autosaveStatus={autosaveStatus}
         />
       )}
 
       {/* Multi-Page Router Outlet Container */}
       <main className={`flex-1 w-full ${isLoginPage ? '' : 'px-3 sm:px-6 lg:px-8 pb-16'}`}>
-        <Routes>
-          {/* Starting Login Route */}
-          <Route
-            path="/login"
-            element={
-              currentUser ? (
-                <Navigate to="/dashboard" replace />
-              ) : (
-                <LoginPage onLoginSuccess={handleLoginSuccess} theme={theme} toggleTheme={toggleTheme} />
-              )
-            }
-          />
+        <ErrorBoundary>
+          <Routes>
+            {/* Starting Login Route */}
+            <Route
+              path="/login"
+              element={
+                currentUser ? (
+                  <Navigate to="/dashboard" replace />
+                ) : (
+                  <LoginPage onLoginSuccess={handleLoginSuccess} theme={theme} toggleTheme={toggleTheme} />
+                )
+              }
+            />
 
-          {/* Protected Routes */}
-          <Route
-            path="/"
-            element={
-              currentUser ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
-            }
-          />
+            {/* Protected Routes */}
+            <Route
+              path="/"
+              element={
+                currentUser ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
+              }
+            />
 
-          <Route
-            path="/dashboard"
-            element={
-              currentUser ? (
-                <DashboardPage
-                  currentUser={currentUser}
-                  onLoadQuote={handleLoadQuote}
-                  onCloneQuote={handleCloneQuote}
-                  onNewQuote={handleNewQuote}
-                  onLockQuote={handleLockQuote}
-                  onUnlockQuote={handleUnlockQuote}
-                />
-              ) : (
-                <Navigate to="/login" replace />
-              )
-            }
-          />
+            <Route
+              path="/dashboard"
+              element={
+                currentUser ? (
+                  <DashboardPage
+                    currentUser={currentUser}
+                    onLoadQuote={handleLoadQuote}
+                    onCloneQuote={handleCloneQuote}
+                    onNewQuote={handleNewQuote}
+                    onLockQuote={handleLockQuote}
+                    onUnlockQuote={handleUnlockQuote}
+                    canUndo={activeCanUndo}
+                    canRedo={activeCanRedo}
+                    undo={activeUndo}
+                    redo={activeRedo}
+                    undoCount={activeUndoCount}
+                    redoCount={activeRedoCount}
+                    onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
+                  />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
 
-          <Route
-            path="/quote/step1"
-            element={
-              currentUser ? (
-                <Step1Designer
-                  currentUser={currentUser}
-                  quoteData={quoteData}
-                  updateQuoteData={updateQuoteData}
-                  materialsList={materialsList}
-                  onNextStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
-                  canUndo={past.length > 0}
-                  canRedo={future.length > 0}
-                  undo={undo}
-                  redo={redo}
-                  isLocked={Boolean(quoteData?.is_locked)}
-                  onUnlockQuote={handleUnlockQuote}
-                />
-              ) : (
-                <Navigate to="/login" replace />
-              )
-            }
-          />
+            <Route
+              path="/quote/step1"
+              element={
+                currentUser ? (
+                  <Step1Designer
+                    currentUser={currentUser}
+                    quoteData={quoteData}
+                    updateQuoteData={updateQuoteData}
+                    materialsList={materialsList}
+                    onRefreshMaterials={fetchMasterMaterials}
+                    onNextStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                    canUndo={past.length > 0}
+                    canRedo={future.length > 0}
+                    undo={undo}
+                    redo={redo}
+                    undoCount={past.length}
+                    redoCount={future.length}
+                    onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
+                    isLocked={Boolean(quoteData?.is_locked)}
+                    onUnlockQuote={handleUnlockQuote}
+                  />
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
 
-          {/* Step 2 Guard: Restricted for Designers */}
-          <Route
-            path="/quote/step2"
-            element={
-              !currentUser ? (
-                <Navigate to="/login" replace />
-              ) : userDept === 'Designers' ? (
-                <Navigate to="/quote/step1" replace />
-              ) : (
-                <Step2Manager
-                  currentUser={currentUser}
-                  quoteData={quoteData}
-                  updateQuoteData={updateQuoteData}
-                  materialsList={materialsList}
-                  onNextStep={() => navigate(`/quote/step3${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
-                  onPrevStep={() => navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
-                  canUndo={past.length > 0}
-                  canRedo={future.length > 0}
-                  undo={undo}
-                  redo={redo}
-                  isLocked={Boolean(quoteData?.is_locked)}
-                  onUnlockQuote={handleUnlockQuote}
-                />
-              )
-            }
-          />
+            {/* Step 2 Guard: Restricted for Designers */}
+            <Route
+              path="/quote/step2"
+              element={
+                !currentUser ? (
+                  <Navigate to="/login" replace />
+                ) : userDept === 'Designers' ? (
+                  <Navigate to="/quote/step1" replace />
+                ) : (
+                  <Step2Manager
+                    currentUser={currentUser}
+                    quoteData={quoteData}
+                    updateQuoteData={updateQuoteData}
+                    materialsList={materialsList}
+                    onRefreshMaterials={fetchMasterMaterials}
+                    onNextStep={() => navigate(`/quote/step3${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                    onPrevStep={() => navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
+                    canUndo={past.length > 0}
+                    canRedo={future.length > 0}
+                    undo={undo}
+                    redo={redo}
+                    undoCount={past.length}
+                    redoCount={future.length}
+                    onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
+                    isLocked={Boolean(quoteData?.is_locked)}
+                    onUnlockQuote={handleUnlockQuote}
+                  />
+                )
+              }
+            />
 
-          {/* Step 3 Guard: Restricted for Designers only */}
-          <Route
-            path="/quote/step3"
-            element={
-              !currentUser ? (
-                <Navigate to="/login" replace />
-              ) : userDept === 'Designers' ? (
-                <Navigate to="/quote/step1" replace />
-              ) : (
-                <ErrorBoundary>
+            {/* Step 3 Guard: Restricted for Designers only */}
+            <Route
+              path="/quote/step3"
+              element={
+                !currentUser ? (
+                  <Navigate to="/login" replace />
+                ) : userDept === 'Designers' ? (
+                  <Navigate to="/quote/step1" replace />
+                ) : (
                   <Step3QuotationView
                     currentUser={currentUser}
                     quoteData={quoteData}
@@ -797,75 +1229,83 @@ function MainAppContent() {
                     canRedo={future.length > 0}
                     undo={undo}
                     redo={redo}
+                    undoCount={past.length}
+                    redoCount={future.length}
+                    onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
                     isLocked={Boolean(quoteData?.is_locked)}
                     onLockQuote={handleLockQuote}
                     onUnlockQuote={handleUnlockQuote}
                     onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
                   />
-                </ErrorBoundary>
-              )
-            }
-          />
+                )
+              }
+            />
 
-          {/* Materials Catalog Route */}
-          <Route
-            path="/materials"
-            element={
-              !currentUser ? (
-                <Navigate to="/login" replace />
-              ) : (
-                <MaterialsPage onUpdateUndoState={setMaterialsUndoState} />
-              )
-            }
-          />
-          <Route
-            path="/materials/:tab"
-            element={
-              !currentUser ? (
-                <Navigate to="/login" replace />
-              ) : (
-                <MaterialsPage onUpdateUndoState={setMaterialsUndoState} />
-              )
-            }
-          />
+            {/* Materials Catalog Route */}
+            <Route
+              path="/materials"
+              element={
+                !currentUser ? (
+                  <Navigate to="/login" replace />
+                ) : (
+                  <MaterialsPage onUpdateUndoState={setMaterialsUndoState} />
+                )
+              }
+            />
+            <Route
+              path="/materials/:tab"
+              element={
+                !currentUser ? (
+                  <Navigate to="/login" replace />
+                ) : (
+                  <MaterialsPage onUpdateUndoState={setMaterialsUndoState} />
+                )
+              }
+            />
 
-          {/* Saved Quotations & Estimates Archive Route */}
-          <Route
-            path="/saved-quotes"
-            element={
-              !currentUser ? (
-                <Navigate to="/login" replace />
-              ) : (
-                <SavedQuotesPage
-                  currentUser={currentUser}
-                  onLoadQuote={handleLoadQuoteFromVault}
-                  onDuplicateQuote={handleDuplicateQuoteFromVault}
-                  onNewQuote={handleNewQuote}
-                  onLockQuote={handleLockQuote}
-                  onUnlockQuote={handleUnlockQuote}
-                  onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
-                />
-              )
-            }
-          />
+            {/* Saved Quotations & Estimates Archive Route */}
+            <Route
+              path="/saved-quotes"
+              element={
+                !currentUser ? (
+                  <Navigate to="/login" replace />
+                ) : (
+                  <SavedQuotesPage
+                    currentUser={currentUser}
+                    onLoadQuote={handleLoadQuoteFromVault}
+                    onDuplicateQuote={handleDuplicateQuoteFromVault}
+                    onNewQuote={handleNewQuote}
+                    onLockQuote={handleLockQuote}
+                    onUnlockQuote={handleUnlockQuote}
+                    onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
+                    canUndo={past.length > 0}
+                    canRedo={future.length > 0}
+                    undo={undo}
+                    redo={redo}
+                    undoCount={past.length}
+                    redoCount={future.length}
+                    onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
+                  />
+                )
+              }
+            />
 
-          {/* Work Presets Master Route */}
-          <Route
-            path="/presets"
-            element={
-              !currentUser ? (
-                <Navigate to="/login" replace />
-              ) : (
-                <ErrorBoundary>
-                  <PresetsPage />
-                </ErrorBoundary>
-              )
-            }
-          />
+            {/* Work Presets Master Route */}
+            <Route
+              path="/presets"
+              element={
+                !currentUser ? (
+                  <Navigate to="/login" replace />
+                ) : (
+                  <PresetsPage onUpdateUndoState={setPresetsUndoState} />
+                )
+              }
+            />
 
-          {/* Fallback */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+            {/* Fallback */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
     </div>
   );
@@ -874,7 +1314,9 @@ function MainAppContent() {
 export default function App() {
   return (
     <BrowserRouter>
-      <MainAppContent />
+      <DialogProvider>
+        <MainAppContent />
+      </DialogProvider>
     </BrowserRouter>
   );
 }

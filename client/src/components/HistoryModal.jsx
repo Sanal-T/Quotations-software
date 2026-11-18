@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { X, Search, FileText, Trash2, ExternalLink, Copy, History, Calendar, User, Building } from 'lucide-react';
 import axios from 'axios';
+import { getStatusStyle } from '../utils/statusUtils';
+import { useDialog } from '../context/DialogContext';
 
 export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuote }) {
+  const { confirm, alert } = useDialog();
   const [quotes, setQuotes] = useState([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,13 +37,25 @@ export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuot
   );
 
   const handleDelete = async (id, quoteId) => {
-    if (!confirm(`Are you sure you want to delete quote ${quoteId}?`)) return;
+    const isConfirmed = await confirm({
+      title: `Delete Quote #${quoteId}?`,
+      message: `Are you sure you want to permanently delete quotation #${quoteId}?`,
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
     try {
       await axios.delete(`/api/quotes/${id}`);
       fetchQuotes();
     } catch (err) {
       console.error('Delete quote error:', err);
-      alert('Failed to delete quotation.');
+      await alert({
+        title: 'Error Deleting Quotation',
+        message: 'Failed to delete quotation from database.',
+        type: 'danger'
+      });
     }
   };
 
@@ -76,7 +91,7 @@ export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuot
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by Quote ID (e.g. QT-2026-08-001), Client Name, or Project Title..."
-              className="w-full pl-10 pr-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full pl-10 pr-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
         </div>
@@ -95,16 +110,31 @@ export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuot
             filteredQuotes.map((q) => (
               <div
                 key={q.id}
-                className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 hover:border-teal-500/50 p-4 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition group"
+                className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 hover:border-amber-500/50 p-4 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition group"
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-teal-700 dark:text-teal-300 text-sm">{q.quote_id}</span>
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                      q.status === 'Draft' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30' : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                    }`}>
-                      {q.status || 'Draft'}
-                    </span>
+                    <span className="font-mono font-bold text-amber-700 dark:text-amber-300 text-sm">{q.quote_id}</span>
+                    {(() => {
+                      const style = getStatusStyle(q.status);
+                      return (
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase inline-flex items-center gap-1.5 ${style.badge}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                          {style.label}
+                        </span>
+                      );
+                    })()}
+                    {q.status && (q.status.includes('FO') || q.status.includes('Front Office') || q.status.includes('Coordinator')) && (
+                      q.approval_status === 'approved' ? (
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                          Approved
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                          Pending Approval
+                        </span>
+                      )
+                    )}
                   </div>
 
                   <h3 className="font-bold text-slate-900 dark:text-white text-sm">{q.project_name}</h3>
@@ -124,7 +154,7 @@ export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuot
                 <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end border-t sm:border-t-0 border-slate-200 dark:border-slate-700/60 pt-3 sm:pt-0">
                   <div className="text-right pr-2">
                     <span className="text-[10px] text-slate-400 uppercase block">Grand Total</span>
-                    <span className="text-base font-black font-mono text-teal-600 dark:text-teal-400">
+                    <span className="text-base font-black font-mono text-amber-600 dark:text-amber-400">
                       ₹{(q.grand_total || 0).toLocaleString()}
                     </span>
                   </div>
@@ -132,7 +162,7 @@ export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuot
                   <div className="flex items-center gap-1.5">
                     <button
                       onClick={() => onLoadQuote(q.quote_id)}
-                      className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition flex items-center gap-1"
                       title="Load this quote into workspace"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />

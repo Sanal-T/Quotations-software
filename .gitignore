@@ -24,6 +24,9 @@ Thumbs.db
 
 # Database (optional - keep database file if required or ignore temporary locks)
 *.db-journal
+*.bak*
+server/database.sqlite
+server/quotation.db
 
 # Temporary test exports and scratch files
 test_*

@@ -140,13 +140,13 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
         {/* Header */}
         <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-xl">
+            <div className="p-2.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-xl">
               <FileSpreadsheet className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white uppercase tracking-wide flex items-center gap-2">
                 <span>Import Presets from Excel</span>
-                <span className="px-2 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold rounded-full uppercase tracking-wider">
+                <span className="px-2 py-0.5 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold rounded-full uppercase tracking-wider">
                   Bulk Catalog Updater
                 </span>
               </h2>
@@ -180,15 +180,15 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
 
           {/* Success Message Banner */}
           {successResult && (
-            <div className="p-5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 rounded-2xl text-emerald-800 dark:text-emerald-200 flex flex-col items-center text-center space-y-3">
-              <div className="p-3 bg-emerald-500/20 rounded-full">
-                <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+            <div className="p-5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-2xl text-amber-800 dark:text-amber-200 flex flex-col items-center text-center space-y-3">
+              <div className="p-3 bg-amber-500/20 rounded-full">
+                <CheckCircle2 className="w-8 h-8 text-amber-500" />
               </div>
               <div>
-                <h3 className="text-sm font-bold uppercase tracking-wide text-emerald-900 dark:text-emerald-100">
+                <h3 className="text-sm font-bold uppercase tracking-wide text-amber-900 dark:text-amber-100">
                   Import Completed Successfully!
                 </h3>
-                <p className="text-xs text-emerald-700 dark:text-emerald-300 mt-1">
+                <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
                   {successResult.message}
                 </p>
               </div>
@@ -196,7 +196,7 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
               <div className="flex items-center gap-3 pt-2">
                 <button
                   onClick={onClose}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow transition"
+                  className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow transition"
                 >
                   Done & View Presets
                 </button>
@@ -242,7 +242,7 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
                     onChange={handleFileChange}
                   />
 
-                  <div className="p-4 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-2xl mb-3">
+                  <div className="p-4 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-2xl mb-3">
                     <UploadCloud className={`w-8 h-8 ${loading ? 'animate-bounce' : ''}`} />
                   </div>
 
@@ -262,7 +262,7 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
                 /* Selected File Header Bar */
                 <div className="bg-slate-50 dark:bg-slate-900/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-lg">
+                    <div className="p-2 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg">
                       <FileSpreadsheet className="w-4 h-4" />
                     </div>
                     <div>
@@ -303,15 +303,15 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
                       </div>
                     </div>
 
-                    <div className="p-3 bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20 rounded-xl flex items-center gap-3">
-                      <div className="p-2 bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 rounded-lg">
+                    <div className="p-3 bg-amber-500/5 dark:bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center gap-3">
+                      <div className="p-2 bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-lg">
                         <RefreshCw className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="text-base font-black text-emerald-600 dark:text-emerald-400 font-mono">
+                        <div className="text-base font-black text-amber-600 dark:text-amber-400 font-mono">
                           {previewData.updates_count}
                         </div>
-                        <div className="text-[10px] uppercase tracking-wider font-bold text-emerald-600/80 dark:text-emerald-400/80">
+                        <div className="text-[10px] uppercase tracking-wider font-bold text-amber-600/80 dark:text-amber-400/80">
                           Will Update Existing
                         </div>
                       </div>
@@ -368,7 +368,7 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
                               <div className="flex items-center gap-3">
                                 <span className={`px-2 py-0.5 rounded text-[10px] font-black font-mono ${
                                   isUpdate
-                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
                                     : 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
                                 }`}>
                                   {isUpdate ? `UPDATES #${preset.id || preset.matched_preset_id}` : 'NEW PRESET'}
@@ -478,7 +478,7 @@ export default function PresetExcelImportModal({ isOpen, onClose, onImportSucces
               <button
                 onClick={handleCommitImport}
                 disabled={importing}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-2 disabled:opacity-50"
+                className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-2 disabled:opacity-50"
               >
                 {importing ? (
                   <>

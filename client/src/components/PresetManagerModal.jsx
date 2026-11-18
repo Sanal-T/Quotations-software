@@ -3,12 +3,14 @@ import { X, Plus, Trash2, Edit3, Save, Layers, AlertCircle, Check, FileText, Wre
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
 import PresetExcelImportModal from './PresetExcelImportModal';
-import { isAreaUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, STANDARD_UNITS, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit } from '../utils/unitUtils';
+import { isAreaUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, STANDARD_UNITS, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, convertSheetRateOnUnitChange, normalizeUnit, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText } from '../utils/unitUtils';
 import { PRESET_CATEGORIES, getCategoryInfo } from '../utils/presetUtils';
 import { PRODUCTION_LABOUR_PRESETS, CNC_CUTTING_THICKNESS_PRESETS, isCncCuttingCharge, matchCncPreset, STANDARD_OPERATIONAL_CHARGES, labourUnitOptions } from './Step2Manager';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
+import { useDialog } from '../context/DialogContext';
 
 export default function PresetManagerModal({ presets, onRefresh, onClose, editingPreset, setEditingPreset }) {
+  const { confirm, alert } = useDialog();
   const [activeTab, setActiveTab] = useState(editingPreset ? 'editor' : 'list');
   const [materialsList, setMaterialsList] = useState([]);
   const [showExcelModal, setShowExcelModal] = useState(false);
@@ -80,13 +82,25 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
 
   // Delete Preset
   const handleDeletePreset = async (id, title) => {
-    if (!window.confirm(`Are you sure you want to delete preset "${title}"?`)) return;
+    const isConfirmed = await confirm({
+      title: `Delete Preset "${title}"?`,
+      message: `Are you sure you want to permanently delete preset "${title}"?`,
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
     try {
       await axios.delete(`/api/presets/${id}`);
       onRefresh();
     } catch (err) {
       console.error('Delete preset failed:', err);
-      alert('Failed to delete preset.');
+      await alert({
+        title: 'Error Deleting Preset',
+        message: 'Failed to delete preset template from database.',
+        type: 'danger'
+      });
     }
   };
 
@@ -167,10 +181,41 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
       }
     }
 
-    const applicable = isDimensionApplicable(currentItem.unit);
+    if (field === 'unit') {
+      const prevUnit = prev.material_items[index]?.unit || 'Sq.Ft';
+      currentItem.rate = convertSheetRateOnUnitChange(currentItem.name, currentItem.rate, prevUnit, val, materialsList);
+      currentItem.dim_unit = getDefaultDimUnit(val);
+    }
+
+    const isWire = isWireLetterWidthItem(currentItem.name);
+    const isSilicon = isSiliconCurveLengthItem(currentItem.name);
+    const applicable = !isWire && !isSilicon && isDimensionApplicable(currentItem.unit);
     const rate = parseFloat(currentItem.rate) || 0;
 
-    if (applicable) {
+    if (isWire) {
+      currentItem.unit = 'MTR';
+      currentItem.height = '';
+      if (field === 'letter_width_in' || field === 'width') {
+        currentItem.letter_width_in = val;
+        currentItem.width = val;
+        const rawVal = val === '' ? 0 : (parseFloat(val) || 0);
+        currentItem.sqft = rawVal > 0 ? calculateWireMeters(rawVal) : 0;
+      } else if (field === 'sqft') {
+        currentItem.sqft = val === '' ? '' : (parseFloat(val) || 0);
+      }
+    } else if (isSilicon) {
+      currentItem.unit = 'NOS';
+      currentItem.height = '';
+      currentItem.dim_unit = 'm';
+      if (field === 'curve_length' || field === 'width') {
+        currentItem.curve_length = val;
+        currentItem.width = val;
+        const rawVal = val === '' ? 0 : (parseFloat(val) || 0);
+        currentItem.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : 0;
+      } else if (field === 'sqft') {
+        currentItem.sqft = val === '' ? '' : (parseFloat(val) || 0);
+      }
+    } else if (applicable) {
       const w = parseFloat(currentItem.width) || 0;
       const h = parseFloat(currentItem.height) || 0;
       const dimUnit = currentItem.dim_unit || getDefaultDimUnit(currentItem.unit);
@@ -213,22 +258,21 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
   };
 
   const handleAddPowerSupply = () => {
-    const defaultPs = POWER_SUPPLY_OPTIONS[0];
     setFormData(prev => ({
       ...prev,
       material_items: [
         ...prev.material_items,
         {
           id: Date.now(),
-          name: defaultPs.name,
-          description: `${defaultPs.wattage} - ${defaultPs.warranty}`,
+          name: 'Power Supply',
+          description: '',
           width: '',
           height: '',
           dim_unit: 'in',
           sqft: 1,
           unit: 'nos',
-          rate: defaultPs.rate,
-          total: defaultPs.rate
+          rate: 0,
+          total: 0
         }
       ]
     }));
@@ -285,15 +329,57 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
         ...prev.material_items,
         {
           id: Date.now(),
-          name: 'Eco solvent + lamination',
+          name: 'Vinyl Print',
           description: '',
           width: '',
           height: '',
           dim_unit: 'in',
-          sqft: 1,
-          unit: 'Sq.Ft',
-          rate: 41,
-          total: 41
+          sqft: 0,
+          unit: 'SQFT',
+          rate: 0,
+          total: 0
+        }
+      ]
+    }));
+  };
+
+  const handleAddFlex = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'Flex Print',
+          description: '',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 0,
+          unit: 'SQFT',
+          rate: 0,
+          total: 0
+        }
+      ]
+    }));
+  };
+
+  const handleAddAcp = () => {
+    setFormData(prev => ({
+      ...prev,
+      material_items: [
+        ...prev.material_items,
+        {
+          id: Date.now(),
+          name: 'ACP',
+          description: '',
+          width: '',
+          height: '',
+          dim_unit: 'in',
+          sqft: 0,
+          unit: 'SQFT',
+          rate: 0,
+          total: 0
         }
       ]
     }));
@@ -446,10 +532,10 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
 
             <button
               onClick={() => setShowExcelModal(true)}
-              className="px-3 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+              className="px-3 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30"
               title="Bulk import or update presets from Excel"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-amber-400" />
               <span>Import Excel</span>
             </button>
           </div>
@@ -494,8 +580,9 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                         </p>
 
                         <div className="mt-3 flex items-center gap-4 text-[11px] text-slate-400">
-                          <span>📦 {preset.material_items?.length || 0} Materials</span>
-                          <span>🔧 {preset.labour_items?.length || 0} Labour Charges</span>
+                          <span>{preset.material_items?.length || 0} Materials</span>
+                          <span>•</span>
+                          <span>{preset.labour_items?.length || 0} Labour Charges</span>
                         </div>
                       </div>
 
@@ -599,7 +686,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                     <button
                       type="button"
                       onClick={handleAddLedModule}
-                      className="px-2.5 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-emerald-500/30"
+                      className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-amber-500/30"
                       title="Quick add LED Module"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -609,10 +696,28 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                       type="button"
                       onClick={handleAddVinyl}
                       className="px-2.5 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-rose-500/30"
-                      title="Quick add Vinyl Print / Substrate"
+                      title="Quick add Vinyl Print with custom dropdown"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Vinyl</span>
+                      <span>Vinyl Print</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddFlex}
+                      className="px-2.5 py-1 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-blue-500/30"
+                      title="Quick add Flex Print with custom dropdown"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Flex Print</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddAcp}
+                      className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-semibold rounded-lg transition-all flex items-center gap-1 border border-amber-500/30"
+                      title="Quick add ACP with custom dropdown"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>ACP</span>
                     </button>
                     <button
                       type="button"
@@ -637,8 +742,8 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                 {formData.material_items.length > 0 && (
                   <div className="grid grid-cols-12 gap-2 px-3 py-1.5 bg-slate-900 rounded-lg text-[10px] font-bold text-slate-400 uppercase tracking-wider border border-slate-800">
                     <div className="col-span-3">Material / Item Name</div>
-                    <div className="col-span-2 text-center">W (Width/Qty)</div>
-                    <div className="col-span-2 text-center">H (Height)</div>
+                    <div className="col-span-2 text-center">W (Width/Qty/Inches)</div>
+                    <div className="col-span-2 text-center">H (Height/Calc Mtr)</div>
                     <div className="col-span-2 text-center">Unit</div>
                     <div className="col-span-2 text-right">Rate (₹)</div>
                     <div className="col-span-1 text-center">Del</div>
@@ -652,8 +757,10 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                     </div>
                   ) : (
                     formData.material_items.map((mat, idx) => {
+                      const isWire = isWireLetterWidthItem(mat.name);
+                      const isSilicon = isSiliconCurveLengthItem(mat.name);
                       const dimConfig = getUnitDimensionConfig(mat.unit, mat.dim_unit);
-                      const isDim = isDimensionApplicable(mat.unit);
+                      const isDim = !isWire && !isSilicon && isDimensionApplicable(mat.unit);
                       const isPs = isPowerSupplyItem(mat.name);
                       const matchedPs = isPs ? matchPowerSupply(mat.name, mat.description, mat.rate) : null;
 
@@ -692,7 +799,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                                   className="w-full text-xs font-semibold bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-400 cursor-pointer"
                                   title="Select Power Supply Model"
                                 >
-                                  <option value="" disabled>-- Select Option --</option>
+                                  <option value="">Choose option</option>
                                   <optgroup label="1: 2 Year Warranty Impex">
                                     {IMPEX_POWER_SUPPLIES.map(p => (
                                       <option key={p.id} value={p.id}>{p.name} (₹{p.rate})</option>
@@ -709,7 +816,39 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                           </div>
 
                           <div className="col-span-2">
-                            {isDim ? (
+                            {isWire ? (
+                              <div className="relative flex items-center">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder='Value (")'
+                                  title='Enter letter width in inches (")'
+                                  value={mat.letter_width_in !== undefined && mat.letter_width_in !== '' ? mat.letter_width_in : (mat.width !== undefined && mat.width !== '' ? mat.width : '')}
+                                  onChange={(e) => handleMaterialChange(idx, 'letter_width_in', e.target.value)}
+                                  className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 pr-11 text-xs text-slate-100 text-center font-mono font-bold focus:ring-1 focus:ring-amber-400"
+                                />
+                                <span className="absolute right-1 text-[10px] font-bold text-amber-400 bg-slate-700 rounded px-1.5 py-0.5 border border-slate-600 pointer-events-none select-none">
+                                  in (")
+                                </span>
+                              </div>
+                            ) : isSilicon ? (
+                              <div className="relative flex items-center">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder='Curve (m)'
+                                  title='Enter curve length in meters (m) - calculates Silicon & Channel Bending'
+                                  value={mat.curve_length !== undefined && mat.curve_length !== '' ? mat.curve_length : (mat.width !== undefined && mat.width !== '' ? mat.width : '')}
+                                  onChange={(e) => handleMaterialChange(idx, 'curve_length', e.target.value)}
+                                  className="w-full bg-slate-800 border border-amber-500/80 rounded px-2 py-1 pr-11 text-xs text-slate-100 text-center font-mono font-bold focus:ring-1 focus:ring-amber-400"
+                                />
+                                <span className="absolute right-1 text-[10px] font-bold text-amber-400 bg-amber-900/50 rounded px-1.5 py-0.5 border border-amber-600 pointer-events-none select-none">
+                                  m
+                                </span>
+                              </div>
+                            ) : isDim ? (
                               <div className="relative flex items-center">
                                 <input
                                   type="number"
@@ -747,7 +886,39 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                           </div>
 
                           <div className="col-span-2">
-                            {isDim ? (
+                            {isWire ? (
+                              <div className="relative flex items-center" title="Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="0 m"
+                                  title='Calculated: (((value * 7.5)/12)/3.281)*1.5'
+                                  value={mat.sqft !== undefined && mat.sqft !== null && mat.sqft !== '' && mat.sqft !== 0 ? mat.sqft : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                                  className="w-full bg-amber-950/30 border border-amber-600/60 rounded px-2 py-1 pr-8 text-xs text-amber-300 text-center font-mono font-extrabold focus:outline-none focus:ring-1 focus:ring-amber-400"
+                                />
+                                <span className="absolute right-1 text-[10px] font-extrabold text-amber-400 bg-amber-900/50 rounded px-1 py-0.5 pointer-events-none select-none">
+                                  m
+                                </span>
+                              </div>
+                            ) : isSilicon ? (
+                              <div className="relative flex items-center" title="Calculated Silicon: Math.ceil(curve length / 12)">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  placeholder="0 NOS"
+                                  title={getSiliconEquationText(mat.curve_length || mat.width, mat.sqft) || 'Calculated: Math.ceil(curve length / 12)'}
+                                  value={mat.sqft !== undefined && mat.sqft !== null && mat.sqft !== '' && mat.sqft !== 0 ? mat.sqft : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                                  className="w-full bg-amber-950/30 border border-amber-600/60 rounded px-2 py-1 pr-11 text-xs text-amber-300 text-center font-mono font-extrabold focus:outline-none focus:ring-1 focus:ring-amber-400"
+                                />
+                                <span className="absolute right-1 text-[10px] font-extrabold text-amber-400 bg-amber-900/50 rounded px-1 py-0.5 pointer-events-none select-none">
+                                  NOS
+                                </span>
+                              </div>
+                            ) : isDim ? (
                               <div className="relative flex items-center">
                                 <input
                                   type="number"
@@ -923,7 +1094,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                                           {p.size} (₹{p.rate}/sqft)
                                         </option>
                                       ))}
-                                      <option value="custom">✏️ Custom...</option>
+                                      <option value="custom">Custom...</option>
                                     </select>
                                   ) : (
                                     <input

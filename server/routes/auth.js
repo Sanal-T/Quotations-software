@@ -60,7 +60,7 @@ async function sendOtpEmail(targetEmail, employeeName, otpCode) {
       await getTransporter().sendMail({
         from: `"Quotation Security System" <${process.env.SMTP_USER}>`,
         to: targetEmail,
-        subject: `🔒 ${otpCode} is your Security OTP Code`,
+        subject: `${otpCode} is your Security Verification Code`,
         html: htmlContent
       });
       console.log(`[SMTP SUCCESS] Sent Security OTP ${otpCode} to ${targetEmail}`);

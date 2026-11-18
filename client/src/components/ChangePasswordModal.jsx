@@ -76,7 +76,7 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
         newPassword
       });
 
-      showToast?.('Password changed & verified successfully! 🔒');
+      showToast?.('Password changed & verified successfully! ');
       setOtpSent(false);
       setOtpCode('');
       setNewPassword('');
@@ -112,7 +112,7 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
         </button>
 
         <div className="flex items-center gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-          <div className="p-2.5 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+          <div className="p-2.5 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
@@ -132,7 +132,7 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
         )}
 
         {successMessage && (
-          <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/80 border border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300 text-xs font-semibold">
+          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/80 border border-amber-200 dark:border-amber-700/60 text-amber-700 dark:text-amber-300 text-xs font-semibold">
             {successMessage}
           </div>
         )}
@@ -148,7 +148,7 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
                 <span className="text-xs font-extrabold text-slate-900 dark:text-white">
                   {userEmail || 'No email registered'}
                 </span>
-                <Mail className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <Mail className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               </div>
             </div>
 
@@ -167,7 +167,7 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
               <button
                 type="submit"
                 disabled={loading || !userEmail}
-                className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition disabled:opacity-50"
+                className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/25 transition disabled:opacity-50 cursor-pointer"
               >
                 <Send className="w-4 h-4" />
                 <span>{loading ? 'Sending OTP Email...' : 'Send Security OTP via Email'}</span>
@@ -187,33 +187,33 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value)}
                 placeholder="Enter 6-digit OTP from email"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-teal-500 text-slate-900 dark:text-white font-mono font-extrabold text-base tracking-widest text-center focus:border-teal-500 outline-none"
+                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-amber-500 text-slate-900 dark:text-white font-mono font-extrabold text-base tracking-widest text-center focus:border-amber-500 outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                New Password <span className="text-teal-500">*</span>
+                New Password <span className="text-amber-500">*</span>
               </label>
               <input
                 type="password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Min 4 characters"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium focus:border-teal-500 outline-none"
+                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium focus:border-amber-500 outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Confirm New Password <span className="text-teal-500">*</span>
+                Confirm New Password <span className="text-amber-500">*</span>
               </label>
               <input
                 type="password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter new password"
-                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium focus:border-teal-500 outline-none"
+                className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-medium focus:border-amber-500 outline-none"
               />
             </div>
 
@@ -237,7 +237,7 @@ export default function ChangePasswordModal({ currentUser, isOpen, onClose, show
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md shadow-amber-500/25 transition disabled:opacity-50 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>{loading ? 'Verifying...' : 'Verify OTP & Change Password'}</span>

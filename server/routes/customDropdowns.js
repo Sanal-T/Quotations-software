@@ -150,6 +150,36 @@ router.put('/:id', (req, res) => {
       let parsedOptions = [];
       try { parsedOptions = JSON.parse(optionsString); } catch(e) {}
 
+      // Sync option rates to structure_materials and custom_materials
+      if (Array.isArray(parsedOptions) && parsedOptions.length > 0) {
+        parsedOptions.forEach(opt => {
+          if (opt && opt.name && opt.rate !== undefined && opt.rate !== null) {
+            const optRate = parseFloat(opt.rate) || 0;
+            const optName = opt.name.trim();
+            const optGroup = (opt.group || '').trim();
+            const optGauge = (opt.gauge || opt.specs || '').trim();
+
+            if (cleanTarget === 'structure' || cleanName.toLowerCase().includes('pipe') || cleanName.toLowerCase().includes('flat') || cleanName.toLowerCase().includes('angle') || cleanName.toLowerCase().includes('channel')) {
+              if (optGroup && optGauge) {
+                db.run(
+                  "UPDATE structure_materials SET rate = ?, default_rate = ? WHERE LOWER(TRIM(item)) = LOWER(TRIM(?)) AND (LOWER(TRIM(unit)) = LOWER(TRIM(?)) OR LOWER(TRIM(unit)) LIKE LOWER(TRIM(?)))",
+                  [optRate, optRate, optGroup, optGauge, `%${optGauge.replace(/\s*\(.*\)/, '')}%`]
+                );
+              }
+              db.run(
+                "UPDATE structure_materials SET rate = ?, default_rate = ? WHERE LOWER(TRIM(item || ' - ' || unit)) = LOWER(TRIM(?))",
+                [optRate, optRate, optName]
+              );
+            }
+
+            db.run(
+              "UPDATE custom_materials SET rate = ? WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))",
+              [optRate, optName]
+            );
+          }
+        });
+      }
+
       res.json({
         id: parseInt(id),
         name: cleanName,

@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { X, Plus, Trash2, Edit2, Check, Database, Sparkles } from 'lucide-react';
 import axios from 'axios';
+import { useDialog } from '../context/DialogContext';
 
 export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMaterials }) {
+  const { confirm } = useDialog();
   const [editingId, setEditingId] = useState(null);
   const [editRate, setEditRate] = useState('');
   const [editUnit, setEditUnit] = useState('');
@@ -38,7 +40,15 @@ export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMa
   };
 
   const handleDelete = async (id) => {
-    if (!confirm('Are you sure you want to delete this material from the master list?')) return;
+    const isConfirmed = await confirm({
+      title: 'Delete Material?',
+      message: 'Are you sure you want to delete this material from the master catalog?',
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
     try {
       setLoading(true);
       await axios.delete(`/api/materials/${id}`);
@@ -83,7 +93,7 @@ export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMa
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-teal-500/10 border border-teal-500/30 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center">
               <Database className="w-5 h-5" />
             </div>
             <div>
@@ -109,7 +119,7 @@ export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMa
               value={newMat.name}
               onChange={(e) => setNewMat({ ...newMat, name: e.target.value })}
               placeholder="e.g. Polycarbonate Sheet 6mm"
-              className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
           </div>
 
@@ -118,7 +128,7 @@ export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMa
             <select
               value={newMat.unit}
               onChange={(e) => setNewMat({ ...newMat, unit: e.target.value })}
-              className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-teal-500 outline-none"
+              className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-amber-500 outline-none"
             >
               <option value="SQFT">SQFT</option>
               <option value="PCS">PCS</option>
@@ -138,14 +148,14 @@ export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMa
               value={newMat.default_rate}
               onChange={(e) => setNewMat({ ...newMat, default_rate: e.target.value })}
               placeholder="150"
-              className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-amber-600 dark:text-amber-300 font-mono text-xs focus:border-teal-500 outline-none font-semibold"
+              className="w-full px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-amber-600 dark:text-amber-300 font-mono text-xs focus:border-amber-500 outline-none font-semibold"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="flex items-center justify-center gap-1 px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-md shadow-teal-600/20 transition disabled:opacity-50"
+            className="flex items-center justify-center gap-1 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-md shadow-amber-600/20 transition disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
             <span>Add Item</span>
@@ -213,7 +223,7 @@ export default function MaterialsModal({ isOpen, onClose, materials, onRefreshMa
                     {editingId === mat.id ? (
                       <button
                         onClick={() => handleSaveEdit(mat)}
-                        className="p-1.5 rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
+                        className="p-1.5 rounded text-amber-600 dark:text-amber-400 hover:bg-amber-500/10"
                         title="Save Rate"
                       >
                         <Check className="w-4 h-4" />

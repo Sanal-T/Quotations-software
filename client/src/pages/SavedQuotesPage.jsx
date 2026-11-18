@@ -16,37 +16,74 @@ import {
   ArrowRight,
   Lock,
   Unlock,
-  History
+  History,
+  Check
 } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { PRESET_CATEGORIES, getCategoryInfo } from '../utils/presetUtils';
 import { canUnlockQuote, canLockQuote } from '../utils/authUtils';
 import { formatIndianDate } from '../utils/dateUtils';
+import { getStatusStyle } from '../utils/statusUtils';
+import { useDialog } from '../context/DialogContext';
 
-export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQuote, onNewQuote, onLockQuote, onUnlockQuote, onOpenHistory }) {
+export default function SavedQuotesPage({
+  currentUser,
+  onLoadQuote,
+  onDuplicateQuote,
+  onNewQuote,
+  onLockQuote,
+  onUnlockQuote,
+  onOpenHistory,
+  canUndo = false,
+  canRedo = false,
+  undo,
+  redo,
+  undoCount = 0,
+  redoCount = 0,
+  onOpenUndoHistory = null
+}) {
   const navigate = useNavigate();
+  const { confirm, alert } = useDialog();
   const [savedQuotes, setSavedQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [deleteSuccessMsg, setDeleteSuccessMsg] = useState('');
 
-  // Fetch saved quotations from backend API
-  const fetchSavedQuotes = async () => {
+  // Fetch saved quotations from backend API (with silent background live refresh)
+  const fetchSavedQuotes = async (isSilent = false) => {
     try {
-      setLoading(true);
+      if (!isSilent) setLoading(true);
       const res = await axios.get('/api/saved-quotes');
-      setSavedQuotes(res.data || []);
+      const fresh = res.data || [];
+      setSavedQuotes(prev => {
+        const prevSign = prev.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}`).join('|');
+        const freshSign = fresh.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}`).join('|');
+        return prevSign === freshSign ? prev : fresh;
+      });
     } catch (err) {
-      console.error('Failed to load saved quotations:', err);
+      if (!isSilent) console.error('Failed to load saved quotations:', err);
     } finally {
-      setLoading(false);
+      if (!isSilent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchSavedQuotes();
+    fetchSavedQuotes(false);
+
+    // Silent background live sync every 2.5 seconds
+    const interval = setInterval(() => {
+      fetchSavedQuotes(true);
+    }, 2500);
+
+    const handleFocus = () => fetchSavedQuotes(true);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
 
   // Filter options
@@ -73,8 +110,9 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
     const bsCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'BS').length;
     const isCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'IS').length;
     const esCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'ES').length;
+    const awCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'AW').length;
 
-    return { totalCount, totalValuation, bsCount, isCount, esCount };
+    return { totalCount, totalValuation, bsCount, isCount, esCount, awCount };
   }, [savedQuotes]);
 
   // Handle Load Quote
@@ -87,7 +125,20 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
   };
 
   // Handle Duplicate Quote
-  const handleDuplicate = (quoteRecord) => {
+  const handleDuplicate = async (quoteRecord) => {
+    const qNo = quoteRecord.quote_number || quoteRecord.quote_id || quoteRecord.id;
+    const clientName = quoteRecord.client_name || 'this client';
+    const isConfirmed = await confirm({
+      title: `Duplicate Quotation #${qNo} (${clientName})?`,
+      message: 'This will create a brand new separate estimate in the vault.',
+      tip: 'If you only need to add another signage item or option for this client, please open this estimate and click "+ Add Product" inside it instead.',
+      confirmText: 'Duplicate Estimate',
+      cancelText: 'Cancel',
+      type: 'primary',
+      icon: 'copy'
+    });
+    if (!isConfirmed) return;
+
     if (onDuplicateQuote) {
       onDuplicateQuote(quoteRecord);
     }
@@ -95,7 +146,15 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
 
   // Handle Delete Quote
   const handleDelete = async (id, quoteNo) => {
-    if (!window.confirm(`Are you sure you want to delete quotation "${quoteNo}"? This action cannot be undone.`)) return;
+    const isConfirmed = await confirm({
+      title: `Delete Quotation "${quoteNo}"?`,
+      message: 'Are you sure you want to delete this quotation? This action cannot be undone.',
+      confirmText: 'Yes, Delete',
+      cancelText: 'Cancel',
+      type: 'danger',
+      icon: 'trash'
+    });
+    if (!isConfirmed) return;
 
     try {
       await axios.delete(`/api/saved-quotes/${id}`);
@@ -104,7 +163,11 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
       setTimeout(() => setDeleteSuccessMsg(''), 4000);
     } catch (err) {
       console.error('Failed to delete quotation:', err);
-      alert('Failed to delete quotation record.');
+      await alert({
+        title: 'Error Deleting Record',
+        message: 'Failed to delete quotation record from database.',
+        type: 'danger'
+      });
     }
   };
 
@@ -142,7 +205,7 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
                 if (onNewQuote) onNewQuote();
                 navigate('/quote/step1');
               }}
-              className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-bold text-xs rounded-xl shadow-md transition transform hover:scale-[1.02] active:scale-95"
+              className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs rounded-xl shadow-md shadow-amber-500/25 transition transform hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Create Fresh Estimate</span>
@@ -152,13 +215,13 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
 
         {/* Success Alert */}
         {deleteSuccessMsg && (
-          <div className="mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold animate-fadeIn">
+          <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-semibold animate-fadeIn">
             {deleteSuccessMsg}
           </div>
         )}
 
         {/* METRICS METERS */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 pt-6">
           <div className="bg-slate-50 dark:bg-slate-900/60 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">Total Vault Quotations</span>
             <span className="text-2xl font-black font-mono text-slate-900 dark:text-white">{stats.totalCount}</span>
@@ -170,13 +233,18 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-900/60 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400 block mb-1">Interior (IS) Estimates</span>
-            <span className="text-2xl font-black font-mono text-teal-600 dark:text-teal-400">{stats.isCount}</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 block mb-1">Interior (IS) Estimates</span>
+            <span className="text-2xl font-black font-mono text-amber-600 dark:text-amber-400">{stats.isCount}</span>
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-900/60 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80">
             <span className="text-[11px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400 block mb-1">Exterior (ES) Estimates</span>
             <span className="text-2xl font-black font-mono text-sky-600 dark:text-sky-400">{stats.esCount}</span>
+          </div>
+
+          <div className="bg-slate-50 dark:bg-slate-900/60 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80 col-span-2 sm:col-span-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 block mb-1">ACP Work Estimates</span>
+            <span className="text-2xl font-black font-mono text-amber-600 dark:text-amber-400">{stats.awCount}</span>
           </div>
         </div>
       </div>
@@ -252,6 +320,28 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
                           <span className="px-2 py-0.5 text-xs font-black font-mono bg-slate-900 text-amber-400 dark:bg-slate-950 rounded-md border border-amber-500/30">
                             {q.category_ref_no}
                           </span>
+                        )}
+                        {q.status && (() => {
+                          const style = getStatusStyle(q.status);
+                          return (
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-[9.5px] font-extrabold uppercase rounded-md shadow-2xs ${style.badge}`}>
+                              <span className={`w-1 h-1 rounded-full ${style.dot}`} />
+                              {style.label}
+                            </span>
+                          );
+                        })()}
+                        {q.status && (q.status.includes('FO') || q.status.includes('Front Office') || q.status.includes('Coordinator')) && (
+                          q.approval_status === 'approved' ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-black uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded border border-amber-500/30 shadow-2xs">
+                              <Check className="w-2.5 h-2.5 text-amber-600" />
+                              Approved
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-black uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded border border-amber-500/30 shadow-2xs">
+                              <Lock className="w-2.5 h-2.5 text-amber-500" />
+                              Pending Approval
+                            </span>
+                          )
                         )}
                         {q.is_locked ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded-md border border-amber-500/30 shadow-xs">
@@ -334,7 +424,15 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
                     canLockQuote(currentUser) && (
                       <button
                         onClick={async () => {
-                          if (window.confirm(`Lock Quotation "${q.quote_number || q.id}" to prevent edits?`)) {
+                          const isConfirmed = await confirm({
+                            title: `Lock Quotation "${q.quote_number || q.id}"?`,
+                            message: 'Once locked, no one can make accidental or unauthorized edits until it is unlocked by authorized management.',
+                            confirmText: 'Lock Quotation',
+                            cancelText: 'Cancel',
+                            type: 'warning',
+                            icon: 'lock'
+                          });
+                          if (isConfirmed) {
                             if (onLockQuote) {
                               await onLockQuote(q.quote_number || q.id);
                               fetchSavedQuotes();
@@ -353,7 +451,7 @@ export default function SavedQuotesPage({ currentUser, onLoadQuote, onDuplicateQ
                   {onOpenHistory && (
                     <button
                       onClick={() => onOpenHistory(q.quote_number || q.id)}
-                      className="p-2 bg-slate-100 dark:bg-slate-700 hover:bg-teal-100 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-200 hover:text-teal-600 rounded-xl transition"
+                      className="p-2 bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 dark:hover:bg-amber-950/40 text-slate-700 dark:text-slate-200 hover:text-amber-600 rounded-xl transition"
                       title="View team collaborators and edit history"
                     >
                       <History className="w-3.5 h-3.5" />

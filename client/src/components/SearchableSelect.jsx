@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Search, ChevronDown, Check, X, Tag, Plus } from 'lucide-react';
+import { Search, ChevronDown, Check, X, Tag, Plus, Sparkles } from 'lucide-react';
 import { advanceFocusFrom } from '../utils/keyboardNavigation';
 
 export default function SearchableSelect({
@@ -7,6 +7,7 @@ export default function SearchableSelect({
   value = '',
   onChange,
   onAdvance,
+  onCreateCustomMaterial,
   placeholder = 'Select Material',
   className = ''
 }) {
@@ -55,7 +56,7 @@ export default function SearchableSelect({
     const queryTokens = searchTerm.toLowerCase().trim().split(/\s+/).filter(Boolean);
 
     return options.filter(opt => {
-      const name = (opt.name || '').toLowerCase();
+      const name = (opt.name || opt.item || '').toLowerCase();
       const cat = (opt.category || '').toLowerCase();
       const unit = (opt.unit || '').toLowerCase();
       const combined = `${name} ${cat} ${unit}`;
@@ -82,7 +83,7 @@ export default function SearchableSelect({
   const trimmedSearch = searchTerm.trim();
   const hasExactMatch = useMemo(() => {
     if (!trimmedSearch) return true;
-    return options.some(o => o.name.toLowerCase() === trimmedSearch.toLowerCase());
+    return options.some(o => (o.name || o.item || '').toLowerCase() === trimmedSearch.toLowerCase());
   }, [options, trimmedSearch]);
 
   const handleSelect = (selectedName) => {
@@ -97,6 +98,15 @@ export default function SearchableSelect({
         advanceFocusFrom(triggerButtonRef.current);
       }
     }, 40);
+  };
+
+  const handleTriggerCreateCustom = (nameToCreate) => {
+    setIsOpen(false);
+    if (typeof onCreateCustomMaterial === 'function') {
+      onCreateCustomMaterial(nameToCreate);
+    } else {
+      handleSelect(nameToCreate);
+    }
   };
 
   // Keyboard navigation on trigger button
@@ -137,19 +147,21 @@ export default function SearchableSelect({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (filteredOptions.length === 0 && trimmedSearch) {
-        // No match in catalog: use what user typed or edited
-        handleSelect(trimmedSearch);
+        // No match in catalog: create/use what user typed
+        if (typeof onCreateCustomMaterial === 'function') {
+          handleTriggerCreateCustom(trimmedSearch);
+        } else {
+          handleSelect(trimmedSearch);
+        }
       } else if (selectedIndex >= 0 && selectedIndex < filteredOptions.length) {
-        handleSelect(filteredOptions[selectedIndex].name);
+        handleSelect(filteredOptions[selectedIndex].name || filteredOptions[selectedIndex].item);
       } else if (filteredOptions.length > 0) {
-        handleSelect(filteredOptions[0].name);
+        handleSelect(filteredOptions[0].name || filteredOptions[0].item);
       } else if (trimmedSearch) {
         handleSelect(trimmedSearch);
       }
     }
   };
-
-  const selectedItem = options.find(o => o.name === value || o.item === value);
 
   return (
     <div className={`relative w-full ${className}`} ref={containerRef}>
@@ -162,7 +174,7 @@ export default function SearchableSelect({
         onKeyDown={handleTriggerKeyDown}
         className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-left text-xs font-medium transition-all ${
           isOpen
-            ? 'bg-white dark:bg-slate-900 border-teal-500 ring-2 ring-teal-500/20 text-slate-900 dark:text-white'
+            ? 'bg-white dark:bg-slate-900 border-amber-500 ring-2 ring-amber-500/20 text-slate-900 dark:text-white'
             : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white hover:border-slate-400 dark:hover:border-slate-600'
         }`}
       >
@@ -177,16 +189,16 @@ export default function SearchableSelect({
             </span>
           )}
         </span>
-        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${isOpen ? 'rotate-180 text-teal-500' : ''}`} />
+        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${isOpen ? 'rotate-180 text-amber-500' : ''}`} />
       </button>
 
       {/* Floating Dropdown Popover */}
       {isOpen && (
-        <div data-dropdown-open="true" className="absolute left-0 top-full mt-1.5 w-[320px] max-w-[90vw] sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-[9999] overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+        <div data-dropdown-open="true" className="absolute left-0 top-full mt-1.5 w-[330px] max-w-[90vw] sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-[9999] overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
           
           {/* Single Clean Search & Rename Input */}
           <div className="p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center gap-2">
-            <Search className="w-4 h-4 text-teal-500 shrink-0 ml-1" />
+            <Search className="w-4 h-4 text-amber-500 shrink-0 ml-1" />
             <input
               ref={searchInputRef}
               type="text"
@@ -214,30 +226,43 @@ export default function SearchableSelect({
           {/* Options Scroll List */}
           <div className="max-h-60 overflow-y-auto p-1 divide-y divide-slate-100 dark:divide-slate-800/40" ref={listRef}>
             {filteredOptions.length === 0 ? (
-              <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
                 <p>No catalog materials matching "{searchTerm}"</p>
-                <button
-                  type="button"
-                  onClick={() => handleSelect(trimmedSearch)}
-                  className="mt-2.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow transition"
-                >
-                  Use custom "{trimmedSearch}"
-                </button>
+                <div className="flex flex-col gap-1.5 pt-1">
+                  {typeof onCreateCustomMaterial === 'function' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerCreateCustom(trimmedSearch)}
+                      className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black font-bold text-xs shadow-md shadow-amber-600/20 transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      <span>+ Save & Use "{trimmedSearch || 'Custom Material'}"</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => handleSelect(trimmedSearch)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-xs transition cursor-pointer"
+                  >
+                    Use as one-off text "{trimmedSearch}"
+                  </button>
+                </div>
               </div>
             ) : (
               <>
                 {filteredOptions.map((opt, idx) => {
-                  const isSelected = opt.name === value;
+                  const optName = opt.name || opt.item || '';
+                  const isSelected = optName === value;
                   const isHighlighted = idx === selectedIndex;
 
                   return (
                     <button
-                      key={opt.id || opt.name}
+                      key={opt.id || optName}
                       type="button"
-                      onClick={() => handleSelect(opt.name)}
+                      onClick={() => handleSelect(optName)}
                       className={`w-full flex items-center justify-between gap-2 p-2 rounded-lg text-left text-xs transition-colors ${
                         isSelected
-                          ? 'bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 font-bold'
+                          ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-bold'
                           : isHighlighted
                           ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white'
                           : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -245,12 +270,17 @@ export default function SearchableSelect({
                     >
                       <div className="flex-1 min-w-0 pr-1">
                         <div className="font-semibold truncate text-slate-900 dark:text-white">
-                          {opt.name}
+                          {optName}
                         </div>
                         <div className="flex items-center flex-wrap gap-2 mt-0.5 text-[10px] text-slate-400">
                           {((opt.default_rate !== undefined && opt.default_rate > 0) || (opt.rate !== undefined && opt.rate > 0)) && (
                             <span className="font-mono text-slate-500 dark:text-slate-400">
                               Rate: ₹{opt.default_rate !== undefined && opt.default_rate > 0 ? opt.default_rate : opt.rate}
+                            </span>
+                          )}
+                          {opt.unit && (
+                            <span className="font-mono text-slate-400 dark:text-slate-500">
+                              /{opt.unit}
                             </span>
                           )}
                           {opt.is_custom && (
@@ -267,7 +297,7 @@ export default function SearchableSelect({
                         </div>
                       </div>
 
-                      {isSelected && <Check className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />}
+                      {isSelected && <Check className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />}
                     </button>
                   );
                 })}
@@ -276,16 +306,36 @@ export default function SearchableSelect({
                 {!hasExactMatch && trimmedSearch && (
                   <button
                     type="button"
-                    onClick={() => handleSelect(trimmedSearch)}
-                    className="w-full flex items-center gap-2 p-2 text-left text-xs text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40 rounded-lg transition font-medium"
+                    onClick={() => {
+                      if (typeof onCreateCustomMaterial === 'function') {
+                        handleTriggerCreateCustom(trimmedSearch);
+                      } else {
+                        handleSelect(trimmedSearch);
+                      }
+                    }}
+                    className="w-full flex items-center gap-2 p-2 text-left text-xs text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition font-medium"
                   >
                     <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>Use <strong>"{trimmedSearch}"</strong> as custom material</span>
+                    <span>Save <strong>"{trimmedSearch}"</strong> as new custom material...</span>
                   </button>
                 )}
               </>
             )}
           </div>
+
+          {/* Always-visible Footer for Creating Custom Material */}
+          {typeof onCreateCustomMaterial === 'function' && (
+            <div className="p-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/80 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => handleTriggerCreateCustom(trimmedSearch || '')}
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-300 text-xs font-bold border border-amber-200 dark:border-amber-700/60 transition cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                <span>{trimmedSearch ? `+ Save "${trimmedSearch}" to Custom Materials` : '+ Add New Custom Material...'}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
