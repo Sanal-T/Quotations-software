@@ -848,30 +848,6 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => {
-              const nextVal = !showCostOption;
-              setShowCostOption(nextVal);
-              localStorage.setItem('interext_show_preset_costs', String(nextVal));
-            }}
-            className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-sm border ${
-              showCostOption
-                ? 'bg-emerald-500 text-slate-950 border-emerald-400 hover:bg-emerald-600'
-                : 'bg-slate-100 dark:bg-slate-700 border-slate-200 dark:border-slate-600 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200'
-            }`}
-            title="Toggle display of average cost of production for each preset"
-          >
-            <Calculator className="w-4 h-4" />
-            <span>Avg Production Cost</span>
-            {costAnalyticsSummary.withHistoricalCount > 0 && (
-              <span className={`px-1.5 py-0.5 text-[10px] rounded-full font-black ${
-                showCostOption ? 'bg-slate-950 text-emerald-400' : 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
-              }`}>
-                {costAnalyticsSummary.withHistoricalCount}
-              </span>
-            )}
-          </button>
-
-          <button
             onClick={fetchPresets}
             className="p-2.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition"
           >
@@ -910,15 +886,55 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
       {/* 2. SEARCH & CATEGORY FILTER BAR */}
       <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
         
-        {/* Search Input & Cost Sort */}
+        {/* Left Side: View Toggle, Search & Sort */}
         <div className="flex items-center gap-3 w-full md:w-auto flex-wrap">
-          <div className="relative w-full md:w-80">
+          {/* Segmented View Mode Toggle */}
+          <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700/80 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setShowCostOption(false);
+                localStorage.setItem('interext_show_preset_costs', 'false');
+              }}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                !showCostOption
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Standard
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowCostOption(true);
+                localStorage.setItem('interext_show_preset_costs', 'true');
+              }}
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                showCostOption
+                  ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Avg Cost View</span>
+              {costAnalyticsSummary.withHistoricalCount > 0 && (
+                <span className={`px-1.5 py-0.2 text-[10px] rounded-full font-black ${
+                  showCostOption ? 'bg-slate-950 text-amber-400' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                }`}>
+                  {costAnalyticsSummary.withHistoricalCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search preset by ID (1, 2, 3...), Title, or Specs..."
+              placeholder="Search by ID, Title, or Specs..."
               className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
           </div>
@@ -934,7 +950,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                 <option value="DEFAULT">Sort by ID (Default)</option>
                 <option value="COST_DESC">Highest Avg Cost (₹)</option>
                 <option value="COST_ASC">Lowest Avg Cost (₹)</option>
-                <option value="QUOTES_DESC">Most Quotes (Highest Usage)</option>
+                <option value="QUOTES_DESC">Most Quotes (Usage)</option>
               </select>
             </div>
           )}
@@ -949,7 +965,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
               <button
                 key={cat.id}
                 onClick={() => setSelectedCategory(targetCat)}
-                className={`px-3 py-1.5 text-xs font-bold rounded-xl transition ${
+                className={`px-3 py-1.5 text-xs font-bold rounded-xl transition cursor-pointer ${
                   selectedCategory === targetCat
                     ? 'bg-amber-500 text-slate-950 shadow-sm'
                     : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
@@ -962,40 +978,39 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
         </div>
       </div>
 
-      {/* 2b. PRODUCTION COST ANALYTICS SUMMARY KPI BANNER */}
+      {/* 2b. PRODUCTION COST STATUS STRIP */}
       {showCostOption && costAnalyticsSummary.totalPresets > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gradient-to-r from-emerald-500/10 via-teal-500/5 to-amber-500/10 border border-emerald-500/20 rounded-2xl p-4 shadow-sm animate-fadeIn">
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Historical Quotations</div>
-            <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 font-mono">
-              {costAnalyticsSummary.totalQuotesCount} quotes
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs text-slate-600 dark:text-slate-300 shadow-2xs animate-fadeIn">
+          <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
+            <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+              <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+              <span>Cost of Production Active</span>
             </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">Calculated across existing quotes</div>
+            <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">•</span>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400">Quotations Analyzed:</span>{' '}
+              <span className="font-mono font-bold text-slate-900 dark:text-white">{costAnalyticsSummary.totalQuotesCount} quotes</span>
+            </div>
+            <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">•</span>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400">In Production:</span>{' '}
+              <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{costAnalyticsSummary.withHistoricalCount} / {costAnalyticsSummary.totalPresets} presets</span>
+            </div>
+            <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">•</span>
+            <div>
+              <span className="text-slate-500 dark:text-slate-400">Catalog Mean Cost:</span>{' '}
+              <span className="font-mono font-bold text-slate-900 dark:text-white">₹{costAnalyticsSummary.totalAvgCost.toLocaleString('en-IN')}</span>
+            </div>
           </div>
 
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Presets in Production</div>
-            <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5 font-mono">
-              {costAnalyticsSummary.withHistoricalCount} / {costAnalyticsSummary.totalPresets}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">Active in customer orders</div>
-          </div>
-
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Mean Production Cost</div>
-            <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 font-mono">
-              ₹{costAnalyticsSummary.totalAvgCost.toLocaleString('en-IN')}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">Average base cost before margin</div>
-          </div>
-
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Analytics Coverage</div>
-            <div className="text-lg font-black text-teal-600 dark:text-teal-400 mt-0.5 font-mono">
-              100%
-            </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">All presets with quotes & baseline</div>
-          </div>
+          {costSortOption !== 'DEFAULT' && (
+            <button
+              onClick={() => setCostSortOption('DEFAULT')}
+              className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+            >
+              Reset Sort
+            </button>
+          )}
         </div>
       )}
 
@@ -1041,32 +1056,28 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                   {showCostOption && (
                     <div className="pt-1">
                       {costStat ? (
-                        <div className={`p-3 rounded-xl border transition-all ${
-                          costStat.has_historical_data
-                            ? 'bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-transparent border-emerald-500/30 dark:border-emerald-500/20 shadow-sm'
-                            : 'bg-slate-50 dark:bg-slate-900/60 border-dashed border-slate-200 dark:border-slate-700'
-                        }`}>
-                          <div className="flex items-center justify-between gap-1 mb-1">
-                            <span className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                              <Calculator className={`w-3.5 h-3.5 ${costStat.has_historical_data ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`} />
+                        <div className="p-3 bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl transition-all hover:border-slate-300 dark:hover:border-slate-600">
+                          <div className="flex items-center justify-between gap-1 mb-1.5">
+                            <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              <Calculator className="w-3.5 h-3.5 text-amber-500" />
                               {costStat.has_historical_data ? 'Avg Cost of Production' : 'Est. Baseline Cost'}
                             </span>
                             {costStat.has_historical_data ? (
-                              <span className="px-2 py-0.5 text-[10px] font-black bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 rounded-full border border-emerald-500/30">
+                              <span className="px-2 py-0.5 text-[10px] font-bold font-mono bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded-md border border-amber-500/20">
                                 {costStat.quote_count} {costStat.quote_count === 1 ? 'quote' : 'quotes'}
                               </span>
                             ) : (
-                              <span className="text-[10px] text-slate-400 font-medium">Template only</span>
+                              <span className="text-[10px] text-slate-400 font-medium">Template baseline</span>
                             )}
                           </div>
 
-                          <div className="flex items-baseline justify-between gap-2 mt-1">
-                            <div>
-                              <span className="text-lg font-black font-mono text-slate-900 dark:text-white">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="flex items-baseline gap-1">
+                              <span className="text-xl font-black font-mono text-slate-900 dark:text-white tracking-tight">
                                 ₹{costStat.avg_cost.toLocaleString('en-IN')}
                               </span>
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 ml-1">
-                                {costStat.has_historical_data ? '/ unit avg' : 'est.'}
+                              <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                                {costStat.has_historical_data ? '/ unit' : 'est.'}
                               </span>
                             </div>
 
@@ -1077,24 +1088,24 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                                 setSelectedCostModalPreset(costStat);
                               }}
                               title="View cost breakdown and quote history"
-                              className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-300 flex items-center gap-1 hover:underline cursor-pointer"
+                              className="px-2.5 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:text-amber-600 dark:hover:text-amber-400 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 rounded-lg shadow-2xs transition flex items-center gap-1 cursor-pointer"
                             >
-                              <span>Analytics</span>
-                              <ExternalLink className="w-3 h-3" />
+                              <span>Breakdown</span>
+                              <ExternalLink className="w-3 h-3 text-slate-400" />
                             </button>
                           </div>
 
-                          {/* Cost Breakdown Pills */}
-                          <div className="mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400 font-mono flex-wrap gap-1">
+                          {/* Cost Breakdown Line */}
+                          <div className="mt-2.5 pt-2 border-t border-slate-200/60 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 font-mono flex-wrap gap-x-2 gap-y-1">
                             <span title="Average Material Cost">
-                              Mat: <b className="text-slate-800 dark:text-slate-200">₹{costStat.avg_material_cost.toLocaleString('en-IN')}</b>
+                              Materials: <b className="text-slate-800 dark:text-slate-200">₹{costStat.avg_material_cost.toLocaleString('en-IN')}</b>
                             </span>
                             <span title="Average Labour Cost">
-                              Lab: <b className="text-slate-800 dark:text-slate-200">₹{costStat.avg_labour_cost.toLocaleString('en-IN')}</b>
+                              Labour: <b className="text-slate-800 dark:text-slate-200">₹{costStat.avg_labour_cost.toLocaleString('en-IN')}</b>
                             </span>
                             {costStat.avg_frame_cost > 0 && (
                               <span title="Average Frame Cost">
-                                Frm: <b className="text-slate-800 dark:text-slate-200">₹{costStat.avg_frame_cost.toLocaleString('en-IN')}</b>
+                                Frame: <b className="text-slate-800 dark:text-slate-200">₹{costStat.avg_frame_cost.toLocaleString('en-IN')}</b>
                               </span>
                             )}
                           </div>
@@ -1765,7 +1776,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
             {/* Header */}
             <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-xl">
+                <div className="p-2 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-xl">
                   <Calculator className="w-5 h-5" />
                 </div>
                 <div>
@@ -1794,12 +1805,12 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
             <div className="p-6 space-y-6 overflow-y-auto">
               {/* KPI Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-500/20 p-3.5 rounded-xl">
-                  <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wide">Avg Production Cost</div>
-                  <div className="text-xl font-black font-mono text-emerald-700 dark:text-emerald-400 mt-1">
+                <div className="bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 p-3.5 rounded-xl">
+                  <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 uppercase tracking-wide">Avg Production Cost</div>
+                  <div className="text-xl font-black font-mono text-amber-700 dark:text-amber-400 mt-1">
                     ₹{selectedCostModalPreset.avg_cost.toLocaleString('en-IN')}
                   </div>
-                  <div className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">
+                  <div className="text-[10px] text-amber-700/80 dark:text-amber-300/80 mt-0.5">
                     {selectedCostModalPreset.has_historical_data ? `From ${selectedCostModalPreset.quote_count} quotes` : 'Template estimate'}
                   </div>
                 </div>
@@ -1879,7 +1890,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                             <td className="p-3 text-right text-slate-700 dark:text-slate-300">
                               ₹{q.frame_cost.toLocaleString('en-IN')}
                             </td>
-                            <td className="p-3 text-right font-bold text-emerald-600 dark:text-emerald-400">
+                            <td className="p-3 text-right font-bold text-slate-900 dark:text-white">
                               ₹{q.production_cost.toLocaleString('en-IN')}
                             </td>
                             <td className="p-3 text-center">
