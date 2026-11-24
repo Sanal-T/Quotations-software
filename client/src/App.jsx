@@ -252,18 +252,22 @@ function MainAppContent() {
   // Toast Notifications disabled per user request
   const showToast = () => {};
 
+  const loadedQueryIdRef = React.useRef(null);
+
   const handleLoadQuote = async (quoteId) => {
     if (!quoteId) return;
+    loadedQueryIdRef.current = String(quoteId);
     try {
       const res = await axios.get(`/api/quotes/${quoteId}`);
       if (res.data) {
         const loaded = recalculateQuoteTotals(res.data);
+        loadedQueryIdRef.current = String(loaded.quote_id || quoteId);
         setQuoteData(loaded);
         try {
           localStorage.setItem('interext_active_quote', JSON.stringify(loaded));
-          localStorage.setItem('interext_active_quote_id', String(quoteId));
+          localStorage.setItem('interext_active_quote_id', String(loaded.quote_id || quoteId));
         } catch (e) {}
-        showToast(`Loaded quotation ${quoteId}`);
+        showToast(`Loaded quotation ${loaded.quote_id || quoteId}`);
       }
     } catch (err) {
       console.error('Load quote error:', err);
@@ -275,10 +279,16 @@ function MainAppContent() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const queryId = params.get('id') || params.get('quote_id');
-    if (queryId) {
+    if (
+      queryId &&
+      queryId !== loadedQueryIdRef.current &&
+      queryId !== String(quoteData?.quote_id) &&
+      queryId !== String(quoteData?.id)
+    ) {
+      loadedQueryIdRef.current = String(queryId);
       handleLoadQuote(queryId);
     }
-  }, [location.search]);
+  }, [location.search, quoteData?.quote_id, quoteData?.id]);
 
   // Live multi-user background status synchronization:
   // When an approver (Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh) approves the quote,
@@ -329,12 +339,14 @@ function MainAppContent() {
   useEffect(() => {
     if (location.pathname.startsWith('/quote/') && quoteData?.quote_id) {
       const params = new URLSearchParams(location.search);
-      if (params.get('id') !== String(quoteData.quote_id)) {
+      const currentParamId = params.get('id');
+      if (currentParamId !== String(quoteData.quote_id) && currentParamId !== String(quoteData.id)) {
         params.set('id', String(quoteData.quote_id));
+        loadedQueryIdRef.current = String(quoteData.quote_id);
         navigate(`${location.pathname}?${params.toString()}`, { replace: true });
       }
     }
-  }, [location.pathname, quoteData?.quote_id]);
+  }, [location.pathname, quoteData?.quote_id, quoteData?.id]);
 
   const isUndoRedoingRef = React.useRef(false);
 
@@ -936,11 +948,11 @@ function MainAppContent() {
     }
   };
 
-  const handleLoadQuoteFromVault = async (quoteRecord) => {
+  const handleLoadQuoteFromVault = async (quoteRecord, targetStep = null) => {
     if (!quoteRecord) return;
     try {
       // Fetch fresh, full quotation detail from API to ensure complete data consistency across network
-      const quoteIdOrNo = quoteRecord.quote_number || quoteRecord.quote_id || quoteRecord.id;
+      const quoteIdOrNo = quoteRecord.quote_id || quoteRecord.quote_number || quoteRecord.id;
       let record = quoteRecord;
       try {
         const res = await axios.get(`/api/quotes/${quoteIdOrNo}`);
@@ -965,6 +977,8 @@ function MainAppContent() {
         category_ref_no: record.category_ref_no || dataToLoad.category_ref_no || ''
       });
 
+      loadedQueryIdRef.current = String(recalculated.quote_id);
+
       setQuoteData(recalculated);
       try {
         localStorage.setItem('interext_active_quote', JSON.stringify(recalculated));
@@ -973,11 +987,8 @@ function MainAppContent() {
       setPast([]);
       setFuture([]);
       showToast(`Loaded quotation #${record.quote_number || record.id}`);
-      if (recalculated.status && (recalculated.status.includes('FO') || recalculated.status.includes('Coordinator') || recalculated.status.includes('Front Office'))) {
-        navigate(`/quote/step3?id=${recalculated.quote_id}`);
-      } else {
-        navigate(`/quote/step2?id=${recalculated.quote_id}`);
-      }
+      const stepToNavigate = targetStep || (recalculated.status && (recalculated.status.includes('FO') || recalculated.status.includes('Coordinator') || recalculated.status.includes('Front Office')) ? 3 : 2);
+      navigate(`/quote/step${stepToNavigate}?id=${recalculated.quote_id}`);
     } catch (err) {
       console.error('Error in handleLoadQuoteFromVault:', err);
       showToast('Failed to load quotation details.', 'error');
@@ -1309,7 +1320,10 @@ function MainAppContent() {
                 !currentUser ? (
                   <Navigate to="/login" replace />
                 ) : (
-                  <PresetsPage onUpdateUndoState={setPresetsUndoState} />
+                  <PresetsPage
+                    onUpdateUndoState={setPresetsUndoState}
+                    onLoadQuote={handleLoadQuoteFromVault}
+                  />
                 )
               }
             />

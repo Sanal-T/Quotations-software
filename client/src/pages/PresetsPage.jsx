@@ -11,12 +11,13 @@ import { PRODUCTION_LABOUR_PRESETS, CNC_CUTTING_THICKNESS_PRESETS, isCncCuttingC
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
 import { useDialog } from '../context/DialogContext';
 
-export default function PresetsPage({ onUpdateUndoState }) {
+export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
   const [presets, setPresets] = useState([]);
   const [materialsList, setMaterialsList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [navigatingQuoteId, setNavigatingQuoteId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState(() => {
     return localStorage.getItem('interext_presets_category') || 'ALL';
@@ -278,6 +279,22 @@ export default function PresetsPage({ onUpdateUndoState }) {
 
     return list;
   }, [presets, selectedCategory, searchQuery, categoryIndexMap, costSortOption, productionCosts]);
+
+  // Seamlessly transition to Quote Step 3 without screen flickering
+  const handleViewQuote = async (q) => {
+    const targetQuoteId = q.quote_id || q.quote_number || q.quote_db_id;
+    setNavigatingQuoteId(targetQuoteId);
+    try {
+      if (onLoadQuote) {
+        await onLoadQuote({ id: q.quote_db_id, quote_id: q.quote_id, quote_number: q.quote_id }, 3);
+      } else {
+        navigate(`/quote/step3?id=${targetQuoteId}`);
+      }
+    } catch (e) {
+      console.error('Failed to view quote:', e);
+      setNavigatingQuoteId(null);
+    }
+  };
 
   // Open Create Modal
   const handleOpenCreate = () => {
@@ -1867,13 +1884,18 @@ export default function PresetsPage({ onUpdateUndoState }) {
                             </td>
                             <td className="p-3 text-center">
                               <button
-                                onClick={() => {
-                                  setSelectedCostModalPreset(null);
-                                  navigate(`/quote/step3?id=${q.quote_db_id}`);
-                                }}
-                                className="px-2 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 font-sans font-bold text-[11px] rounded-lg transition cursor-pointer"
+                                disabled={navigatingQuoteId === (q.quote_id || q.quote_number || q.quote_db_id)}
+                                onClick={() => handleViewQuote(q)}
+                                className="px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 font-sans font-bold text-[11px] rounded-lg transition cursor-pointer disabled:opacity-50 min-w-[80px]"
                               >
-                                View Quote
+                                {navigatingQuoteId === (q.quote_id || q.quote_number || q.quote_db_id) ? (
+                                  <span className="flex items-center justify-center gap-1">
+                                    <RefreshCw className="w-3 h-3 animate-spin text-amber-500" />
+                                    <span>Loading</span>
+                                  </span>
+                                ) : (
+                                  <span>View Quote</span>
+                                )}
                               </button>
                             </td>
                           </tr>
