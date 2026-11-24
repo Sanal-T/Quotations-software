@@ -384,83 +384,96 @@ export default function ProductionEstimateDocument({
 
           {/* 3. CLIENT METADATA BLOCK WITH SPECIFICATION (SAGE GREEN #D1E7DD) */}
           <div className="bg-[#D1E7DD] border border-slate-400 p-2 text-xs font-bold space-y-1">
-            <div className="grid grid-cols-12 gap-x-3 gap-y-1 items-center">
-              <div className="col-span-5 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                <span className="text-slate-700 font-semibold shrink-0">Client Name : </span>
+            <div className="grid grid-cols-12 gap-x-4 gap-y-1 items-center">
+              {/* Row 1: Client & Date */}
+              <div className="col-span-7 flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-900 font-bold shrink-0">Client : </span>
                 {editMode ? (
                   <input
                     type="text"
                     value={quoteData.client_name || ''}
                     onChange={(e) => handleMetadataChange('client_name', e.target.value)}
-                    className="font-extrabold text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                   />
                 ) : (
-                  <span className="font-extrabold text-slate-900 leading-tight inline-block">{quoteData.client_name || '-'}</span>
+                  <span className="font-bold text-slate-950 leading-tight uppercase break-words" title={quoteData.client_name || '-'}>{quoteData.client_name || '-'}</span>
                 )}
               </div>
-              <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                <span className="text-slate-700 font-semibold shrink-0">Contact Number : </span>
+              <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-900 font-bold shrink-0">Date : </span>
+                {editMode ? (
+                  <input
+                    type="date"
+                    value={quoteData.quote_date || ''}
+                    onChange={(e) => handleMetadataChange('quote_date', e.target.value)}
+                    className="font-mono font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                  />
+                ) : (
+                  <span className="font-mono font-bold text-slate-950 leading-tight">
+                    {quoteData.quote_date || (quoteData.created_at ? quoteData.created_at.split('T')[0] : new Date().toISOString().split('T')[0])}
+                  </span>
+                )}
+              </div>
+
+              {/* Row 2: Contact & Designer */}
+              <div className="col-span-7 flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-900 font-bold shrink-0">Contact : </span>
                 {editMode ? (
                   <input
                     type="text"
                     value={quoteData.contact_number || ''}
                     onChange={(e) => handleMetadataChange('contact_number', e.target.value)}
-                    className="font-mono text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    className="font-mono font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                   />
                 ) : (
-                  <span className="font-mono font-bold text-slate-900 leading-tight inline-block">{quoteData.contact_number || '-'}</span>
+                  <span className="font-mono font-bold text-slate-950 leading-tight">{quoteData.contact_number || '-'}</span>
                 )}
               </div>
-              <div className="col-span-3 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                <span className="text-slate-700 font-semibold shrink-0">Place : </span>
+              <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-900 font-bold shrink-0">Designer : </span>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={currentProd.designer_name || quoteData.designer_name || ''}
+                    onChange={(e) => {
+                      updateCurrentProd?.({ designer_name: e.target.value });
+                      handleMetadataChange('designer_name', e.target.value);
+                    }}
+                    className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                  />
+                ) : (
+                  <span className="font-bold text-slate-950 leading-tight">{currentProd.designer_name || quoteData.designer_name || '-'}</span>
+                )}
+              </div>
+
+              {/* Row 3: Place & Estimator */}
+              <div className="col-span-7 flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-900 font-bold shrink-0">Place : </span>
                 {editMode ? (
                   <input
                     type="text"
                     value={quoteData.place || ''}
                     onChange={(e) => handleMetadataChange('place', e.target.value)}
-                    className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                   />
                 ) : (
-                  <span className="font-bold text-slate-900 leading-tight inline-block">{quoteData.place || '-'}</span>
+                  <span className="font-bold text-slate-950 leading-tight uppercase">{quoteData.place || '-'}</span>
                 )}
               </div>
-              <div className="col-span-5 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                <span className="text-slate-700 font-semibold shrink-0">Product Title : </span>
-                {editMode ? (
-                  <input
-                    type="text"
-                    value={currentProd.title || quoteData.project_name || ''}
-                    onChange={(e) => handleMetadataChange('product_title', e.target.value)}
-                    className="text-slate-900 font-extrabold bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
-                  />
-                ) : (
-                  <span className="text-slate-950 font-extrabold leading-tight inline-block">{currentProd.title || quoteData.project_name || 'Signboard'}</span>
-                )}
-              </div>
-              <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                <span className="text-slate-700 font-semibold shrink-0">Designer : </span>
-                {editMode ? (
-                  <input
-                    type="text"
-                    value={currentProd.designer_name || quoteData.designer_name || ''}
-                    onChange={(e) => handleMetadataChange('designer_name', e.target.value)}
-                    className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
-                  />
-                ) : (
-                  <span className="font-bold text-slate-900 leading-tight inline-block">{currentProd.designer_name || quoteData.designer_name || '-'}</span>
-                )}
-              </div>
-              <div className="col-span-3 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                <span className="text-slate-700 font-semibold shrink-0">Estimator : </span>
+              <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-900 font-bold shrink-0">Estimator : </span>
                 {editMode ? (
                   <input
                     type="text"
                     value={currentProd.estimator_name || quoteData.estimator_name || ''}
-                    onChange={(e) => handleMetadataChange('estimator_name', e.target.value)}
-                    className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    onChange={(e) => {
+                      updateCurrentProd?.({ estimator_name: e.target.value });
+                      handleMetadataChange('estimator_name', e.target.value);
+                    }}
+                    className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                   />
                 ) : (
-                  <span className="font-bold text-slate-900 leading-tight inline-block">{currentProd.estimator_name || quoteData.estimator_name || '-'}</span>
+                  <span className="font-bold text-slate-950 leading-tight">{currentProd.estimator_name || quoteData.estimator_name || '-'}</span>
                 )}
               </div>
             </div>

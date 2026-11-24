@@ -26,6 +26,13 @@ export default function ProductTabs({
     ? Math.min(Math.max(0, quoteData.activeProductIndex), products.length - 1)
     : 0;
 
+  const tabsProductsTotal = products.reduce((acc, p) => {
+    const val = (parseFloat(p.rounded_total) > 0 ? parseFloat(p.rounded_total) : 0) ||
+                (parseFloat(p.amount) > 0 ? parseFloat(p.amount) : 0) ||
+                Math.round(parseFloat(p.grand_total) || 0);
+    return acc + val;
+  }, 0) || (parseFloat(quoteData.rounded_total) || 0);
+
   const [editingIndex, setEditingIndex] = useState(null);
   const [editTitle, setEditTitle] = useState('');
 
@@ -167,7 +174,7 @@ export default function ProductTabs({
             <div className="px-3 py-1 bg-amber-500/10 border border-amber-500/25 rounded-xl text-right shadow-2xs flex items-center gap-1.5">
               <span className="text-[10px] font-bold text-amber-700 dark:text-amber-400 uppercase">Total:</span>
               <span className="text-xs font-black font-mono text-amber-800 dark:text-amber-300">
-                ₹{(quoteData.rounded_total || 0).toLocaleString()}
+                ₹{(tabsProductsTotal || quoteData.rounded_total || 0).toLocaleString()}
               </span>
             </div>
           )}

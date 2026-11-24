@@ -314,6 +314,8 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     active_option_index = 0;
   }
 
+  const activeOpt = (options && options[active_option_index]) || {};
+
   const fullQuoteObj = {
     ...row,
     id: row.id,
@@ -337,6 +339,8 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     options,
     active_option_index,
     activeOptionIndex: active_option_index,
+    custom_adjustments: Array.isArray(activeOpt.custom_adjustments) ? activeOpt.custom_adjustments : [],
+    custom_rounded_total: activeOpt.custom_rounded_total !== undefined ? activeOpt.custom_rounded_total : undefined,
     material_items,
     material_total: parseFloat(row.material_total) || 0,
     expenses,
@@ -693,7 +697,10 @@ router.post('/', (req, res) => {
         products: products,
         rounded_total: rounded_total,
         grand_total: grand_total,
-        activeProductIndex: typeof qData.activeProductIndex === 'number' ? qData.activeProductIndex : 0
+        activeProductIndex: typeof qData.activeProductIndex === 'number' ? qData.activeProductIndex : 0,
+        custom_adjustments: qData.custom_adjustments !== undefined ? qData.custom_adjustments : (options[active_option_index].custom_adjustments || []),
+        custom_rounded_total: qData.custom_rounded_total !== undefined ? qData.custom_rounded_total : options[active_option_index].custom_rounded_total,
+        quotation_line_items: qData.quotation_line_items !== undefined ? qData.quotation_line_items : (options[active_option_index].quotation_line_items || null)
       };
     }
   } else {
@@ -705,6 +712,8 @@ router.post('/', (req, res) => {
         products: products,
         activeProductIndex: typeof qData.activeProductIndex === 'number' ? qData.activeProductIndex : 0,
         quotation_line_items: qData.quotation_line_items || null,
+        custom_adjustments: qData.custom_adjustments || [],
+        custom_rounded_total: qData.custom_rounded_total,
         rounded_total: rounded_total,
         grand_total: grand_total
       }

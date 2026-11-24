@@ -1376,15 +1376,29 @@ export default function MaterialsPage({ onUpdateUndoState }) {
         await axios.delete(`/api/materials/${action.item.id}`);
         setCustomActionMsg(`↩️ Reverted: Deleted "${action.item.name}"`);
       } else if (action.type === 'EDIT_RATE') {
-        await axios.put(`/api/materials/${action.item.id}`, {
-          name: action.item.name,
-          unit: action.item.unit,
-          category: action.item.category,
-          default_rate: action.oldRate
-        });
+        try {
+          await axios.put(`/api/materials/${action.item.id}`, {
+            name: action.item.name,
+            unit: action.item.unit,
+            category: action.item.category,
+            default_rate: action.oldRate
+          });
+        } catch (e) {
+          await axios.post('/api/materials/custom/add-to-master', {
+            name: action.item.name,
+            unit: action.item.unit,
+            category: action.item.category,
+            default_rate: action.oldRate
+          });
+        }
         setCustomActionMsg(`↩️ Reverted rate for "${action.item.name}" to ₹${action.oldRate}`);
       } else if (action.type === 'DELETE') {
-        const res = await axios.post('/api/materials', action.item);
+        let res;
+        try {
+          res = await axios.post('/api/materials', action.item);
+        } catch (e) {
+          res = await axios.post('/api/materials/custom/add-to-master', action.item);
+        }
         if (res.data?.id) action.item.id = res.data.id;
         setCustomActionMsg(`↩️ Restored "${action.item.name}"`);
       } else if (action.type === 'ADD_STRUCTURE') {
@@ -1471,16 +1485,30 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     try {
       if (action.type === 'ADD') {
-        const res = await axios.post('/api/materials', action.item);
+        let res;
+        try {
+          res = await axios.post('/api/materials', action.item);
+        } catch (e) {
+          res = await axios.post('/api/materials/custom/add-to-master', action.item);
+        }
         if (res.data?.id) action.item.id = res.data.id;
         setCustomActionMsg(`↪️ Redone: Re-added "${action.item.name}"`);
       } else if (action.type === 'EDIT_RATE') {
-        await axios.put(`/api/materials/${action.item.id}`, {
-          name: action.item.name,
-          unit: action.item.unit,
-          category: action.item.category,
-          default_rate: action.newRate
-        });
+        try {
+          await axios.put(`/api/materials/${action.item.id}`, {
+            name: action.item.name,
+            unit: action.item.unit,
+            category: action.item.category,
+            default_rate: action.newRate
+          });
+        } catch (e) {
+          await axios.post('/api/materials/custom/add-to-master', {
+            name: action.item.name,
+            unit: action.item.unit,
+            category: action.item.category,
+            default_rate: action.newRate
+          });
+        }
         setCustomActionMsg(`↪️ Redone: Set rate for "${action.item.name}" to ₹${action.newRate}`);
       } else if (action.type === 'DELETE') {
         await axios.delete(`/api/materials/${action.item.id}`);
@@ -1581,17 +1609,37 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
     try {
       setError('');
-      const res = await axios.post('/api/materials', {
-        name: newName.trim(),
-        unit: newUnit,
-        default_rate: parseFloat(newRate),
-        category: newCategory
-      });
+      let createdItem;
+      try {
+        const res = await axios.post('/api/materials', {
+          name: newName.trim(),
+          unit: newUnit,
+          default_rate: parseFloat(newRate),
+          category: newCategory
+        });
+        createdItem = res.data;
+      } catch (postErr) {
+        // Fallback for live server compatibility
+        const res = await axios.post('/api/materials/custom/add-to-master', {
+          name: newName.trim(),
+          unit: newUnit,
+          default_rate: parseFloat(newRate),
+          category: newCategory
+        });
+        createdItem = {
+          id: res.data?.id,
+          name: newName.trim(),
+          unit: newUnit,
+          default_rate: parseFloat(newRate),
+          category: newCategory
+        };
+      }
 
-      setPast(prev => [...prev, { type: 'ADD', item: res.data }]);
+      setPast(prev => [...prev, { type: 'ADD', item: createdItem }]);
       setFuture([]);
       setNewName('');
       setNewRate('');
+      showToast(`Added "${newName.trim()}" to Master Catalog.`, 'success');
       fetchMaterials();
       fetchRateHistory();
     } catch (err) {
@@ -1601,16 +1649,28 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   };
 
   const handleSaveRate = async (item) => {
-    const oldRate = item.default_rate;
+    if (!editRate && editRate !== 0 && editRate !== '0') return;
+    const oldRate = item.default_rate !== undefined ? item.default_rate : item.rate;
     const newRateVal = parseFloat(editRate);
+    if (isNaN(newRateVal)) return;
 
     try {
-      await axios.put(`/api/materials/${item.id}`, {
-        name: item.name,
-        unit: item.unit,
-        category: item.category,
-        default_rate: newRateVal
-      });
+      try {
+        await axios.put(`/api/materials/${item.id}`, {
+          name: item.name,
+          unit: item.unit,
+          category: item.category,
+          default_rate: newRateVal
+        });
+      } catch (putErr) {
+        // Fallback for live server compatibility
+        await axios.post('/api/materials/custom/add-to-master', {
+          name: item.name,
+          unit: item.unit,
+          default_rate: newRateVal,
+          category: item.category || 'General'
+        });
+      }
 
       setPast(prev => [...prev, { type: 'EDIT_RATE', item, oldRate, newRate: newRateVal }]);
       setFuture([]);
@@ -1620,7 +1680,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       fetchRateHistory();
     } catch (err) {
       console.error('Update rate error:', err);
-      showToast('Failed to update rate.', 'error');
+      showToast(err.response?.data?.error || 'Failed to update rate.', 'error');
     }
   };
 

@@ -18,6 +18,7 @@ import {
   Layers,
   Send,
   Plus,
+  Minus,
   Trash2,
   Copy,
   Edit3,
@@ -79,6 +80,7 @@ import {
   createPowerSupplyMaterialRow
 } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
+import { getFrameItemWeight, calculateFrameItemAmount, normalizeFrameItem } from '../utils/productUtils';
 
 export const defaultExpenseUnits = {
   cnc: 'Sq.Ft',
@@ -183,6 +185,12 @@ export default function Step2Manager({
     ? Math.min(Math.max(0, quoteData.activeProductIndex), products.length - 1)
     : 0;
   const currentProduct = products[activeIndex] || products[0];
+  const productsCombinedTotal = products.reduce((acc, p) => {
+    const val = (parseFloat(p.rounded_total) > 0 ? parseFloat(p.rounded_total) : 0) ||
+                (parseFloat(p.amount) > 0 ? parseFloat(p.amount) : 0) ||
+                Math.round(parseFloat(p.grand_total) || 0);
+    return acc + val;
+  }, 0) || (parseFloat(quoteData.rounded_total) || 0);
   const currentMaterials = Array.isArray(currentProduct.material_items) ? currentProduct.material_items : [];
   const currentFrameItems = Array.isArray(currentProduct.frame_items) ? currentProduct.frame_items : [];
   const currentExpenses = (currentProduct.expenses && typeof currentProduct.expenses === 'object' && Object.keys(currentProduct.expenses).length > 0)
@@ -201,6 +209,7 @@ export default function Step2Manager({
   const [vaultSuccessMsg, setVaultSuccessMsg] = useState('');
   const [editingLabourName, setEditingLabourName] = useState({});
   const [editingLabourSize, setEditingLabourSize] = useState({});
+  const [recentlyAddedCncId, setRecentlyAddedCncId] = useState(null);
 
   // Image Preview & Zoom Modal State
   const [imagePreviewState, setImagePreviewState] = useState({
@@ -454,15 +463,22 @@ export default function Step2Manager({
         curr.gauge = opt.group || '';
         curr.unit = opt.unit || 'Kg';
         if (opt.qty !== undefined && opt.qty !== null && opt.qty !== '') {
-          curr.sqft = opt.qty;
           curr.kg = opt.qty;
         }
-        if (opt.rate !== undefined && opt.rate > 0) {
-          curr.rate = opt.rate;
+        if (!curr.sqft || parseFloat(curr.sqft) <= 0) {
+          curr.sqft = 1;
         }
+        const newRate = (opt.rate !== undefined && opt.rate > 0)
+          ? opt.rate
+          : ((opt.default_rate !== undefined && opt.default_rate > 0) ? opt.default_rate : 0);
+        if (newRate > 0) {
+          curr.rate = newRate;
+        }
+        const weight = getFrameItemWeight(curr);
         const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
         const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
-        curr.total = Number((qty * r).toFixed(2));
+        curr.total = Number((weight * qty * r).toFixed(2));
+        curr.amount = curr.total;
         updated[itemIdx] = curr;
         updateQuoteData({ frame_items: updated });
       } else {
@@ -477,8 +493,11 @@ export default function Step2Manager({
         if (opt.unit) {
           curr.unit = opt.unit;
         }
-        if (opt.rate !== undefined && opt.rate > 0) {
-          curr.rate = opt.rate;
+        const newRate = (opt.rate !== undefined && opt.rate > 0)
+          ? opt.rate
+          : ((opt.default_rate !== undefined && opt.default_rate > 0) ? opt.default_rate : 0);
+        if (newRate > 0) {
+          curr.rate = newRate;
         }
         const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
         const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
@@ -1086,6 +1105,103 @@ export default function Step2Manager({
     updateQuoteData({ material_items: items });
   };
 
+  const handleCncStep = (materialItem, idx, delta) => {
+    const rawVal = parseFloat(materialItem.sqft);
+    if (isNaN(rawVal) || rawVal <= 0) return;
+
+    const currentMultiplier = parseInt(materialItem.cnc_multiplier, 10) || 0;
+    if (delta < 0 && currentMultiplier <= 0) return;
+
+    const newMultiplier = Math.max(0, currentMultiplier + delta);
+    const qtyChange = Number((delta * rawVal).toFixed(2));
+
+    const updatedMaterials = [...currentMaterials];
+    updatedMaterials[idx] = {
+      ...updatedMaterials[idx],
+      cnc_multiplier: newMultiplier
+    };
+
+    const raw = currentExpenses;
+    let newCncQty = 0;
+    let found = false;
+    let updatedExpenses;
+
+    if (Array.isArray(raw)) {
+      updatedExpenses = raw.map((item, i) => {
+        const itemKey = (typeof item === 'object' && item !== null)
+          ? (item.key || (item.name ? item.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') : `charge_${i + 1}`))
+          : `charge_${i + 1}`;
+        const name = (typeof item === 'object' && item !== null) ? (item.name || '') : '';
+        const isCnc = !found && ((itemKey && itemKey.includes('cnc')) || isCncCuttingCharge(name));
+        if (isCnc) {
+          found = true;
+          const current = (typeof item === 'object' && item !== null) ? { ...item } : { name: 'CNC Cutting Charge', rate: 15, unit: 'Sq.Ft' };
+          const oldQty = parseFloat(current.qty !== undefined ? current.qty : 0) || 0;
+          newCncQty = Math.max(0, Number((oldQty + qtyChange).toFixed(2)));
+          const rate = parseFloat(current.rate !== undefined ? current.rate : 15) || 15;
+          current.qty = newCncQty;
+          current.amount = Number((newCncQty * rate).toFixed(2));
+          return current;
+        }
+        return item;
+      });
+
+      if (!found && delta > 0) {
+        newCncQty = rawVal;
+        updatedExpenses.push({
+          key: 'cnc_cutting_charge',
+          name: 'CNC Cutting Charge',
+          size: '3 mm',
+          unit: 'Sq.Ft',
+          qty: newCncQty,
+          rate: 15,
+          amount: Number((newCncQty * 15).toFixed(2))
+        });
+      }
+    } else {
+      updatedExpenses = { ...raw };
+      const keys = Object.keys(updatedExpenses);
+      const matchedKey = keys.find(k => k === 'cnc_cutting_charge' || k === 'cnc' || k.toLowerCase().includes('cnc') || isCncCuttingCharge(updatedExpenses[k]?.name));
+
+      const targetKey = matchedKey || 'cnc_cutting_charge';
+      const current = (typeof updatedExpenses[targetKey] === 'object' && updatedExpenses[targetKey] !== null)
+        ? { ...updatedExpenses[targetKey] }
+        : {
+            name: 'CNC Cutting Charge',
+            size: '3 mm',
+            unit: 'Sq.Ft',
+            qty: 0,
+            rate: 15,
+            amount: 0
+          };
+
+      const oldQty = parseFloat(current.qty !== undefined ? current.qty : 0) || 0;
+      newCncQty = Math.max(0, Number((oldQty + qtyChange).toFixed(2)));
+      const rate = parseFloat(current.rate !== undefined ? current.rate : 15) || 15;
+
+      updatedExpenses[targetKey] = {
+        ...current,
+        name: current.name || 'CNC Cutting Charge',
+        size: current.size || '3 mm',
+        unit: current.unit || 'Sq.Ft',
+        qty: newCncQty,
+        rate: rate,
+        amount: Number((newCncQty * rate).toFixed(2))
+      };
+    }
+
+    updateQuoteData({
+      material_items: updatedMaterials,
+      expenses: updatedExpenses
+    });
+
+    setRecentlyAddedCncId(materialItem.id || idx);
+
+    setTimeout(() => {
+      setRecentlyAddedCncId(null);
+    }, 1200);
+  };
+
   // 2. LABOUR & OTHER CHARGES HANDLERS (ADD, EDIT, DELETE, REORDER)
   const handleExpenseFieldChange = (key, field, value) => {
     const raw = currentExpenses;
@@ -1325,27 +1441,45 @@ export default function Step2Manager({
         currentItem.kg = matched.kg !== undefined ? matched.kg : currentItem.kg;
         currentItem.description = `${matched.gauge || ''} (${matched.kg ? `${matched.kg} KG` : ''})`.trim();
         currentItem.unit = 'Kg';
-        if (matched.kg !== undefined && matched.kg !== null && matched.kg !== '') {
-          currentItem.sqft = matched.kg;
+        if (!currentItem.sqft || parseFloat(currentItem.sqft) <= 0) {
+          currentItem.sqft = 1;
         }
-        if ((!currentItem.rate || currentItem.rate === 0) && matched.default_rate > 0) {
-          currentItem.rate = matched.default_rate;
+        const newRate = (matched.default_rate !== undefined && matched.default_rate > 0)
+          ? matched.default_rate
+          : ((matched.rate !== undefined && matched.rate > 0) ? matched.rate : 0);
+        if (newRate > 0) {
+          currentItem.rate = newRate;
         }
       } else {
         currentItem.name = value;
       }
     }
 
+    if (field === 'description') {
+      const match = String(value).match(/([\d.]+)\s*kg/i);
+      if (match) {
+        const parsedKg = parseFloat(match[1]);
+        if (!isNaN(parsedKg) && parsedKg > 0) {
+          currentItem.kg = parsedKg;
+        }
+      }
+    }
+
+    const weight = getFrameItemWeight(currentItem);
     const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     const rate = (currentItem.rate !== '' && currentItem.rate !== undefined && currentItem.rate !== null) ? (parseFloat(currentItem.rate) || 0) : 0;
-    currentItem.total = Number((qty * rate).toFixed(2));
+    currentItem.total = Number((weight * qty * rate).toFixed(2));
+    currentItem.amount = currentItem.total;
     updated[index] = currentItem;
     updateQuoteData({ frame_items: updated });
   };
 
   const handleAddFramePipeRow = (pipeOption) => {
-    const pipe = pipeOption || null;
+    const pipe = pipeOption || (structureMaterialsList && structureMaterialsList.length > 0 ? structureMaterialsList[0] : null);
     const pipeKg = pipe ? (pipe.kg !== undefined ? pipe.kg : '') : '';
+    const weight = parseFloat(pipeKg) || 1;
+    const rate = pipe ? (pipe.default_rate || '') : '';
+    const r = parseFloat(rate) || 0;
     const newItem = {
       id: Date.now(),
       name: pipe ? (pipe.name || pipe.item || 'Squire Pipe') : 'Squire Pipe',
@@ -1353,9 +1487,10 @@ export default function Step2Manager({
       gauge: pipe ? (pipe.gauge || pipe.unit || '-') : '-',
       kg: pipeKg,
       unit: 'Kg',
-      sqft: (pipe && pipeKg !== '') ? pipeKg : 1,
-      rate: pipe ? (pipe.default_rate || '') : '',
-      total: 0
+      sqft: 1,
+      rate: rate,
+      total: Number((weight * 1 * r).toFixed(2)),
+      amount: Number((weight * 1 * r).toFixed(2))
     };
     updateQuoteData({
       include_frame: true,
@@ -1374,7 +1509,8 @@ export default function Step2Manager({
       unit: 'Kg',
       sqft: 1,
       rate: 0,
-      total: 0
+      total: 0,
+      amount: 0
     };
     updateQuoteData({
       include_frame: true,
@@ -1400,16 +1536,21 @@ export default function Step2Manager({
 
   const handleInsertFrameRowBelow = (index) => {
     const pipe = (structureMaterialsList && structureMaterialsList.length > 0) ? structureMaterialsList[0] : { item: 'Squire Pipe 1"', unit: '16 Gauge', kg: 6.3, default_rate: 0 };
+    const pipeKg = pipe.kg || 6.3;
+    const weight = parseFloat(pipeKg) || 1;
+    const rate = pipe.default_rate || pipe.rate || '';
+    const r = parseFloat(rate) || 0;
     const newItem = {
       id: Date.now(),
       name: pipe.item ? `${pipe.item} - ${pipe.unit || pipe.gauge || ''}${pipe.kg ? ` (${pipe.kg} KG)` : ''}` : 'Squire Pipe 1" - 16 Gauge (6.3 KG)',
-      description: `${pipe.unit || pipe.gauge || '16 Gauge'} (${pipe.kg ? `${pipe.kg} KG` : ''})`.trim(),
+      description: `${pipe.unit || pipe.gauge || '16 Gauge'} (${pipeKg ? `${pipeKg} KG` : ''})`.trim(),
       gauge: pipe.unit || pipe.gauge || '16 Gauge',
-      kg: pipe.kg || 6.3,
+      kg: pipeKg,
       unit: 'Kg',
-      sqft: pipe.kg || 6.3,
-      rate: pipe.default_rate || pipe.rate || '',
-      total: 0
+      sqft: 1,
+      rate: rate,
+      total: Number((weight * 1 * r).toFixed(2)),
+      amount: Number((weight * 1 * r).toFixed(2))
     };
     const updated = [...currentFrameItems];
     updated.splice(index + 1, 0, newItem);
@@ -2222,7 +2363,7 @@ export default function Step2Manager({
                     <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
-                <th className="p-2.5 w-44 min-w-[160px] text-center">
+                <th className="p-2.5 w-52 min-w-[200px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">QTY / MEASURE</span>
                     <span className="text-[9.5px] font-semibold text-purple-700 dark:text-purple-400 lowercase">std equation</span>
@@ -2426,34 +2567,90 @@ export default function Step2Manager({
                         </>
                       )}
 
-                      <td className="p-2 align-top">
-                        <div className="flex flex-col items-center gap-1">
-                          <input
-                            type="number"
-                            step="0.001"
-                            min="0"
-                            value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
-                            onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
-                            placeholder="0"
-                            className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-bold font-mono text-center text-xs outline-none focus:border-amber-500"
-                            title={isWire ? 'Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5' : (isSilicon ? 'Calculated Silicon: Math.ceil(curve length / 12)' : (isGum ? 'Calculated Gum: Math.ceil(curve length / 30)' : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)))}
-                          />
+                      <td className="p-2 align-top text-center">
+                        <div className="w-full flex flex-col items-center justify-center gap-1">
+                          <div className="flex items-center gap-1.5 w-full">
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
+                              onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
+                              placeholder="0"
+                              className="flex-1 min-w-[65px] h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-bold font-mono text-center text-xs outline-none focus:border-amber-500 shadow-2xs"
+                              title={isWire ? 'Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5' : (isSilicon ? 'Calculated Silicon: Math.ceil(curve length / 12)' : (isGum ? 'Calculated Gum: Math.ceil(curve length / 30)' : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)))}
+                            />
+
+                            {/* CNC Stepper Controller: [-] count/CNC [+] */}
+                            <div className={`flex items-center h-[34px] rounded-lg border transition-all p-0.5 shrink-0 shadow-2xs ${
+                              (item.cnc_multiplier || 0) > 0
+                                ? 'bg-sky-100 dark:bg-sky-950/80 border-sky-400 dark:border-sky-600'
+                                : 'bg-slate-100 dark:bg-slate-800/80 border-slate-300 dark:border-slate-700'
+                            }`}>
+                              <button
+                                type="button"
+                                disabled={!item.cnc_multiplier || item.cnc_multiplier <= 0}
+                                onClick={() => handleCncStep(item, idx, -1)}
+                                className="w-6 h-full flex items-center justify-center rounded text-slate-500 hover:text-rose-600 hover:bg-rose-100 dark:hover:bg-rose-950/50 disabled:opacity-20 disabled:pointer-events-none transition cursor-pointer"
+                                title={`Subtract ${item.sqft || 0} from CNC Cutting (currently ${item.cnc_multiplier || 0}× added)`}
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span
+                                className={`px-1.5 text-[10px] font-mono font-extrabold select-none ${
+                                  (item.cnc_multiplier || 0) > 0
+                                    ? 'text-sky-800 dark:text-sky-200 bg-sky-200/90 dark:bg-sky-800/90 rounded'
+                                    : 'text-slate-400 dark:text-slate-500'
+                                }`}
+                                title={`Added ${item.cnc_multiplier || 0} time(s) to CNC Cutting`}
+                              >
+                                {(item.cnc_multiplier || 0) > 0 ? `${item.cnc_multiplier}×` : 'CNC'}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!item.sqft || parseFloat(item.sqft) <= 0}
+                                onClick={() => handleCncStep(item, idx, 1)}
+                                className="w-6 h-full flex items-center justify-center rounded text-slate-600 dark:text-slate-300 hover:text-sky-600 hover:bg-sky-200 dark:hover:bg-sky-800 disabled:opacity-20 disabled:pointer-events-none transition cursor-pointer"
+                                title={`Add ${item.sqft || 0} to CNC Cutting (currently ${item.cnc_multiplier || 0}× added)`}
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Subtitle if CNC added */}
+                          {(item.cnc_multiplier || 0) > 0 && item.sqft && parseFloat(item.sqft) > 0 && (
+                            <div className="w-full text-center">
+                              <span className="inline-block text-[9.5px] font-bold font-mono text-sky-600 dark:text-sky-400 leading-tight">
+                                CNC: {item.cnc_multiplier} × {item.sqft} = {Number((item.cnc_multiplier * parseFloat(item.sqft)).toFixed(2))} Sq.Ft
+                              </span>
+                            </div>
+                          )}
+
                           {isWire && (item.letter_width_in || item.width) ? (
-                            <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
-                              {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
-                            </span>
+                            <div className="w-full text-center">
+                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
+                                {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
+                              </span>
+                            </div>
                           ) : isSilicon && (item.curve_length || item.width) ? (
-                            <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
-                              {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
-                            </span>
+                            <div className="w-full text-center">
+                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
+                                {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
+                              </span>
+                            </div>
                           ) : isGum && (item.curve_length || item.width) ? (
-                            <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
-                              {getGumEquationText(item.curve_length || item.width, item.sqft)}
-                            </span>
+                            <div className="w-full text-center">
+                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
+                                {getGumEquationText(item.curve_length || item.width, item.sqft)}
+                              </span>
+                            </div>
                           ) : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
-                            <span className="text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 tracking-tight font-mono text-center leading-tight truncate max-w-[155px] block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
-                              {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
-                            </span>
+                            <div className="w-full text-center">
+                              <span className="inline-block text-[9.5px] font-semibold text-slate-500 dark:text-slate-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
+                                {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                              </span>
+                            </div>
                           ) : null}
                         </div>
                       </td>
@@ -2598,20 +2795,11 @@ export default function Step2Manager({
 
                 <button
                   type="button"
-                  onClick={() => handleAddFramePipeRow()}
+                  onClick={() => handleAddCustomFrameRow()}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-md shadow-indigo-600/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add Squire Pipe</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleAddCustomFrameRow()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-300 dark:border-slate-600 transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Custom Item</span>
+                  <span>Add Item</span>
                 </button>
               </>
             )}
@@ -2653,7 +2841,7 @@ export default function Step2Manager({
                 {currentFrameItems.length === 0 ? (
                   <tr>
                     <td colSpan="8" className="p-6 text-center text-slate-400">
-                      No structure materials added yet. Click <span className="text-indigo-500 font-bold">"+ Add Squire Pipe"</span> above to add your first pipe section.
+                      No structure materials added yet. Click <span className="text-indigo-500 font-bold">"+ Add Item"</span> above to add your first item.
                     </td>
                   </tr>
                 ) : (
@@ -2695,15 +2883,20 @@ export default function Step2Manager({
                                     curr.gauge = opt.gauge || '';
                                     curr.kg = opt.kg;
                                     curr.unit = 'Kg';
-                                    if (opt.kg !== undefined && opt.kg !== null && opt.kg !== '') {
-                                      curr.sqft = opt.kg;
+                                    if (!curr.sqft || parseFloat(curr.sqft) <= 0) {
+                                      curr.sqft = 1;
                                     }
-                                    if ((!curr.rate || curr.rate === 0) && opt.default_rate > 0) {
-                                      curr.rate = opt.default_rate;
+                                    const newRate = (opt.default_rate !== undefined && opt.default_rate > 0)
+                                      ? opt.default_rate
+                                      : ((opt.rate !== undefined && opt.rate > 0) ? opt.rate : 0);
+                                    if (newRate > 0) {
+                                      curr.rate = newRate;
                                     }
+                                    const weight = getFrameItemWeight(curr);
                                     const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
                                     const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
-                                    curr.total = Number((qty * r).toFixed(2));
+                                    curr.total = Number((weight * qty * r).toFixed(2));
+                                    curr.amount = curr.total;
                                     updated[idx] = curr;
                                     updateQuoteData({ frame_items: updated });
                                   }
@@ -2749,6 +2942,22 @@ export default function Step2Manager({
                           placeholder="1"
                           className="w-20 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500 shadow-xs"
                         />
+                        {(() => {
+                          const w = getFrameItemWeight(item);
+                          const q = parseFloat(item.sqft) || 0;
+                          if (w > 1 && q > 0) {
+                            const totWt = Number((w * q).toFixed(2));
+                            return (
+                              <span
+                                className="block text-[10px] text-indigo-600 dark:text-indigo-400 font-bold mt-0.5 whitespace-nowrap"
+                                title={`${q} × ${w} KG = ${totWt} KG`}
+                              >
+                                {totWt} Kg total
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
                       </td>
 
                       {/* UNIT */}
@@ -2783,7 +2992,20 @@ export default function Step2Manager({
 
                       {/* AMOUNT (₹) */}
                       <td className="p-3 text-right font-mono font-extrabold text-slate-900 dark:text-white text-sm">
-                        ₹{(parseFloat(item.total) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        <div>₹{(parseFloat(item.total) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                        {(() => {
+                          const w = getFrameItemWeight(item);
+                          const q = parseFloat(item.sqft) || 0;
+                          const r = parseFloat(item.rate) || 0;
+                          if (w > 1 && q > 0 && r > 0) {
+                            return (
+                              <span className="block text-[9.5px] font-normal text-slate-400 dark:text-slate-500" title={`Equation: ${w} KG × ${q} × ₹${r}`}>
+                                {w} kg × {q} × ₹{r}
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
                       </td>
 
                       {/* ACTIONS */}
@@ -3636,7 +3858,7 @@ export default function Step2Manager({
               ALL PRODUCTS COMBINED TOTAL ({products.length} Products):
             </span>
             <span className="text-2xl font-black font-mono text-amber-500 dark:text-amber-400 mt-0.5 block">
-              ₹{(quoteData.rounded_total || 0).toLocaleString()}
+              ₹{(productsCombinedTotal || quoteData.rounded_total || 0).toLocaleString()}
             </span>
           </div>
         </div>

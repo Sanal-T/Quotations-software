@@ -462,13 +462,25 @@ function MainAppContent() {
         }
       }
 
-      // Sync active option's products in updatedOptions
+      // Sync active option's products and quotation fields in updatedOptions
       if (updatedOptions.length > 0 && activeOptIdx >= 0 && activeOptIdx < updatedOptions.length) {
-        updatedOptions[activeOptIdx] = {
+        const optCopy = {
           ...updatedOptions[activeOptIdx],
           products: updatedProducts,
           activeProductIndex: activeIdx
         };
+        const syncKeys = [
+          'quotation_line_items', 'custom_adjustments', 'custom_rounded_total',
+          'rounded_total', 'grand_total', 'include_tax', 'tax_enabled', 'hide_tax',
+          'gst_percent', 'gst_amount', 'amount_in_words', 'grand_total_label',
+          'ms_rate_mode', 'show_subtotal', 'show_specification'
+        ];
+        syncKeys.forEach(k => {
+          if (fields[k] !== undefined) {
+            optCopy[k] = fields[k];
+          }
+        });
+        updatedOptions[activeOptIdx] = optCopy;
       }
 
       const merged = {

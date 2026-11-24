@@ -43,6 +43,7 @@ import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, get
 import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
+import { getFrameItemWeight } from '../utils/productUtils';
 import axios from 'axios';
 import { useDialog } from '../context/DialogContext';
 
@@ -1119,10 +1120,19 @@ export default function Step1Designer({
   const handleFrameGridChange = (index, field, value) => {
     const updatedItems = [...currentFrameItems];
     const currentItem = { ...updatedItems[index], [field]: value };
+    if (field === 'description') {
+      const match = String(value).match(/([\d.]+)\s*kg/i);
+      if (match) {
+        const parsedKg = parseFloat(match[1]);
+        if (!isNaN(parsedKg) && parsedKg > 0) currentItem.kg = parsedKg;
+      }
+    }
+    const weight = getFrameItemWeight(currentItem);
     const rate = parseFloat(currentItem.rate) || 0;
     const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
 
-    currentItem.total = Number((qty * rate).toFixed(2));
+    currentItem.total = Number((weight * qty * rate).toFixed(2));
+    currentItem.amount = currentItem.total;
     updatedItems[index] = currentItem;
     updateQuoteData({ frame_items: updatedItems });
   };
@@ -2247,8 +2257,8 @@ export default function Step1Designer({
                           </td>
                         </>
                       )}
-                      <td className="p-2 align-top">
-                        <div className="flex flex-col items-center gap-1">
+                      <td className="p-2 align-top text-center">
+                        <div className="w-full flex flex-col items-center justify-center gap-1">
                           <input
                             type="number"
                             step="any"
@@ -2265,27 +2275,35 @@ export default function Step1Designer({
                           />
                           {isWire ? (
                             (item.letter_width_in || item.width) ? (
-                              <span className="text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-[155px] text-center block mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
-                                {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
-                              </span>
+                              <div className="w-full text-center">
+                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
+                                  {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
+                                </span>
+                              </div>
                             ) : null
                           ) : isSilicon ? (
                             (item.curve_length || item.width) ? (
-                              <span className="text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-[155px] text-center block mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
-                                {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
-                              </span>
+                              <div className="w-full text-center">
+                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
+                                  {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
+                                </span>
+                              </div>
                             ) : null
                           ) : isGum ? (
                             (item.curve_length || item.width) ? (
-                              <span className="text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-[155px] text-center block mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
-                                {getGumEquationText(item.curve_length || item.width, item.sqft)}
-                              </span>
+                              <div className="w-full text-center">
+                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
+                                  {getGumEquationText(item.curve_length || item.width, item.sqft)}
+                                </span>
+                              </div>
                             ) : null
                           ) : (
                             getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
-                              <span className="text-[9.5px] font-mono font-medium text-slate-500 dark:text-slate-400 truncate max-w-[155px] text-center block mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
-                                {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
-                              </span>
+                              <div className="w-full text-center">
+                                <span className="inline-block text-[9.5px] font-mono font-medium text-slate-500 dark:text-slate-400 truncate max-w-full text-center mt-0.5" title={getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}>
+                                  {getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)}
+                                </span>
+                              </div>
                             ) : null
                           )}
                         </div>

@@ -706,6 +706,115 @@ router.post('/custom/remove-from-master', (req, res) => {
   });
 });
 
+// GET Rate Revision History & Trends
+router.get('/rate-history', (req, res) => {
+  db.all(
+    "SELECT * FROM material_rate_history ORDER BY id DESC LIMIT 500",
+    [],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: err.message });
+      res.json(rows || []);
+    }
+  );
+});
+
+// POST Add new Master Material
+router.post('/', (req, res) => {
+  const { name, unit, default_rate, category } = req.body;
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: 'Material name is required.' });
+  }
+
+  const cleanName = name.trim();
+  const cleanUnit = normalizeUnit(unit || 'NOS');
+  const cleanRate = parseFloat(default_rate) || 0;
+  const cleanCategory = (category || 'General').trim();
+
+  const query = `INSERT INTO materials (name, unit, default_rate, category) VALUES (?, ?, ?, ?)`;
+  db.run(query, [cleanName, cleanUnit, cleanRate, cleanCategory], function(err) {
+    if (err) {
+      if (err.message && err.message.includes('UNIQUE constraint failed')) {
+        return res.status(400).json({ error: `Material "${cleanName}" already exists in Master Catalog.` });
+      }
+      return res.status(500).json({ error: err.message });
+    }
+
+    const createdId = this.lastID;
+
+    // Log to rate history
+    if (cleanRate > 0) {
+      db.run(
+        "INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [createdId, cleanName, 0, cleanRate, cleanRate, 100, 'Master Catalog Addition'],
+        () => {}
+      );
+    }
+
+    res.status(201).json({
+      id: createdId,
+      name: cleanName,
+      unit: cleanUnit,
+      default_rate: cleanRate,
+      category: cleanCategory
+    });
+  });
+});
+
+// PUT Update Master Material (rate, unit, name, category)
+router.put('/:id', (req, res) => {
+  const { id } = req.params;
+  const { name, unit, default_rate, category } = req.body;
+
+  db.get("SELECT * FROM materials WHERE id = ?", [id], (err, existing) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!existing) return res.status(404).json({ error: 'Material not found.' });
+
+    const updatedName = name !== undefined ? name.trim() : existing.name;
+    const updatedUnit = unit !== undefined ? normalizeUnit(unit) : existing.unit;
+    const updatedRate = default_rate !== undefined ? (parseFloat(default_rate) || 0) : existing.default_rate;
+    const updatedCategory = category !== undefined ? (category || 'General').trim() : existing.category;
+
+    const oldRate = parseFloat(existing.default_rate) || 0;
+
+    const query = `UPDATE materials SET name = ?, unit = ?, default_rate = ?, category = ? WHERE id = ?`;
+    db.run(query, [updatedName, updatedUnit, updatedRate, updatedCategory, id], function(updateErr) {
+      if (updateErr) {
+        if (updateErr.message && updateErr.message.includes('UNIQUE constraint failed')) {
+          return res.status(400).json({ error: `Material with name "${updatedName}" already exists.` });
+        }
+        return res.status(500).json({ error: updateErr.message });
+      }
+
+      // Log to rate history if rate changed
+      if (Math.abs(oldRate - updatedRate) > 0.001) {
+        const diff = updatedRate - oldRate;
+        const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 100;
+        db.run(
+          "INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          [id, updatedName, oldRate, updatedRate, diff, pct, 'Master Catalog Rate Update'],
+          () => {}
+        );
+
+        // Sync to structure_materials if this item exists in structure table
+        db.run(
+          "UPDATE structure_materials SET rate = ?, default_rate = ? WHERE LOWER(TRIM(item)) = LOWER(TRIM(?)) OR LOWER(TRIM(item || ' - ' || unit)) = LOWER(TRIM(?))",
+          [updatedRate, updatedRate, updatedName, updatedName],
+          () => {}
+        );
+      }
+
+      res.json({
+        id: parseInt(id),
+        name: updatedName,
+        unit: updatedUnit,
+        default_rate: updatedRate,
+        category: updatedCategory,
+        message: 'Material updated successfully.'
+      });
+    });
+  });
+});
+
 // Delete material
 router.delete('/:id', (req, res) => {
   const { id } = req.params;

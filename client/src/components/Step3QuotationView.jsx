@@ -46,7 +46,7 @@ import ProductionEstimateDocument from './ProductionEstimateDocument';
 import OptionTabs from './OptionTabs';
 import OptionComparisonView from './OptionComparisonView';
 import ExportButtons from './ExportButtons';
-import { getQuotationLineItems, getTransportationCharges } from '../utils/productUtils';
+import { getQuotationLineItems, getTransportationCharges, getFrameItemWeight } from '../utils/productUtils';
 import { canUnlockQuote, canLockQuote, canApproveQuote, DESIGNATED_APPROVERS } from '../utils/authUtils';
 import { useDialog } from '../context/DialogContext';
 import { formatIndianDateTime } from '../utils/dateUtils';
@@ -188,6 +188,19 @@ export default function Step3QuotationView({
       setEditMode(false);
     }
   }, [locked, editMode]);
+
+  useEffect(() => {
+    const handleGlobalEditToggle = (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'e') {
+        if (!locked) {
+          e.preventDefault();
+          setEditMode(prev => !prev);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleGlobalEditToggle);
+    return () => window.removeEventListener('keydown', handleGlobalEditToggle);
+  }, [locked]);
 
   const [exporting, setExporting] = useState(false);
   const [isComparisonActive, setIsComparisonActive] = useState(false);
@@ -464,7 +477,18 @@ export default function Step3QuotationView({
   const profitMarginPercent = currentProd.profit_percent !== undefined ? (parseFloat(currentProd.profit_percent) || 0) : 40;
   const profitMarginAmount = parseFloat(currentProd.profit_amount) || 0;
   
+  const isFrameIncluded = currentProd.include_frame !== undefined
+    ? Boolean(currentProd.include_frame)
+    : (Array.isArray(currentProd.frame_items) && currentProd.frame_items.length > 0);
+  const currentFrameItems = isFrameIncluded && Array.isArray(currentProd.frame_items) ? currentProd.frame_items : [];
+
+  const frameTotal = isFrameIncluded ? (parseFloat(currentProd.frame_total) || 0) : 0;
+  const frameMarginPercent = currentProd.frame_margin_percent !== undefined ? (parseFloat(currentProd.frame_margin_percent) || 0) : 30;
+  const frameMarginAmount = isFrameIncluded ? (parseFloat(currentProd.frame_margin_amount) || 0) : 0;
+  const totalFrameSection = isFrameIncluded ? (parseFloat(currentProd.total_frame_section) || frameTotal) : 0;
+
   // Split: 15% Design/Recce/Transport & 25% Service Charge
+  // Signage Subtotal includes Materials and Processing/Labor Expenses
   const combinedSubtotal = parseFloat(currentProd.subtotal) || (materialTotal + expensesTotal);
   const designTransportPercent = currentProd.design_transport_percent !== undefined
     ? (parseFloat(currentProd.design_transport_percent) || 0)
@@ -480,22 +504,12 @@ export default function Step3QuotationView({
     : Number(((combinedSubtotal * serviceChargePercent) / 100).toFixed(2));
 
   const mainSignageTotal = parseFloat(currentProd.main_signage_total) || (parseFloat(currentProd.pre_tax_total) || (combinedSubtotal + profitMarginAmount));
-  
-  const isFrameIncluded = currentProd.include_frame !== undefined
-    ? Boolean(currentProd.include_frame)
-    : (Array.isArray(currentProd.frame_items) && currentProd.frame_items.length > 0);
-  const currentFrameItems = isFrameIncluded && Array.isArray(currentProd.frame_items) ? currentProd.frame_items : [];
-
-  const frameTotal = isFrameIncluded ? (parseFloat(currentProd.frame_total) || 0) : 0;
-  const frameMarginPercent = currentProd.frame_margin_percent !== undefined ? (parseFloat(currentProd.frame_margin_percent) || 0) : 30;
-  const frameMarginAmount = isFrameIncluded ? (parseFloat(currentProd.frame_margin_amount) || 0) : 0;
-  const totalFrameSection = isFrameIncluded ? (parseFloat(currentProd.total_frame_section) || (frameTotal + frameMarginAmount)) : 0;
 
   const isManualCustomTotal = Boolean(
     currentProd.custom_amount_override ||
     (currentProd.custom_rounded_total !== undefined && parseFloat(currentProd.custom_rounded_total) > 0)
   );
-  const calculatedGrandTotal = (combinedSubtotal + profitMarginAmount) + totalFrameSection;
+  const calculatedGrandTotal = mainSignageTotal + (isFrameIncluded ? totalFrameSection : 0);
   const grandTotal = isManualCustomTotal
     ? (parseFloat(currentProd.grand_total) || calculatedGrandTotal)
     : calculatedGrandTotal;
@@ -720,16 +734,17 @@ export default function Step3QuotationView({
     const updatedFrames = currentFrameItems.map((f, i) => {
       if (i !== frameIdx) return f;
       const copy = { ...f, [field]: val };
+      const weight = getFrameItemWeight(copy);
       if (field === 'amount' || field === 'total') {
         const t = parseFloat(val) || 0;
         const qty = parseFloat(copy.qty !== undefined ? copy.qty : copy.sqft) || 1;
         copy.amount = t;
         copy.total = t;
-        copy.rate = qty > 0 ? Number((t / qty).toFixed(2)) : t;
+        copy.rate = (qty > 0 && weight > 0) ? Number((t / (weight * qty)).toFixed(2)) : (qty > 0 ? Number((t / qty).toFixed(2)) : t);
       } else {
         const qty = parseFloat(field === 'qty' || field === 'sqft' ? val : (copy.qty !== undefined ? copy.qty : copy.sqft)) || 0;
         const rate = parseFloat(field === 'rate' ? val : copy.rate) || 0;
-        const tot = Number((qty * rate).toFixed(2));
+        const tot = Number((weight * qty * rate).toFixed(2));
         copy.amount = tot;
         copy.total = tot;
       }
@@ -738,8 +753,8 @@ export default function Step3QuotationView({
 
     const newFrameTotal = updatedFrames.reduce((acc, f) => acc + (parseFloat(f.amount !== undefined ? f.amount : f.total) || 0), 0);
     const newFrameMarginAmt = Number(((newFrameTotal * frameMarginPercent) / 100).toFixed(2));
-    const newTotalFrameSec = newFrameTotal + newFrameMarginAmt;
-    const newGrand = (parseFloat(currentProd.pre_tax_total) || (materialTotal + expensesTotal + profitMarginAmount)) + (isFrameIncluded ? newTotalFrameSec : 0);
+    const newTotalFrameSec = Number((newFrameTotal + newFrameMarginAmt).toFixed(2));
+    const newGrand = Number((mainSignageTotal + (isFrameIncluded ? newTotalFrameSec : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
@@ -765,8 +780,8 @@ export default function Step3QuotationView({
     const updatedFrames = [...currentFrameItems, newFrame];
     const newFrameTotal = updatedFrames.reduce((acc, f) => acc + (parseFloat(f.amount !== undefined ? f.amount : f.total) || 0), 0);
     const newFrameMarginAmt = Number(((newFrameTotal * frameMarginPercent) / 100).toFixed(2));
-    const newTotalFrameSec = newFrameTotal + newFrameMarginAmt;
-    const newGrand = (parseFloat(currentProd.pre_tax_total) || (materialTotal + expensesTotal + profitMarginAmount)) + (isFrameIncluded ? newTotalFrameSec : 0);
+    const newTotalFrameSec = Number((newFrameTotal + newFrameMarginAmt).toFixed(2));
+    const newGrand = Number((mainSignageTotal + (isFrameIncluded ? newTotalFrameSec : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
@@ -783,8 +798,8 @@ export default function Step3QuotationView({
     const updatedFrames = currentFrameItems.filter((_, i) => i !== frameIdx);
     const newFrameTotal = updatedFrames.reduce((acc, f) => acc + (parseFloat(f.amount !== undefined ? f.amount : f.total) || 0), 0);
     const newFrameMarginAmt = Number(((newFrameTotal * frameMarginPercent) / 100).toFixed(2));
-    const newTotalFrameSec = newFrameTotal + newFrameMarginAmt;
-    const newGrand = (parseFloat(currentProd.pre_tax_total) || (materialTotal + expensesTotal + profitMarginAmount)) + (isFrameIncluded ? newTotalFrameSec : 0);
+    const newTotalFrameSec = Number((newFrameTotal + newFrameMarginAmt).toFixed(2));
+    const newGrand = Number((mainSignageTotal + (isFrameIncluded ? newTotalFrameSec : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
@@ -815,22 +830,23 @@ export default function Step3QuotationView({
     });
 
     const newExpTotal = updatedExpenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
-    const newCombinedSubtotal = materialTotal + newExpTotal;
-    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
-    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
-    const newProfitAmt = newDesignAmt + newServiceAmt;
-    const newPreTax = newCombinedSubtotal + newProfitAmt;
-    const newGrand = newPreTax + totalFrameSection;
+    const newSignageSubtotal = materialTotal + newExpTotal;
+    const newDesignAmt = Number(((newSignageSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newSignageSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = Number((newDesignAmt + newServiceAmt).toFixed(2));
+    const newPreTax = Number((newSignageSubtotal + newProfitAmt).toFixed(2));
+    const newGrand = Number((newPreTax + (isFrameIncluded ? totalFrameSection : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
       expenses: updatedExpenses,
       expenses_total: newExpTotal,
-      subtotal: newCombinedSubtotal,
+      subtotal: newSignageSubtotal,
       design_transport_amount: newDesignAmt,
       service_charge_amount: newServiceAmt,
       profit_amount: newProfitAmt,
       pre_tax_total: newPreTax,
+      main_signage_total: newPreTax,
       grand_total: newGrand,
       rounded_total: newRounded
     });
@@ -847,22 +863,23 @@ export default function Step3QuotationView({
     };
     const updatedExpenses = [...expenseEntries, newExp];
     const newExpTotal = updatedExpenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
-    const newCombinedSubtotal = materialTotal + newExpTotal;
-    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
-    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
-    const newProfitAmt = newDesignAmt + newServiceAmt;
-    const newPreTax = newCombinedSubtotal + newProfitAmt;
-    const newGrand = newPreTax + totalFrameSection;
+    const newSignageSubtotal = materialTotal + newExpTotal;
+    const newDesignAmt = Number(((newSignageSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newSignageSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = Number((newDesignAmt + newServiceAmt).toFixed(2));
+    const newPreTax = Number((newSignageSubtotal + newProfitAmt).toFixed(2));
+    const newGrand = Number((newPreTax + (isFrameIncluded ? totalFrameSection : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
       expenses: updatedExpenses,
       expenses_total: newExpTotal,
-      subtotal: newCombinedSubtotal,
+      subtotal: newSignageSubtotal,
       design_transport_amount: newDesignAmt,
       service_charge_amount: newServiceAmt,
       profit_amount: newProfitAmt,
       pre_tax_total: newPreTax,
+      main_signage_total: newPreTax,
       grand_total: newGrand,
       rounded_total: newRounded
     });
@@ -871,22 +888,23 @@ export default function Step3QuotationView({
   const handleRemoveExpense = (expIdx) => {
     const updatedExpenses = expenseEntries.filter((_, i) => i !== expIdx);
     const newExpTotal = updatedExpenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
-    const newCombinedSubtotal = materialTotal + newExpTotal;
-    const newDesignAmt = Number(((newCombinedSubtotal * designTransportPercent) / 100).toFixed(2));
-    const newServiceAmt = Number(((newCombinedSubtotal * serviceChargePercent) / 100).toFixed(2));
-    const newProfitAmt = newDesignAmt + newServiceAmt;
-    const newPreTax = newCombinedSubtotal + newProfitAmt;
-    const newGrand = newPreTax + totalFrameSection;
+    const newSignageSubtotal = materialTotal + newExpTotal;
+    const newDesignAmt = Number(((newSignageSubtotal * designTransportPercent) / 100).toFixed(2));
+    const newServiceAmt = Number(((newSignageSubtotal * serviceChargePercent) / 100).toFixed(2));
+    const newProfitAmt = Number((newDesignAmt + newServiceAmt).toFixed(2));
+    const newPreTax = Number((newSignageSubtotal + newProfitAmt).toFixed(2));
+    const newGrand = Number((newPreTax + (isFrameIncluded ? totalFrameSection : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
       expenses: updatedExpenses,
       expenses_total: newExpTotal,
-      subtotal: newCombinedSubtotal,
+      subtotal: newSignageSubtotal,
       design_transport_amount: newDesignAmt,
       service_charge_amount: newServiceAmt,
       profit_amount: newProfitAmt,
       pre_tax_total: newPreTax,
+      main_signage_total: newPreTax,
       grand_total: newGrand,
       rounded_total: newRounded
     });
@@ -899,9 +917,9 @@ export default function Step3QuotationView({
 
     const newDesignAmt = Number(((combinedSubtotal * newDesignPct) / 100).toFixed(2));
     const newServiceAmt = Number(((combinedSubtotal * newServicePct) / 100).toFixed(2));
-    const newProfitAmt = newDesignAmt + newServiceAmt;
-    const newPreTax = combinedSubtotal + newProfitAmt;
-    const newGrand = newPreTax + totalFrameSection;
+    const newProfitAmt = Number((newDesignAmt + newServiceAmt).toFixed(2));
+    const newPreTax = Number((combinedSubtotal + newProfitAmt).toFixed(2));
+    const newGrand = Number((newPreTax + (isFrameIncluded ? totalFrameSection : 0)).toFixed(2));
     const newRounded = Math.round(newGrand);
 
     updateCurrentProd({
@@ -912,6 +930,7 @@ export default function Step3QuotationView({
       profit_percent: newDesignPct + newServicePct,
       profit_amount: newProfitAmt,
       pre_tax_total: newPreTax,
+      main_signage_total: newPreTax,
       grand_total: newGrand,
       rounded_total: newRounded
     });
@@ -1631,61 +1650,53 @@ export default function Step3QuotationView({
 
             {/* 3. CLIENT METADATA BLOCK (SAGE GREEN BACKGROUND #D1E7DD MATCHING SPREADSHEET) */}
             <div className="bg-[#D1E7DD] border border-slate-400 p-2 text-xs font-bold space-y-1">
-              <div className="grid grid-cols-12 gap-x-3 gap-y-1 items-center">
-                <div className="col-span-5 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                  <span className="text-slate-700 font-semibold shrink-0">Client Name : </span>
+              <div className="grid grid-cols-12 gap-x-4 gap-y-1 items-center">
+                {/* Row 1: Client & Date */}
+                <div className="col-span-7 flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-900 font-bold shrink-0">Client : </span>
                   {editMode ? (
                     <input
                       type="text"
                       value={quoteData.client_name || ''}
                       onChange={(e) => handleMetadataChange('client_name', e.target.value)}
-                      className="font-extrabold text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                      className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                     />
                   ) : (
-                    <span className="font-extrabold text-slate-900 leading-tight inline-block">{quoteData.client_name || '-'}</span>
+                    <span className="font-bold text-slate-950 leading-tight uppercase break-words" title={quoteData.client_name || '-'}>{quoteData.client_name || '-'}</span>
                   )}
                 </div>
-                <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                  <span className="text-slate-700 font-semibold shrink-0">Contact Number : </span>
+                <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-900 font-bold shrink-0">Date : </span>
+                  {editMode ? (
+                    <input
+                      type="date"
+                      value={quoteData.quote_date || ''}
+                      onChange={(e) => handleMetadataChange('quote_date', e.target.value)}
+                      className="font-mono font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-mono font-bold text-slate-950 leading-tight">
+                      {quoteData.quote_date || (quoteData.created_at ? quoteData.created_at.split('T')[0] : new Date().toISOString().split('T')[0])}
+                    </span>
+                  )}
+                </div>
+
+                {/* Row 2: Contact & Designer */}
+                <div className="col-span-7 flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-900 font-bold shrink-0">Contact : </span>
                   {editMode ? (
                     <input
                       type="text"
                       value={quoteData.contact_number || ''}
                       onChange={(e) => handleMetadataChange('contact_number', e.target.value)}
-                      className="font-mono text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                      className="font-mono font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                     />
                   ) : (
-                    <span className="font-mono font-bold text-slate-900 leading-tight inline-block">{quoteData.contact_number || '-'}</span>
+                    <span className="font-mono font-bold text-slate-950 leading-tight">{quoteData.contact_number || '-'}</span>
                   )}
                 </div>
-                <div className="col-span-3 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                  <span className="text-slate-700 font-semibold shrink-0">Place : </span>
-                  {editMode ? (
-                    <input
-                      type="text"
-                      value={quoteData.place || ''}
-                      onChange={(e) => handleMetadataChange('place', e.target.value)}
-                      className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
-                    />
-                  ) : (
-                    <span className="font-bold text-slate-900 leading-tight inline-block">{quoteData.place || '-'}</span>
-                  )}
-                </div>
-                <div className="col-span-5 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                  <span className="text-slate-700 font-semibold shrink-0">Product Title : </span>
-                  {editMode ? (
-                    <input
-                      type="text"
-                      value={currentProd.title || quoteData.project_name || ''}
-                      onChange={(e) => handleMetadataChange('product_title', e.target.value)}
-                      className="text-amber-900 font-extrabold bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
-                    />
-                  ) : (
-                    <span className="text-slate-900 font-extrabold leading-tight inline-block">{currentProd.title || quoteData.project_name || 'Signboard'}</span>
-                  )}
-                </div>
-                <div className="col-span-4 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                  <span className="text-slate-700 font-semibold shrink-0">Designer : </span>
+                <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-900 font-bold shrink-0">Designer : </span>
                   {editMode ? (
                     <input
                       type="text"
@@ -1694,14 +1705,29 @@ export default function Step3QuotationView({
                         updateCurrentProd({ designer_name: e.target.value });
                         handleMetadataChange('designer_name', e.target.value);
                       }}
-                      className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                      className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                     />
                   ) : (
-                    <span className="font-bold text-slate-900 leading-tight inline-block">{currentProd.designer_name || quoteData.designer_name || '-'}</span>
+                    <span className="font-bold text-slate-950 leading-tight">{currentProd.designer_name || quoteData.designer_name || '-'}</span>
                   )}
                 </div>
-                <div className="col-span-3 flex items-center gap-1 whitespace-nowrap overflow-visible">
-                  <span className="text-slate-700 font-semibold shrink-0">Estimator : </span>
+
+                {/* Row 3: Place & Estimator */}
+                <div className="col-span-7 flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-900 font-bold shrink-0">Place : </span>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={quoteData.place || ''}
+                      onChange={(e) => handleMetadataChange('place', e.target.value)}
+                      className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                    />
+                  ) : (
+                    <span className="font-bold text-slate-950 leading-tight uppercase">{quoteData.place || '-'}</span>
+                  )}
+                </div>
+                <div className="col-span-5 flex items-center gap-1.5 min-w-0">
+                  <span className="text-slate-900 font-bold shrink-0">Estimator : </span>
                   {editMode ? (
                     <input
                       type="text"
@@ -1710,10 +1736,10 @@ export default function Step3QuotationView({
                         updateCurrentProd({ estimator_name: e.target.value });
                         handleMetadataChange('estimator_name', e.target.value);
                       }}
-                      className="text-slate-900 bg-white/80 border border-dashed border-amber-400 rounded px-1 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
+                      className="font-bold text-slate-950 bg-white/80 border border-dashed border-amber-400 rounded px-1.5 py-0.5 text-xs w-full outline-none focus:border-amber-600 focus:bg-white"
                     />
                   ) : (
-                    <span className="font-bold text-slate-900 leading-tight inline-block">{currentProd.estimator_name || quoteData.estimator_name || '-'}</span>
+                    <span className="font-bold text-slate-950 leading-tight">{currentProd.estimator_name || quoteData.estimator_name || '-'}</span>
                   )}
                 </div>
               </div>
@@ -1861,7 +1887,8 @@ export default function Step3QuotationView({
                       const slNo = currentMaterials.length + frameIdx + 1;
                       const fRate = parseFloat(frame.rate) || 0;
                       const fQty = frame.qty !== undefined ? frame.qty : (frame.sqft !== undefined ? frame.sqft : 1);
-                      const fAmt = parseFloat(frame.amount !== undefined ? frame.amount : frame.total) || (fQty * fRate);
+                      const fWeight = getFrameItemWeight(frame);
+                      const fAmt = parseFloat(frame.amount !== undefined ? frame.amount : frame.total) || Number((fWeight * fQty * fRate).toFixed(2));
                       return (
                         <tr key={`frame-${frameIdx}`} className="hover:bg-slate-50 bg-slate-50/30">
                           <td className="p-0.5 text-center font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">{slNo}</td>
@@ -2091,7 +2118,9 @@ export default function Step3QuotationView({
 
                     {/* TOTAL ROW (ORANGE #FDBA74 MATCHING SPREADSHEET) */}
                     <tr className="bg-[#FDBA74] text-slate-950 font-black">
-                      <td colSpan={6} className="p-1 text-right uppercase text-xs border-r border-slate-900 align-middle whitespace-nowrap">TOTAL</td>
+                      <td colSpan={6} className="p-1 text-right uppercase text-xs border-r border-slate-900 align-middle whitespace-nowrap">
+                        {isFrameIncluded && totalFrameSection > 0 ? 'TOTAL AMOUNT (MAIN SIGNAGE)' : 'TOTAL'}
+                      </td>
                       <td className="p-1 text-right font-mono text-xs font-bold align-middle whitespace-nowrap">{(materialTotal + expensesTotal).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                       {editMode && <td className="no-print"></td>}
                     </tr>
@@ -2178,31 +2207,50 @@ export default function Step3QuotationView({
                       {editMode && <td className="no-print"></td>}
                     </tr>
 
-                    {/* TOTAL AMOUNT ROW (RENAMED FROM SUM, TAX REMOVED) */}
+                    {/* TOTAL AMOUNT ROW (TOTAL SIGNAGE MATERIALS & CHARGES) */}
                     <tr className="bg-[#4ADE80] text-slate-950 font-black border-b border-slate-900">
-                      <td colSpan={6} className="p-1.5 text-right uppercase text-xs border-r border-slate-900 align-middle whitespace-nowrap">TOTAL AMOUNT</td>
+                      <td colSpan={6} className="p-1.5 text-right uppercase text-xs border-r border-slate-900 align-middle whitespace-nowrap">
+                        {isFrameIncluded && totalFrameSection > 0 ? 'TOTAL (SIGNAGE MATERIALS & CHARGES)' : 'TOTAL AMOUNT'}
+                      </td>
                       <td className="p-1.5 text-right font-mono text-xs font-bold align-middle whitespace-nowrap">
                         {editMode ? (
                           <input
                             type="number"
                             step="any"
-                            value={currentProd.pre_tax_total !== undefined ? currentProd.pre_tax_total : (parseFloat(currentProd.subtotal) || 0)}
+                            value={mainSignageTotal}
                             onChange={(e) => {
                               const val = parseFloat(e.target.value) || 0;
                               updateCurrentProd({
                                 pre_tax_total: val,
-                                grand_total: val + totalFrameSection,
-                                rounded_total: Math.round(val + totalFrameSection)
+                                main_signage_total: val,
+                                grand_total: val + (isFrameIncluded ? totalFrameSection : 0),
+                                rounded_total: Math.round(val + (isFrameIncluded ? totalFrameSection : 0))
                               });
                             }}
                             className="w-24 text-right px-1 py-0.5 font-black text-sm text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
                           />
                         ) : (
-                          (parseFloat(currentProd.pre_tax_total) || parseFloat(currentProd.subtotal) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                          mainSignageTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
                         )}
                       </td>
                       {editMode && <td className="no-print"></td>}
                     </tr>
+
+                    {/* STRUCTURE & FRAME SUPPORT ROW */}
+                    {isFrameIncluded && totalFrameSection > 0 && (
+                      <tr className="bg-amber-100/90 text-slate-950 font-bold border-b border-slate-900">
+                        <td colSpan={6} className="p-1.5 text-right text-xs border-r border-slate-900 align-middle">
+                          <span className="font-bold text-slate-950 uppercase text-[10px]">Substructure Steel Frame Support</span>{' '}
+                          <span className="text-[10px] font-semibold text-slate-700 whitespace-nowrap">
+                            (Base ₹{frameTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + {frameMarginPercent}% Frame Margin ₹{frameMarginAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}):
+                          </span>
+                        </td>
+                        <td className="p-1.5 text-right font-mono text-xs font-bold text-slate-950 align-middle whitespace-nowrap bg-amber-200/50">
+                          {totalFrameSection.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                        {editMode && <td className="no-print"></td>}
+                      </tr>
+                    )}
 
                     {/* SMALL GAP SEPARATING TOTAL AMOUNT AND FINAL ROUNDED QUOTED AMOUNT */}
                     <tr className="h-1.5 bg-white">

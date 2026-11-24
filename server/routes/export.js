@@ -349,7 +349,9 @@ function getExportProductList(data) {
         specification: data.specification || ((data.material_items && data.material_items[0])
           ? `Size: ${data.material_items[0].description || `${data.material_items[0].width || 80}" x ${data.material_items[0].height || 190}"`}`
           : ''),
-        show_specification: data.show_specification !== undefined ? data.show_specification : false,
+        show_specification: data.show_specification !== undefined
+          ? Boolean(data.show_specification)
+          : Boolean((data.specification || '').trim()),
         rounded_total: data.rounded_total || Math.round(parseFloat(data.grand_total) || 0),
         amount: data.rounded_total || Math.round(parseFloat(data.grand_total) || 0),
         material_items: data.material_items,
@@ -398,10 +400,44 @@ function getExportProductList(data) {
       });
 
       if (filtered.length > 0) {
+        // Check for missing products from rawProducts:
+        const coveredIds = new Set();
+        const coveredTitles = new Set();
+        filtered.forEach(it => {
+          if (it.id) coveredIds.add(String(it.id));
+          if (it.original_product_id) coveredIds.add(String(it.original_product_id));
+          if (it.title) coveredTitles.add(it.title.trim().toLowerCase());
+        });
+
+        rawProducts.forEach((prod, pIdx) => {
+          const isFrame = prod.is_frame_product || (prod.title && prod.title.toLowerCase().trim() === 'ms work');
+          if (isFrame) return;
+          const isCovered = (prod.id && coveredIds.has(String(prod.id))) ||
+                            (prod.title && coveredTitles.has((prod.title || '').trim().toLowerCase()));
+          if (!isCovered) {
+            const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
+            const amt = (parseFloat(prod.amount) > 0 ? parseFloat(prod.amount) : 0) ||
+                        (parseFloat(prod.rounded_total) > 0 ? parseFloat(prod.rounded_total) : 0) ||
+                        (Math.round(parseFloat(prod.grand_total) || 0));
+            const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
+            filtered.push({
+              title: prod.title || `Product ${pIdx + 1}`,
+              specification: prod.specification || '',
+              show_specification: prod.show_specification !== undefined ? Boolean(prod.show_specification) : Boolean(prod.specification && prod.specification.trim()),
+              units: prod.units || 'LS',
+              quantity: q,
+              rate: r,
+              amount: amt
+            });
+          }
+        });
+
         return filtered.map(it => ({
           title: (it.title || 'Product').toUpperCase(),
           specification: it.specification || '',
-          show_specification: it.show_specification !== undefined ? it.show_specification : false,
+          show_specification: it.show_specification !== undefined
+            ? Boolean(it.show_specification)
+            : Boolean(it.specification && it.specification.trim()),
           units: it.units || 'LS',
           quantity: parseFloat(it.quantity !== undefined ? it.quantity : 1) || 1,
           rate: parseFloat(it.rate !== undefined ? it.rate : 0) || 0,
@@ -434,7 +470,9 @@ function getExportProductList(data) {
       list.push({
         title: (prod.title || 'MS WORK').toUpperCase(),
         specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        show_specification: prod.show_specification !== undefined
+          ? Boolean(prod.show_specification)
+          : Boolean(prod.specification && prod.specification.trim()),
         units: prod.units || 'LS',
         quantity: q,
         rate: r,
@@ -462,7 +500,9 @@ function getExportProductList(data) {
       list.push({
         title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
         specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        show_specification: prod.show_specification !== undefined
+          ? Boolean(prod.show_specification)
+          : Boolean(prod.specification && prod.specification.trim()),
         units: prod.units || 'LS',
         quantity: q,
         rate: r,
@@ -507,7 +547,9 @@ function getExportProductList(data) {
       list.push({
         title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
         specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        show_specification: prod.show_specification !== undefined
+          ? Boolean(prod.show_specification)
+          : Boolean(prod.specification && prod.specification.trim()),
         units: prod.units || 'LS',
         quantity: mainQty,
         rate: mainRate,
@@ -544,7 +586,9 @@ function getExportProductList(data) {
       list.push({
         title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
         specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined ? prod.show_specification : false,
+        show_specification: prod.show_specification !== undefined
+          ? Boolean(prod.show_specification)
+          : Boolean(prod.specification && prod.specification.trim()),
         units: prod.units || 'LS',
         quantity: q,
         rate: r,
@@ -800,7 +844,7 @@ router.post('/excel', async (req, res) => {
 
           optExportProducts.forEach((p, pIdx) => {
             const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
-            const pSpec = (p.specification && p.specification.trim() && p.show_specification !== false) ? p.specification.trim() : '';
+            const pSpec = (p.specification && p.specification.trim() && p.show_specification === true) ? p.specification.trim() : '';
             const pUnits = p.units || 'LS';
             const pQty = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
             const pRate = parseFloat(p.rate !== undefined ? p.rate : (p.rounded_total || 0)) || 0;
@@ -1074,7 +1118,8 @@ router.post('/excel', async (req, res) => {
         // 5B-2. DISCOUNT ROWS (SPECIAL DISCOUNT / ROUND OFF)
         customAdjustments.forEach(adj => {
           const amt = parseFloat(adj.amount) || 0;
-          const adjRow = sheet.addRow([adj.label || 'Special Discount', '', '', '', '', `-₹${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          const sign = adj.type === 'add' ? '+' : '-';
+          const adjRow = sheet.addRow([adj.label || 'Special Discount', '', '', '', '', `${sign}₹${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
           adjRow.height = 20;
           const adjRowNum = adjRow.number;
           sheet.mergeCells(`A${adjRowNum}:E${adjRowNum}`);
@@ -1393,6 +1438,37 @@ router.post('/excel', async (req, res) => {
 
     } else {
       // --- FORMAT 2: BOQ ESTIMATE FORMAT (EXACT MATCH FOR MOCKUP LAYOUT) ---
+      // Resolve Active Product for BOQ Estimate View
+      let activeProd = null;
+      if (Array.isArray(data.products) && data.products.length > 0) {
+        const pIdx = typeof data.activeProductIndex === 'number'
+          ? Math.min(Math.max(0, data.activeProductIndex), data.products.length - 1)
+          : 0;
+        activeProd = data.products[pIdx];
+      } else {
+        activeProd = data;
+      }
+
+      let materialItems = activeProd.material_items || data.material_items || [];
+      if (typeof materialItems === 'string') {
+        try { materialItems = JSON.parse(materialItems); } catch (e) { materialItems = []; }
+      }
+      if (!Array.isArray(materialItems)) materialItems = [];
+
+      let frameItems = activeProd.frame_items || data.frame_items || [];
+      if (typeof frameItems === 'string') {
+        try { frameItems = JSON.parse(frameItems); } catch (e) { frameItems = []; }
+      }
+      if (!Array.isArray(frameItems)) frameItems = [];
+
+      let rawExpenses = activeProd.expenses || data.expenses || {};
+      if (typeof rawExpenses === 'string') {
+        try { rawExpenses = JSON.parse(rawExpenses); } catch (e) { rawExpenses = {}; }
+      }
+
+      const isFrameIncluded = activeProd.include_frame !== undefined
+        ? Boolean(activeProd.include_frame)
+        : (data.include_frame !== undefined ? Boolean(data.include_frame) : frameItems.length > 0);
       
       // Set Column Widths for Spacious, Un-congested Layout
       sheet.columns = [
@@ -1466,9 +1542,9 @@ router.post('/excel', async (req, res) => {
 
       // 2. Rows 10 to 12: Light Green Metadata Block (#D1E7DD) spanning Columns A to G
       const metaEntries = [
-        { label1: `Client : ${data.client_name || 'Signature Foam'}`, label2: `Date : ${data.quote_date || '2026-08-11'}` },
-        { label1: `Contact : ${data.contact_number || '+91 98470 12345'}`, label2: `Designer : ${data.designer_name || 'Abhishek'}` },
-        { label1: `Place : ${data.place || 'Kalayanthani'}`, label2: `Estimator : ${data.estimator_name || '-'}` }
+        { label1: `Client : ${data.client_name || activeProd.client_name || '-'}`, label2: `Date : ${data.quote_date || (data.created_at ? data.created_at.split('T')[0] : new Date().toISOString().split('T')[0])}` },
+        { label1: `Contact : ${data.contact_number || activeProd.contact_number || '-'}`, label2: `Designer : ${data.designer_name || activeProd.designer_name || '-'}` },
+        { label1: `Place : ${data.place || activeProd.place || '-'}`, label2: `Estimator : ${data.estimator_name || activeProd.estimator_name || '-'}` }
       ];
 
       metaEntries.forEach((entry, idx) => {
@@ -1519,7 +1595,7 @@ router.post('/excel', async (req, res) => {
       // 4. Material BOQ Rows (Starting at Row 15)
       let currRow = 15;
       let mIdx = 1;
-      (data.material_items || []).forEach(item => {
+      materialItems.forEach(item => {
         const sz = item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '-');
         const r = sheet.getRow(currRow);
         r.height = 20;
@@ -1547,6 +1623,42 @@ router.post('/excel', async (req, res) => {
         currRow++;
       });
 
+      // Structure & Frame Materials Rows (if included)
+      let currentSlNo = materialItems.length + 1;
+      let frameSubtotal = 0;
+      if (isFrameIncluded) {
+        frameItems.forEach(item => {
+          const itemWeight = item.kg !== undefined ? parseFloat(item.kg) : (parseFloat(String(item.description || item.name || '').match(/([\d.]+)\s*kg/i)?.[1]) || 1);
+          const itemQty = parseFloat(item.qty !== undefined ? item.qty : (item.sqft !== undefined ? item.sqft : 1)) || 0;
+          const itemRate = parseFloat(item.rate) || 0;
+          const fallbackVal = Number((itemWeight * itemQty * itemRate).toFixed(2));
+          const val = parseFloat(item.amount !== undefined ? item.amount : (item.total !== undefined ? item.total : fallbackVal)) || 0;
+          frameSubtotal += val;
+          const r = sheet.getRow(currRow);
+          r.height = 20;
+          r.getCell(1).value = currentSlNo++;
+          r.getCell(2).value = item.name || 'Frame Support';
+          r.getCell(3).value = item.description || item.size || '-';
+          r.getCell(4).value = item.unit || 'Nos';
+          r.getCell(5).value = itemQty;
+          r.getCell(6).value = itemRate;
+          r.getCell(7).value = val;
+          r.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+          r.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
+          r.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+          r.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+          r.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' };
+          r.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
+          r.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
+          for (let col = 1; col <= 7; col++) {
+            const cell = r.getCell(col);
+            cell.font = { name: 'Calibri', size: 9.5 };
+            cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+          }
+          currRow++;
+        });
+      }
+
       // Continuous Labour & Other Charges Rows (N+1, N+2, ...)
       const expMap = {
         cnc: 'CNC Cutting Charge',
@@ -1562,7 +1674,6 @@ router.post('/excel', async (req, res) => {
         recce: 'Site Visit & Recce'
       };
 
-      let currentSlNo = (data.material_items || []).length + 1;
       let expensesSubtotal = 0;
       const defaultExpUnits = {
         cnc: 'Sq.Ft',
@@ -1579,8 +1690,8 @@ router.post('/excel', async (req, res) => {
         sampling: 'Job'
       };
 
-      if (Array.isArray(data.expenses)) {
-        data.expenses.forEach(item => {
+      if (Array.isArray(rawExpenses)) {
+        rawExpenses.forEach(item => {
           const val = typeof item === 'object' && item !== null ? parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || 0 : parseFloat(item) || 0;
           if (val > 0) {
             expensesSubtotal += val;
@@ -1612,8 +1723,8 @@ router.post('/excel', async (req, res) => {
             currRow++;
           }
         });
-      } else if (data.expenses && typeof data.expenses === 'object') {
-        Object.entries(data.expenses).forEach(([k, valRaw]) => {
+      } else if (rawExpenses && typeof rawExpenses === 'object') {
+        Object.entries(rawExpenses).forEach(([k, valRaw]) => {
           const isObj = typeof valRaw === 'object' && valRaw !== null;
           const val = isObj ? (parseFloat(valRaw.amount !== undefined ? valRaw.amount : (valRaw.cost !== undefined ? valRaw.cost : valRaw.total)) || 0) : (parseFloat(valRaw) || 0);
           if (val > 0) {
@@ -1648,12 +1759,13 @@ router.post('/excel', async (req, res) => {
       }
 
       // Single Unified Sub-Total Row (Orange #FDBA74)
-      const combinedSubtotal = (data.material_total || 0) + (data.expenses_total || expensesSubtotal);
+      const hasFrame = data.include_frame && (data.frame_total > 0 || (Array.isArray(data.frame_items) && data.frame_items.length > 0));
+      const signageSubtotal = (data.material_total || 0) + (data.expenses_total || expensesSubtotal);
       const totRow = sheet.getRow(currRow);
       totRow.height = 22;
       sheet.mergeCells(`A${currRow}:E${currRow}`);
-      totRow.getCell(6).value = 'TOTAL';
-      totRow.getCell(7).value = combinedSubtotal;
+      totRow.getCell(6).value = hasFrame ? 'TOTAL AMOUNT (MAIN SIGNAGE)' : 'TOTAL';
+      totRow.getCell(7).value = signageSubtotal;
       totRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
       totRow.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
       for (let col = 1; col <= 7; col++) {
@@ -1666,7 +1778,7 @@ router.post('/excel', async (req, res) => {
       currRow++;
 
       // 1. Design Charges, Site Visit, Recce, Sampling Charges, Transportation (15%)
-      const baseForMargin = combinedSubtotal;
+      const baseForMargin = signageSubtotal;
       const profitP = data.profit_percent !== undefined ? parseFloat(data.profit_percent) : 40;
       const dtP = data.design_transport_percent !== undefined ? data.design_transport_percent : (profitP === 40 ? 15 : Number((profitP * (15 / 40)).toFixed(2)));
       const scP = data.service_charge_percent !== undefined ? data.service_charge_percent : (profitP === 40 ? 25 : Number((profitP * (25 / 40)).toFixed(2)));
@@ -1709,11 +1821,12 @@ router.post('/excel', async (req, res) => {
       }
       currRow++;
 
+      const mainSignageAmt = data.main_signage_total || (baseForMargin + dtAmount + scAmount);
       const totalAmountRow = sheet.getRow(currRow);
       totalAmountRow.height = 24;
       sheet.mergeCells(`A${currRow}:F${currRow}`);
-      totalAmountRow.getCell(1).value = 'TOTAL AMOUNT';
-      totalAmountRow.getCell(7).value = data.pre_tax_total || 0;
+      totalAmountRow.getCell(1).value = hasFrame ? 'TOTAL (SIGNAGE MATERIALS & CHARGES)' : 'TOTAL AMOUNT';
+      totalAmountRow.getCell(7).value = mainSignageAmt;
       totalAmountRow.getCell(1).alignment = { horizontal: 'right', vertical: 'middle' };
       totalAmountRow.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
       for (let col = 1; col <= 7; col++) {
@@ -1724,6 +1837,30 @@ router.post('/excel', async (req, res) => {
         c.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
       }
       currRow++;
+
+      // Dedicated Structure & Frame Support Row
+      if (hasFrame) {
+        const fTot = data.frame_total || frameSubtotal || 0;
+        const fMarginPct = data.frame_margin_percent !== undefined ? data.frame_margin_percent : 30;
+        const fMarginAmt = data.frame_margin_amount !== undefined ? data.frame_margin_amount : Number(((fTot * fMarginPct) / 100).toFixed(2));
+        const totalFrameSec = data.total_frame_section || (fTot + fMarginAmt);
+
+        const frameRow = sheet.getRow(currRow);
+        frameRow.height = 24;
+        sheet.mergeCells(`A${currRow}:F${currRow}`);
+        frameRow.getCell(1).value = `Substructure Steel Frame Support (Cost ₹${fTot.toLocaleString()} + ${fMarginPct}% Frame Margin ₹${fMarginAmt.toLocaleString()})`;
+        frameRow.getCell(7).value = totalFrameSec;
+        frameRow.getCell(1).alignment = { horizontal: 'right', vertical: 'middle' };
+        frameRow.getCell(7).alignment = { horizontal: 'right', vertical: 'middle' };
+        for (let col = 1; col <= 7; col++) {
+          const colLetter = String.fromCharCode(64 + col);
+          const c = sheet.getCell(`${colLetter}${currRow}`);
+          c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }; // amber-100
+          c.font = { name: 'Calibri', size: 9.5, bold: true };
+          c.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+        }
+        currRow++;
+      }
 
       const yellowRow = sheet.getRow(currRow);
       yellowRow.height = 26;
@@ -1995,7 +2132,7 @@ router.post('/docx', async (req, res) => {
             const pQty = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
             const pRate = parseFloat(p.rate !== undefined ? p.rate : (p.rounded_total || 0)) || 0;
             const pAmt = parseFloat(p.amount !== undefined ? p.amount : (pQty * pRate)) || 0;
-            const pSpec = (p.specification && p.specification.trim() && p.show_specification !== false) ? p.specification.trim() : '';
+            const pSpec = (p.specification && p.specification.trim() && p.show_specification === true) ? p.specification.trim() : '';
 
             const descParagraphs = [
               new Paragraph({ children: [new TextRun({ text: pTitle, bold: true, size: 18, color: '000000', noProof: true })], spaceAfter: pSpec ? 40 : 0 })
@@ -2173,7 +2310,7 @@ router.post('/docx', async (req, res) => {
       const docxAdjustments = Array.isArray(data.custom_adjustments) ? data.custom_adjustments : [];
       const docxAdjustmentsTotal = docxAdjustments.reduce((sum, adj) => {
         const amt = parseFloat(adj.amount) || 0;
-        return sum - amt;
+        return adj.type === 'subtract' ? sum - amt : sum + amt;
       }, 0);
 
       const docxTotalWithGst = docxSubtotal + docxGstAmount + docxAdjustmentsTotal;
@@ -2231,22 +2368,23 @@ router.post('/docx', async (req, res) => {
       // 5B-2. DISCOUNT ROWS (SPECIAL DISCOUNT / ROUND OFF)
       docxAdjustments.forEach(adj => {
         const amt = parseFloat(adj.amount) || 0;
+        const sign = adj.type === 'add' ? '+' : '-';
         docxTotalsRows.push(
           new TableRow({
             children: [
               new TableCell({
                 width: { size: 7200, type: WidthType.DXA },
-                shading: { fill: 'FDF2F8' },
+                shading: { fill: adj.type === 'add' ? 'ECFDF5' : 'FDF2F8' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.NONE } },
                 children: [new Paragraph({ children: [new TextRun({ text: adj.label || 'Special Discount', bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })]
               }),
               new TableCell({
                 width: { size: 2800, type: WidthType.DXA },
-                shading: { fill: 'FDF2F8' },
+                shading: { fill: adj.type === 'add' ? 'ECFDF5' : 'FDF2F8' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
-                children: [new Paragraph({ children: [new TextRun({ text: `-₹${amt.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: `${sign}₹${amt.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
               })
             ]
           })
@@ -2437,9 +2575,40 @@ router.post('/docx', async (req, res) => {
 
     } else {
       // --- FORMAT 2: BOQ ESTIMATE SPREADSHEET WORD DOCUMENT (EXACT SPREADSHEET LAYOUT MATCH) ---
-      const sigBuf = getImageBuffer(data.images?.signage || data.mockup_image);
-      const dayBuf = getImageBuffer(data.images?.day_view);
-      const nightBuf = getImageBuffer(data.images?.night_view);
+      let activeProd = null;
+      if (Array.isArray(data.products) && data.products.length > 0) {
+        const pIdx = typeof data.activeProductIndex === 'number'
+          ? Math.min(Math.max(0, data.activeProductIndex), data.products.length - 1)
+          : 0;
+        activeProd = data.products[pIdx];
+      } else {
+        activeProd = data;
+      }
+
+      let materialItems = activeProd.material_items || data.material_items || [];
+      if (typeof materialItems === 'string') {
+        try { materialItems = JSON.parse(materialItems); } catch (e) { materialItems = []; }
+      }
+      if (!Array.isArray(materialItems)) materialItems = [];
+
+      let frameItems = activeProd.frame_items || data.frame_items || [];
+      if (typeof frameItems === 'string') {
+        try { frameItems = JSON.parse(frameItems); } catch (e) { frameItems = []; }
+      }
+      if (!Array.isArray(frameItems)) frameItems = [];
+
+      let rawExpenses = activeProd.expenses || data.expenses || {};
+      if (typeof rawExpenses === 'string') {
+        try { rawExpenses = JSON.parse(rawExpenses); } catch (e) { rawExpenses = {}; }
+      }
+
+      const isFrameIncluded = activeProd.include_frame !== undefined
+        ? Boolean(activeProd.include_frame)
+        : (data.include_frame !== undefined ? Boolean(data.include_frame) : frameItems.length > 0);
+
+      const sigBuf = getImageBuffer(activeProd.images?.signage || data.images?.signage || activeProd.mockup_image || data.mockup_image);
+      const dayBuf = getImageBuffer(activeProd.images?.day_view || data.images?.day_view);
+      const nightBuf = getImageBuffer(activeProd.images?.night_view || data.images?.night_view);
 
       // Helper for clean paragraph text
       const createRun = (text, options = {}) => new TextRun({
@@ -2537,9 +2706,9 @@ router.post('/docx', async (req, res) => {
                   margins: { top: 80, bottom: 80, left: 140, right: 140 },
                   borders: { top: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
                   children: [
-                    new Paragraph({ children: [createRun('Client : ', { bold: true, size: 18 }), createRun(data.client_name || 'Signature Foam', { size: 18 })] }),
-                    new Paragraph({ children: [createRun('Contact : ', { bold: true, size: 18 }), createRun(data.contact_number || '+91 98470 12345', { size: 18 })] }),
-                    new Paragraph({ children: [createRun('Place : ', { bold: true, size: 18 }), createRun(data.place || 'Kalayanthani', { size: 18 })] })
+                    new Paragraph({ children: [createRun('Client : ', { bold: true, size: 18 }), createRun(data.client_name || activeProd?.client_name || '-', { size: 18 })] }),
+                    new Paragraph({ children: [createRun('Contact : ', { bold: true, size: 18 }), createRun(data.contact_number || activeProd?.contact_number || '-', { size: 18 })] }),
+                    new Paragraph({ children: [createRun('Place : ', { bold: true, size: 18 }), createRun(data.place || activeProd?.place || '-', { size: 18 })] })
                   ]
                 }),
                 new TableCell({
@@ -2548,9 +2717,9 @@ router.post('/docx', async (req, res) => {
                   margins: { top: 80, bottom: 80, left: 140, right: 140 },
                   borders: { top: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
                   children: [
-                    new Paragraph({ children: [createRun('Date : ', { bold: true, size: 18 }), createRun(data.quote_date || '2026-08-11', { size: 18 })] }),
-                    new Paragraph({ children: [createRun('Designer : ', { bold: true, size: 18 }), createRun(data.designer_name || 'Abhishek', { size: 18 })] }),
-                    new Paragraph({ children: [createRun('Estimator : ', { bold: true, size: 18 }), createRun(data.estimator_name || '-', { size: 18 })] })
+                    new Paragraph({ children: [createRun('Date : ', { bold: true, size: 18 }), createRun(data.quote_date || (data.created_at ? data.created_at.split('T')[0] : new Date().toISOString().split('T')[0]), { size: 18 })] }),
+                    new Paragraph({ children: [createRun('Designer : ', { bold: true, size: 18 }), createRun(data.designer_name || activeProd?.designer_name || '-', { size: 18 })] }),
+                    new Paragraph({ children: [createRun('Estimator : ', { bold: true, size: 18 }), createRun(data.estimator_name || activeProd?.estimator_name || '-', { size: 18 })] })
                   ]
                 })
               ]
@@ -2580,7 +2749,7 @@ router.post('/docx', async (req, res) => {
       );
 
       // Material Items
-      (data.material_items || []).forEach((item, idx) => {
+      materialItems.forEach((item, idx) => {
         leftTableRows.push(
           new TableRow({
             children: [
@@ -2626,11 +2795,41 @@ router.post('/docx', async (req, res) => {
         sampling: 'Job'
       };
 
-      let wordSlNo = (data.material_items || []).length + 1;
+      let wordSlNo = materialItems.length + 1;
+
+      // Structure & Frame Materials Rows (if included)
+      const docxFrameItems = isFrameIncluded ? frameItems : [];
+      let docxFrameSubtotal = 0;
+      docxFrameItems.forEach(item => {
+        const itemWeight = item.kg !== undefined ? parseFloat(item.kg) : (parseFloat(String(item.description || item.name || '').match(/([\d.]+)\s*kg/i)?.[1]) || 1);
+        const qty = parseFloat(item.qty !== undefined ? item.qty : (item.sqft !== undefined ? item.sqft : 1)) || 0;
+        const rate = parseFloat(item.rate) || 0;
+        const fallbackVal = Number((itemWeight * qty * rate).toFixed(2));
+        const val = parseFloat(item.amount !== undefined ? item.amount : (item.total !== undefined ? item.total : fallbackVal)) || 0;
+        docxFrameSubtotal += val;
+        const name = item.name || 'Frame Support';
+        const size = item.description || item.size || '-';
+        const unit = item.unit || 'Nos';
+
+        leftTableRows.push(
+          new TableRow({
+            children: [
+              new TableCell({ width: { size: 350, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(String(wordSlNo++), { size: 15 })], alignment: AlignmentType.CENTER })] }),
+              new TableCell({ width: { size: 2150, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(name, { size: 15 })] })] }),
+              new TableCell({ width: { size: 600, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(size, { size: 15 })], alignment: AlignmentType.CENTER })] }),
+              new TableCell({ width: { size: 600, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(unit, { size: 15 })], alignment: AlignmentType.CENTER })] }),
+              new TableCell({ width: { size: 450, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(String(qty), { size: 15 })], alignment: AlignmentType.CENTER })] }),
+              new TableCell({ width: { size: 950, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(`₹${rate.toLocaleString()}`, { size: 15 })], alignment: AlignmentType.RIGHT })] }),
+              new TableCell({ width: { size: 1200, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(`₹${val.toLocaleString()}`, { bold: true, size: 15 })], alignment: AlignmentType.RIGHT })] })
+            ]
+          })
+        );
+      });
+
       let docxExpensesSubtotal = 0;
 
-      if (Array.isArray(data.expenses)) {
-        data.expenses.forEach(item => {
+      if (Array.isArray(rawExpenses)) {
+        rawExpenses.forEach(item => {
           const val = typeof item === 'object' && item !== null ? parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || 0 : parseFloat(item) || 0;
           if (val > 0) {
             docxExpensesSubtotal += val;
@@ -2656,8 +2855,8 @@ router.post('/docx', async (req, res) => {
             );
           }
         });
-      } else if (data.expenses && typeof data.expenses === 'object') {
-        Object.entries(data.expenses).forEach(([k, valRaw]) => {
+      } else if (rawExpenses && typeof rawExpenses === 'object') {
+        Object.entries(rawExpenses).forEach(([k, valRaw]) => {
           const isObj = typeof valRaw === 'object' && valRaw !== null;
           const val = isObj ? (parseFloat(valRaw.amount !== undefined ? valRaw.amount : (valRaw.cost !== undefined ? valRaw.cost : valRaw.total)) || 0) : (parseFloat(valRaw) || 0);
           if (val > 0) {
@@ -2687,18 +2886,19 @@ router.post('/docx', async (req, res) => {
       }
 
       // Unified Sub-Total Row (#FDBA74)
-      const combinedDocxSubtotal = (data.material_total || 0) + (data.expenses_total || docxExpensesSubtotal);
+      const hasWordFrame = isFrameIncluded && (docxFrameItems.length > 0 || (activeProd.frame_total || data.frame_total) > 0);
+      const signageDocxSubtotal = (parseFloat(activeProd.material_total || data.material_total) || 0) + (parseFloat(activeProd.expenses_total || data.expenses_total) || docxExpensesSubtotal);
       leftTableRows.push(
         new TableRow({
           children: [
-            new TableCell({ width: { size: 5100, type: WidthType.DXA }, columnSpan: 6, shading: { fill: 'FDBA74' }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun('TOTAL', { bold: true, size: 16 })], alignment: AlignmentType.RIGHT })] }),
-            new TableCell({ width: { size: 1200, type: WidthType.DXA }, shading: { fill: 'FDBA74' }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(`₹${combinedDocxSubtotal.toLocaleString()}`, { bold: true, size: 16 })], alignment: AlignmentType.RIGHT })] })
+            new TableCell({ width: { size: 5100, type: WidthType.DXA }, columnSpan: 6, shading: { fill: 'FDBA74' }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(hasWordFrame ? 'TOTAL AMOUNT (MAIN SIGNAGE)' : 'TOTAL', { bold: true, size: 16 })], alignment: AlignmentType.RIGHT })] }),
+            new TableCell({ width: { size: 1200, type: WidthType.DXA }, shading: { fill: 'FDBA74' }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(`₹${signageDocxSubtotal.toLocaleString()}`, { bold: true, size: 16 })], alignment: AlignmentType.RIGHT })] })
           ]
         })
       );
 
       // Split Service Charge (15% Design & Operational + 25% Service Charge)
-      const baseForWordMargin = combinedDocxSubtotal;
+      const baseForWordMargin = signageDocxSubtotal;
       const profitWordP = data.profit_percent !== undefined ? parseFloat(data.profit_percent) : 40;
       const dtDocxP = data.design_transport_percent !== undefined ? data.design_transport_percent : (profitWordP === 40 ? 15 : Number((profitWordP * (15 / 40)).toFixed(2)));
       const scDocxP = data.service_charge_percent !== undefined ? data.service_charge_percent : (profitWordP === 40 ? 25 : Number((profitWordP * (25 / 40)).toFixed(2)));
@@ -2727,15 +2927,33 @@ router.post('/docx', async (req, res) => {
         })
       );
 
+      const mainSignageWordAmt = data.main_signage_total || (baseForWordMargin + dtDocxAmount + scDocxAmount);
       // TOTAL AMOUNT Row (#4ADE80 Bright Green)
       leftTableRows.push(
         new TableRow({
           children: [
-            new TableCell({ width: { size: 5100, type: WidthType.DXA }, columnSpan: 6, shading: { fill: '4ADE80' }, margins: { top: 90, bottom: 90, left: 120, right: 120 }, children: [new Paragraph({ children: [createRun('TOTAL AMOUNT', { bold: true, size: 17 })], alignment: AlignmentType.RIGHT })] }),
-            new TableCell({ width: { size: 1200, type: WidthType.DXA }, shading: { fill: '4ADE80' }, margins: { top: 90, bottom: 90, left: 120, right: 120 }, children: [new Paragraph({ children: [createRun(`₹${(data.pre_tax_total || 0).toLocaleString()}`, { bold: true, size: 17 })], alignment: AlignmentType.RIGHT })] })
+            new TableCell({ width: { size: 5100, type: WidthType.DXA }, columnSpan: 6, shading: { fill: '4ADE80' }, margins: { top: 90, bottom: 90, left: 120, right: 120 }, children: [new Paragraph({ children: [createRun(hasWordFrame ? 'TOTAL (SIGNAGE MATERIALS & CHARGES)' : 'TOTAL AMOUNT', { bold: true, size: 17 })], alignment: AlignmentType.RIGHT })] }),
+            new TableCell({ width: { size: 1200, type: WidthType.DXA }, shading: { fill: '4ADE80' }, margins: { top: 90, bottom: 90, left: 120, right: 120 }, children: [new Paragraph({ children: [createRun(`₹${mainSignageWordAmt.toLocaleString()}`, { bold: true, size: 17 })], alignment: AlignmentType.RIGHT })] })
           ]
         })
       );
+
+      // Dedicated Structure & Frame Support Row
+      if (hasWordFrame) {
+        const fWordTot = data.frame_total || docxFrameSubtotal || 0;
+        const fWordMarginPct = data.frame_margin_percent !== undefined ? data.frame_margin_percent : 30;
+        const fWordMarginAmt = data.frame_margin_amount !== undefined ? data.frame_margin_amount : Number(((fWordTot * fWordMarginPct) / 100).toFixed(2));
+        const totalFrameWordSec = data.total_frame_section || (fWordTot + fWordMarginAmt);
+
+        leftTableRows.push(
+          new TableRow({
+            children: [
+              new TableCell({ width: { size: 5100, type: WidthType.DXA }, columnSpan: 6, shading: { fill: 'FEF3C7' }, margins: { top: 90, bottom: 90, left: 120, right: 120 }, children: [new Paragraph({ children: [createRun(`Substructure Steel Frame Support (Cost ₹${fWordTot.toLocaleString()} + ${fWordMarginPct}% Frame Margin ₹${fWordMarginAmt.toLocaleString()})`, { bold: true, size: 15 })], alignment: AlignmentType.RIGHT })] }),
+              new TableCell({ width: { size: 1200, type: WidthType.DXA }, shading: { fill: 'FEF3C7' }, margins: { top: 90, bottom: 90, left: 120, right: 120 }, children: [new Paragraph({ children: [createRun(`₹${totalFrameWordSec.toLocaleString()}`, { bold: true, size: 15 })], alignment: AlignmentType.RIGHT })] })
+            ]
+          })
+        );
+      }
 
       // FINAL ROUNDED QUOTED AMOUNT Row (#FFFF00 Bright Yellow)
       leftTableRows.push(
