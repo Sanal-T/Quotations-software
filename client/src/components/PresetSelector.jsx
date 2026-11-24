@@ -193,6 +193,9 @@ export default function PresetSelector({ quoteData, updateQuoteData, mode = 'des
     }
 
     // 4. Update Product Title, Description, Specification and Category
+    updatedData.preset_id = preset.id;
+    updatedData.preset_title = preset.title;
+
     if (preset.title !== undefined) {
       updatedData.title = preset.title;
       updatedData.project_name = preset.title;

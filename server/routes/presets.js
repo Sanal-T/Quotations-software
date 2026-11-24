@@ -4,6 +4,7 @@ const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 const db = require('../db');
 const { parsePresetWorkbook, generatePresetExcelTemplate, generateSpecificationFromTitle } = require('../utils/presetExcelParser');
+const { getPresetProductionCosts } = require('../utils/presetCostAnalytics');
 
 // Helper to safely parse JSON strings or return fallback
 function safeJsonParse(data, fallback = []) {
@@ -280,6 +281,17 @@ router.get('/', (req, res) => {
     });
 
     res.json(formatted);
+  });
+});
+
+// 1b. GET PRESET PRODUCTION COST ANALYTICS (Historical Quotes + Template Baseline)
+router.get('/production-costs', (req, res) => {
+  getPresetProductionCosts((err, stats) => {
+    if (err) {
+      console.error('Failed to calculate preset production costs:', err);
+      return res.status(500).json({ error: err.message });
+    }
+    res.json(stats);
   });
 });
 
