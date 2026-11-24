@@ -896,13 +896,14 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                 setShowCostOption(false);
                 localStorage.setItem('interext_show_preset_costs', 'false');
               }}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              className={`h-8 px-3 text-xs rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                 !showCostOption
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold shadow-xs ring-1 ring-black/5 dark:ring-white/10'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 font-medium'
               }`}
             >
-              Standard
+              <Layers className={`w-3.5 h-3.5 shrink-0 ${!showCostOption ? 'text-amber-500' : 'text-slate-400'}`} />
+              <span>Standard</span>
             </button>
             <button
               type="button"
@@ -910,17 +911,19 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                 setShowCostOption(true);
                 localStorage.setItem('interext_show_preset_costs', 'true');
               }}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+              className={`h-8 px-3 text-xs rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                 showCostOption
-                  ? 'bg-amber-500 text-slate-950 shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-bold shadow-xs ring-1 ring-black/5 dark:ring-white/10'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 font-medium'
               }`}
             >
-              <Calculator className="w-3.5 h-3.5" />
+              <Calculator className={`w-3.5 h-3.5 shrink-0 ${showCostOption ? 'text-amber-500' : 'text-slate-400'}`} />
               <span>Avg Cost View</span>
               {costAnalyticsSummary.withHistoricalCount > 0 && (
-                <span className={`px-1.5 py-0.2 text-[10px] rounded-full font-black ${
-                  showCostOption ? 'bg-slate-950 text-amber-400' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                <span className={`leading-none px-1.5 py-0.5 text-[10px] font-mono font-bold rounded-md border transition-colors ${
+                  showCostOption
+                    ? 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-600'
+                    : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-transparent'
                 }`}>
                   {costAnalyticsSummary.withHistoricalCount}
                 </span>
