@@ -1575,26 +1575,7 @@ export default function Step2Manager({
 
   // 2. STRUCTURE & FRAME MATERIALS HANDLERS (TOGGLE, ADD, EDIT, DELETE, REORDER)
   const handleToggleIncludeFrame = (enabled) => {
-    if (enabled) {
-      if (currentFrameItems.length === 0) {
-        const initialRow = {
-          id: Date.now(),
-          name: 'Squire Pipe',
-          description: '-',
-          gauge: '-',
-          kg: '',
-          unit: 'Kg',
-          sqft: 1,
-          rate: '',
-          total: 0
-        };
-        updateQuoteData({ include_frame: true, frame_items: [initialRow] });
-      } else {
-        updateQuoteData({ include_frame: true });
-      }
-    } else {
-      updateQuoteData({ include_frame: false });
-    }
+    updateQuoteData({ include_frame: Boolean(enabled) });
   };
 
   const handleFrameChange = (index, field, value) => {
@@ -3139,8 +3120,46 @@ export default function Step2Manager({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700/60 text-xs">
                 {currentFrameItems.length === 0 ? (
                   <tr>
-                    <td colSpan="8" className="p-6 text-center text-slate-400">
-                      No structure materials added yet. Click <span className="text-indigo-500 font-bold">"+ Add Item"</span> above to add your first item.
+                    <td colSpan="8" className="p-8 text-center text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-col items-center justify-center gap-2.5">
+                        <p className="text-xs">
+                          No structure materials added yet. Choose a material profile to add:
+                        </p>
+                        <div className="flex items-center gap-2 flex-wrap justify-center">
+                          <button
+                            type="button"
+                            onClick={handleAddAluminiumSectionFrameRow}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 text-cyan-700 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800 text-xs font-bold transition cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>+ Aluminium Section</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddAluminiumAngleFrameRow}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-xs font-bold transition cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>+ Aluminium Angle</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAddFramePipeRow()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800 text-xs font-bold transition cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>+ Square Pipe</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAddCustomFrameRow()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 text-xs font-bold transition cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>+ Custom Item</span>
+                          </button>
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 ) : (
