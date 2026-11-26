@@ -1927,7 +1927,7 @@ export default function Step1Designer({
                 title="Quick insert predefined materials & custom dropdown presets"
               >
                 <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span>+ Quick Material Presets</span>
+                <span>Quick Material Presets</span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${quickAddOpen ? 'rotate-180' : ''}`} />
               </button>
 
@@ -2063,7 +2063,7 @@ export default function Step1Designer({
               title="Add and save new custom material to system catalog"
             >
               <Plus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>+ Custom Material</span>
+              <span>Custom Material</span>
             </button>
 
             {/* 3. Primary Add Material Row */}

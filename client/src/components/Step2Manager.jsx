@@ -3129,34 +3129,34 @@ export default function Step2Manager({
                           <button
                             type="button"
                             onClick={handleAddAluminiumSectionFrameRow}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 text-cyan-700 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800 text-xs font-bold transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/40 dark:hover:bg-cyan-900/50 text-cyan-700 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Aluminium Section</span>
+                            <Plus className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                            <span>Aluminium Section</span>
                           </button>
                           <button
                             type="button"
                             onClick={handleAddAluminiumAngleFrameRow}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-xs font-bold transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Aluminium Angle</span>
+                            <Plus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                            <span>Aluminium Angle</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => handleAddFramePipeRow()}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800 text-xs font-bold transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Square Pipe</span>
+                            <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                            <span>Square Pipe</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => handleAddCustomFrameRow()}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 text-xs font-bold transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
                           >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Custom Item</span>
+                            <Plus className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                            <span>Custom Item</span>
                           </button>
                         </div>
                       </div>
