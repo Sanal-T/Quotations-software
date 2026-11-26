@@ -577,6 +577,66 @@ export default function Step1Designer({
     return Array.from(new Set([...STANDARD_UNITS, ...catalogUnits]));
   }, [materialsList]);
 
+  // Dynamic list of all material options for Main Material Grid (Master Materials + All Material/All Custom Dropdowns & Variants)
+  const allMaterialOptions = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+
+    const add = (opt) => {
+      if (!opt || !opt.name) return;
+      const key = `${(opt.name || '').toLowerCase().trim()}::${(opt.unit || '').toLowerCase().trim()}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(opt);
+      }
+    };
+
+    // 1. Custom Dropdown groups and options applicable to material (target_section === 'material' || 'all')
+    (customDropdownConfigs || []).forEach(config => {
+      const isMaterialTarget = !config.target_section || config.target_section === 'all' || config.target_section === 'material';
+      if (!isMaterialTarget) return;
+
+      const firstOpt = Array.isArray(config.options) && config.options.length > 0 ? config.options[0] : null;
+
+      add({
+        id: `mat_custom_grp_${config.id}`,
+        name: config.name,
+        item: config.name,
+        category: `Custom Dropdown: ${config.name}`,
+        unit: firstOpt?.unit || 'NOS',
+        default_rate: firstOpt?.rate || firstOpt?.default_rate || 0,
+        rate: firstOpt?.rate || firstOpt?.default_rate || 0,
+        is_custom_dropdown_group: true,
+        custom_dropdown_id: config.id,
+        custom_dropdown_name: config.name,
+        options: config.options
+      });
+
+      (config.options || []).forEach((opt, optIdx) => {
+        add({
+          id: `mat_custom_opt_${config.id}_${optIdx}`,
+          name: opt.name,
+          item: opt.name,
+          category: config.name,
+          unit: opt.unit || 'NOS',
+          default_rate: opt.rate !== undefined ? opt.rate : (opt.default_rate || 0),
+          rate: opt.rate !== undefined ? opt.rate : (opt.default_rate || 0),
+          specs: opt.specs,
+          is_custom_dropdown_option: true,
+          custom_dropdown_id: config.id,
+          custom_dropdown_name: config.name
+        });
+      });
+    });
+
+    // 2. Master Materials from catalog
+    (materialsList || []).forEach(m => {
+      add(m);
+    });
+
+    return list;
+  }, [customDropdownConfigs, materialsList]);
+
   // Main Material Grid updates
   const handleGridChange = (index, field, value) => {
     const updatedItems = [...currentMaterials];
@@ -584,7 +644,27 @@ export default function Step1Designer({
 
     // Material dropdown selection auto-populates unit, rate, and standard width & height specs
     if (field === 'name') {
-      if (isPowerSupplyItem(value)) {
+      const matchedOpt = allMaterialOptions.find(o => (o.name || '').trim().toLowerCase() === (value || '').trim().toLowerCase());
+      if (matchedOpt && matchedOpt.is_custom_dropdown_option) {
+        currentItem.name = matchedOpt.name;
+        currentItem.custom_dropdown_id = matchedOpt.custom_dropdown_id;
+        currentItem.custom_dropdown_name = matchedOpt.custom_dropdown_name;
+        if (matchedOpt.specs) currentItem.description = matchedOpt.specs;
+        if (matchedOpt.unit) currentItem.unit = matchedOpt.unit;
+        if (matchedOpt.default_rate > 0 || matchedOpt.rate > 0) {
+          currentItem.rate = matchedOpt.default_rate || matchedOpt.rate;
+        }
+      } else if (matchedOpt && matchedOpt.is_custom_dropdown_group) {
+        currentItem.name = matchedOpt.name;
+        currentItem.custom_dropdown_id = matchedOpt.custom_dropdown_id;
+        currentItem.custom_dropdown_name = matchedOpt.custom_dropdown_name;
+        const first = Array.isArray(matchedOpt.options) && matchedOpt.options.length > 0 ? matchedOpt.options[0] : null;
+        if (first) {
+          if (first.specs) currentItem.description = first.specs;
+          if (first.unit) currentItem.unit = first.unit;
+          if (first.rate > 0) currentItem.rate = first.rate;
+        }
+      } else if (isPowerSupplyItem(value)) {
         const matchedPs = matchPowerSupply(value, currentItem.description);
         if (matchedPs) {
           currentItem.name = matchedPs.name;
@@ -2096,7 +2176,7 @@ export default function Step1Designer({
                       </td>
                       <td className="p-2 align-top">
                         <SearchableSelect
-                          options={materialsList}
+                          options={allMaterialOptions}
                           value={item.name || ''}
                           onChange={(val) => handleGridChange(idx, 'name', val)}
                           onCreateCustomMaterial={(term) => handleOpenAddCustomModal(term, idx, 'material')}

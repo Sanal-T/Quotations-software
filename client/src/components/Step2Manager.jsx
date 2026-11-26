@@ -80,7 +80,7 @@ import {
   createPowerSupplyMaterialRow
 } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
-import { getFrameItemWeight, calculateFrameItemAmount, normalizeFrameItem } from '../utils/productUtils';
+import { getFrameItemWeight, calculateFrameItemAmount, normalizeFrameItem, isFrameWeightApplicable } from '../utils/productUtils';
 
 export const defaultExpenseUnits = {
   cnc: 'Sq.Ft',
@@ -344,23 +344,27 @@ export default function Step2Manager({
     if (dropdownId) {
       const found = customDropdownConfigs.find(c => String(c.id) === String(dropdownId));
       if (found) {
-        if (!cleanName) return found;
+        if (!cleanName || cleanName === (found.name || '').toLowerCase()) return found;
         const belongs = Array.isArray(found.options) && found.options.some(opt => {
           const optName = (opt.name || '').toLowerCase().trim();
           return optName && (cleanName === optName || optName.includes(cleanName) || cleanName.includes(optName));
         });
         if (belongs) return found;
+        const keywords = (found.trigger_keywords || found.name || '').toLowerCase().split(/[,;]+/).map(k => k.trim()).filter(Boolean);
+        if (keywords.some(k => k && cleanName.includes(k))) return found;
       }
     }
     if (dropdownName) {
       const found = customDropdownConfigs.find(c => (c.name || '').toLowerCase() === dropdownName.toLowerCase());
       if (found) {
-        if (!cleanName) return found;
+        if (!cleanName || cleanName === (found.name || '').toLowerCase()) return found;
         const belongs = Array.isArray(found.options) && found.options.some(opt => {
           const optName = (opt.name || '').toLowerCase().trim();
           return optName && (cleanName === optName || optName.includes(cleanName) || cleanName.includes(optName));
         });
         if (belongs) return found;
+        const keywords = (found.trigger_keywords || found.name || '').toLowerCase().split(/[,;]+/).map(k => k.trim()).filter(Boolean);
+        if (keywords.some(k => k && cleanName.includes(k))) return found;
       }
     }
 
@@ -474,7 +478,8 @@ export default function Step2Manager({
         if (newRate > 0) {
           curr.rate = newRate;
         }
-        const weight = getFrameItemWeight(curr);
+        const isWeight = isFrameWeightApplicable(curr);
+        const weight = isWeight ? getFrameItemWeight(curr) : 1;
         const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
         const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
         curr.total = Number((weight * qty * r).toFixed(2));
@@ -664,6 +669,152 @@ export default function Step2Manager({
     return partialMatch ? String(partialMatch.id) : '';
   };
 
+  // Dynamic list of all structure & frame options (MS Square Pipes, Structure Master Materials, Custom Structure Dropdowns)
+  const allStructureOptions = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+
+    const add = (opt) => {
+      if (!opt || !opt.name) return;
+      const key = `${(opt.name || '').toLowerCase().trim()}::${(opt.unit || '').toLowerCase().trim()}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(opt);
+      }
+    };
+
+    // 1. Custom Dropdown groups and options applicable to structure (target_section === 'structure' || 'all')
+    (customDropdownConfigs || []).forEach(config => {
+      const isStructureTarget = !config.target_section || config.target_section === 'all' || config.target_section === 'structure';
+      if (!isStructureTarget) return;
+
+      const firstOpt = Array.isArray(config.options) && config.options.length > 0 ? config.options[0] : null;
+
+      // Add the dropdown group itself as a selectable master entry
+      add({
+        id: `custom_grp_${config.id}`,
+        name: config.name,
+        item: config.name,
+        category: `Custom Dropdown: ${config.name}`,
+        unit: firstOpt?.unit || 'NOS',
+        default_rate: firstOpt?.rate || firstOpt?.default_rate || 0,
+        rate: firstOpt?.rate || firstOpt?.default_rate || 0,
+        is_custom_dropdown_group: true,
+        custom_dropdown_id: config.id,
+        custom_dropdown_name: config.name,
+        options: config.options
+      });
+
+      // Add each individual option inside this dropdown
+      (config.options || []).forEach((opt, optIdx) => {
+        add({
+          id: `custom_opt_${config.id}_${optIdx}`,
+          name: opt.name,
+          item: opt.name,
+          category: config.name,
+          unit: opt.unit || 'NOS',
+          default_rate: opt.rate !== undefined ? opt.rate : (opt.default_rate || 0),
+          rate: opt.rate !== undefined ? opt.rate : (opt.default_rate || 0),
+          specs: opt.specs,
+          gauge: opt.group || '',
+          kg: opt.qty,
+          is_custom_dropdown_option: true,
+          custom_dropdown_id: config.id,
+          custom_dropdown_name: config.name
+        });
+      });
+    });
+
+    // 2. All Square Pipes and Structure Materials (from structureMaterialsList / squirePipeOptions)
+    squirePipeOptions.forEach(p => {
+      add(p);
+    });
+
+    // 3. Master Materials from catalog with category 'Structure' or 'Frame'
+    (materialsList || []).forEach(m => {
+      const cat = (m.category || '').toLowerCase();
+      if (cat.includes('structure') || cat.includes('frame')) {
+        add({
+          id: `mat_${m.id}`,
+          name: m.name,
+          item: m.name,
+          category: 'Structure Master',
+          unit: m.unit || 'NOS',
+          default_rate: m.default_rate !== undefined ? m.default_rate : (m.rate || 0),
+          rate: m.default_rate !== undefined ? m.default_rate : (m.rate || 0)
+        });
+      }
+    });
+
+    return list;
+  }, [customDropdownConfigs, squirePipeOptions, materialsList]);
+
+  // Dynamic list of all material options for Main Material Grid (Master Materials + All Material/All Custom Dropdowns & Variants)
+  const allMaterialOptions = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+
+    const add = (opt) => {
+      if (!opt || !opt.name) return;
+      const key = `${(opt.name || '').toLowerCase().trim()}::${(opt.unit || '').toLowerCase().trim()}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(opt);
+      }
+    };
+
+    // 1. Custom Dropdown groups and options applicable to material (target_section === 'material' || 'all')
+    (customDropdownConfigs || []).forEach(config => {
+      const isMaterialTarget = !config.target_section || config.target_section === 'all' || config.target_section === 'material';
+      if (!isMaterialTarget) return;
+
+      const firstOpt = Array.isArray(config.options) && config.options.length > 0 ? config.options[0] : null;
+
+      add({
+        id: `mat_custom_grp_${config.id}`,
+        name: config.name,
+        item: config.name,
+        category: `Custom Dropdown: ${config.name}`,
+        unit: firstOpt?.unit || 'NOS',
+        default_rate: firstOpt?.rate || firstOpt?.default_rate || 0,
+        rate: firstOpt?.rate || firstOpt?.default_rate || 0,
+        is_custom_dropdown_group: true,
+        custom_dropdown_id: config.id,
+        custom_dropdown_name: config.name,
+        options: config.options
+      });
+
+      (config.options || []).forEach((opt, optIdx) => {
+        add({
+          id: `mat_custom_opt_${config.id}_${optIdx}`,
+          name: opt.name,
+          item: opt.name,
+          category: config.name,
+          unit: opt.unit || 'NOS',
+          default_rate: opt.rate !== undefined ? opt.rate : (opt.default_rate || 0),
+          rate: opt.rate !== undefined ? opt.rate : (opt.default_rate || 0),
+          specs: opt.specs,
+          is_custom_dropdown_option: true,
+          custom_dropdown_id: config.id,
+          custom_dropdown_name: config.name
+        });
+      });
+    });
+
+    // 2. Master Materials from catalog
+    (materialsList || []).forEach(m => {
+      add(m);
+    });
+
+    return list;
+  }, [customDropdownConfigs, materialsList]);
+
+  const structureDropdownConfigs = useMemo(() => {
+    return (customDropdownConfigs || []).filter(c => 
+      !c.target_section || c.target_section === 'all' || c.target_section === 'structure'
+    );
+  }, [customDropdownConfigs]);
+
   const isFrameIncluded = currentProduct.include_frame !== undefined
     ? Boolean(currentProduct.include_frame)
     : (quoteData.include_frame !== undefined ? Boolean(quoteData.include_frame) : false);
@@ -684,7 +835,27 @@ export default function Step2Manager({
         currentItem.custom_dropdown_name = null;
       }
 
-      if (isPowerSupplyItem(value)) {
+      const matchedOpt = allMaterialOptions.find(o => (o.name || '').trim().toLowerCase() === (value || '').trim().toLowerCase());
+      if (matchedOpt && matchedOpt.is_custom_dropdown_option) {
+        currentItem.name = matchedOpt.name;
+        currentItem.custom_dropdown_id = matchedOpt.custom_dropdown_id;
+        currentItem.custom_dropdown_name = matchedOpt.custom_dropdown_name;
+        if (matchedOpt.specs) currentItem.description = matchedOpt.specs;
+        if (matchedOpt.unit) currentItem.unit = matchedOpt.unit;
+        if (matchedOpt.default_rate > 0 || matchedOpt.rate > 0) {
+          currentItem.rate = matchedOpt.default_rate || matchedOpt.rate;
+        }
+      } else if (matchedOpt && matchedOpt.is_custom_dropdown_group) {
+        currentItem.name = matchedOpt.name;
+        currentItem.custom_dropdown_id = matchedOpt.custom_dropdown_id;
+        currentItem.custom_dropdown_name = matchedOpt.custom_dropdown_name;
+        const first = Array.isArray(matchedOpt.options) && matchedOpt.options.length > 0 ? matchedOpt.options[0] : null;
+        if (first) {
+          if (first.specs) currentItem.description = first.specs;
+          if (first.unit) currentItem.unit = first.unit;
+          if (first.rate > 0) currentItem.rate = first.rate;
+        }
+      } else if (isPowerSupplyItem(value)) {
         const matchedPs = matchPowerSupply(value, currentItem.description);
         if (matchedPs) {
           currentItem.name = matchedPs.name;
@@ -1431,19 +1602,58 @@ export default function Step2Manager({
     const currentItem = { ...updated[index], [field]: value };
 
     if (field === 'name') {
-      const matched = squirePipeOptions.find(p => 
-        (p.name && p.name.toLowerCase() === value.toLowerCase()) || 
-        (p.item && p.item.toLowerCase() === value.toLowerCase())
+      const cleanVal = (value || '').trim().toLowerCase();
+      // 1. Check if matches any item in allStructureOptions
+      const matched = allStructureOptions.find(p => 
+        (p.name && p.name.trim().toLowerCase() === cleanVal) || 
+        (p.item && p.item.trim().toLowerCase() === cleanVal)
       );
-      if (matched) {
+
+      // 2. Check if matches a Custom Dropdown config directly
+      const matchedDropdown = matchCustomDropdown(value, 'structure');
+
+      if (matched && matched.is_custom_dropdown_option) {
+        currentItem.name = matched.name;
+        currentItem.custom_dropdown_id = matched.custom_dropdown_id;
+        currentItem.custom_dropdown_name = matched.custom_dropdown_name;
+        currentItem.description = matched.specs || matched.gauge || currentItem.description || '';
+        currentItem.gauge = matched.gauge || '-';
+        currentItem.unit = matched.unit || 'NOS';
+        if (matched.kg !== undefined && matched.kg !== null && matched.kg !== '') {
+          currentItem.kg = matched.kg;
+        }
+        if (matched.default_rate > 0 || matched.rate > 0) {
+          currentItem.rate = matched.default_rate || matched.rate;
+        }
+      } else if (matched && matched.is_custom_dropdown_group) {
+        currentItem.name = matched.name;
+        currentItem.custom_dropdown_id = matched.custom_dropdown_id;
+        currentItem.custom_dropdown_name = matched.custom_dropdown_name;
+        const firstOpt = Array.isArray(matched.options) && matched.options.length > 0 ? matched.options[0] : null;
+        if (firstOpt) {
+          currentItem.name = firstOpt.name;
+          currentItem.description = firstOpt.specs || firstOpt.group || '';
+          currentItem.unit = firstOpt.unit || matched.unit || 'NOS';
+          if (firstOpt.rate > 0) currentItem.rate = firstOpt.rate;
+          if (firstOpt.qty) currentItem.kg = firstOpt.qty;
+        }
+      } else if (matchedDropdown) {
+        currentItem.name = value;
+        currentItem.custom_dropdown_id = matchedDropdown.id;
+        currentItem.custom_dropdown_name = matchedDropdown.name;
+        const firstOpt = Array.isArray(matchedDropdown.options) && matchedDropdown.options.length > 0 ? matchedDropdown.options[0] : null;
+        if (firstOpt && (!currentItem.rate || currentItem.rate === 0)) {
+          currentItem.description = firstOpt.specs || firstOpt.group || '';
+          currentItem.unit = firstOpt.unit || 'NOS';
+          currentItem.rate = firstOpt.rate || 0;
+          if (firstOpt.qty) currentItem.kg = firstOpt.qty;
+        }
+      } else if (matched) {
         currentItem.name = matched.name || matched.item || value;
         currentItem.gauge = matched.gauge || currentItem.gauge || '';
         currentItem.kg = matched.kg !== undefined ? matched.kg : currentItem.kg;
-        currentItem.description = `${matched.gauge || ''} (${matched.kg ? `${matched.kg} KG` : ''})`.trim();
-        currentItem.unit = 'Kg';
-        if (!currentItem.sqft || parseFloat(currentItem.sqft) <= 0) {
-          currentItem.sqft = 1;
-        }
+        currentItem.description = `${matched.gauge || ''} (${matched.kg ? `${matched.kg} KG` : ''})`.trim() || currentItem.description;
+        currentItem.unit = matched.unit || 'Kg';
         const newRate = (matched.default_rate !== undefined && matched.default_rate > 0)
           ? matched.default_rate
           : ((matched.rate !== undefined && matched.rate > 0) ? matched.rate : 0);
@@ -1452,6 +1662,10 @@ export default function Step2Manager({
         }
       } else {
         currentItem.name = value;
+      }
+
+      if (!currentItem.sqft || parseFloat(currentItem.sqft) <= 0) {
+        currentItem.sqft = 1;
       }
     }
 
@@ -1465,13 +1679,68 @@ export default function Step2Manager({
       }
     }
 
-    const weight = getFrameItemWeight(currentItem);
+    const isWeight = isFrameWeightApplicable(currentItem);
+    const weight = isWeight ? getFrameItemWeight(currentItem) : 1;
     const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     const rate = (currentItem.rate !== '' && currentItem.rate !== undefined && currentItem.rate !== null) ? (parseFloat(currentItem.rate) || 0) : 0;
     currentItem.total = Number((weight * qty * rate).toFixed(2));
     currentItem.amount = currentItem.total;
     updated[index] = currentItem;
     updateQuoteData({ frame_items: updated });
+  };
+
+  const handleAddAluminiumSectionFrameRow = () => {
+    const config = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('aluminium section') || kw.includes('aluminum section') || kw.includes('alu section');
+    });
+    const firstOpt = config?.options?.[0];
+    const newItem = {
+      id: Date.now(),
+      name: firstOpt?.name || 'Aluminium Section 40 mm X 25 mm 0.9 Kg',
+      description: firstOpt?.specs || '40 mm X 25 mm 0.9 Kg',
+      gauge: '-',
+      kg: firstOpt?.qty || '',
+      unit: firstOpt?.unit || 'NOS',
+      sqft: 1,
+      rate: firstOpt?.rate || 435,
+      total: firstOpt?.rate || 435,
+      amount: firstOpt?.rate || 435,
+      custom_dropdown_id: config?.id || null,
+      custom_dropdown_name: config?.name || 'Aluminium Section'
+    };
+    updateQuoteData({
+      include_frame: true,
+      frame_items: [...currentFrameItems, newItem]
+    });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', false);
+  };
+
+  const handleAddAluminiumAngleFrameRow = () => {
+    const config = (customDropdownConfigs || []).find(c => {
+      const kw = (c.trigger_keywords || c.name || '').toLowerCase();
+      return kw.includes('aluminium angle') || kw.includes('aluminum angle') || kw.includes('alu angle');
+    });
+    const firstOpt = config?.options?.[0];
+    const newItem = {
+      id: Date.now(),
+      name: firstOpt?.name || 'Aluminium Angle 25 mm X 25 mm',
+      description: firstOpt?.specs || '25 mm X 25 mm',
+      gauge: '-',
+      kg: firstOpt?.qty || '',
+      unit: firstOpt?.unit || 'NOS',
+      sqft: 1,
+      rate: firstOpt?.rate || 440,
+      total: firstOpt?.rate || 440,
+      amount: firstOpt?.rate || 440,
+      custom_dropdown_id: config?.id || null,
+      custom_dropdown_name: config?.name || 'Aluminium Angle'
+    };
+    updateQuoteData({
+      include_frame: true,
+      frame_items: [...currentFrameItems, newItem]
+    });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', false);
   };
 
   const handleAddFramePipeRow = (pipeOption) => {
@@ -2400,7 +2669,7 @@ export default function Step2Manager({
                       </td>
                       <td className="p-2 align-top">
                         <SearchableSelect
-                          options={materialsList}
+                          options={allMaterialOptions}
                           value={item.name || ''}
                           onChange={(val) => handleMaterialChange(idx, 'name', val)}
                           placeholder="Select Material"
@@ -2788,20 +3057,50 @@ export default function Step2Manager({
             </button>
 
             {isFrameIncluded && (
-              <>
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-2.5 py-1 rounded-full border border-indigo-500/20">
                   Structure Subtotal: ₹{(currentProduct.frame_total || 0).toLocaleString()}
                 </span>
 
                 <button
                   type="button"
+                  onClick={handleAddAluminiumSectionFrameRow}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+                  title="Quick add Aluminium Section structure material"
+                >
+                  <Plus className="w-3.5 h-3.5 text-cyan-500" />
+                  <span>Aluminium Section</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleAddAluminiumAngleFrameRow}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+                  title="Quick add Aluminium Angle structure material"
+                >
+                  <Plus className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Aluminium Angle</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleAddFramePipeRow()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+                  title="Quick add MS Square Pipe profile"
+                >
+                  <Plus className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Square Pipe</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleAddCustomFrameRow()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-md shadow-indigo-600/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white text-xs font-extrabold shadow-md shadow-indigo-600/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add Item</span>
                 </button>
-              </>
+              </div>
             )}
           </div>
         </div>
@@ -2828,7 +3127,7 @@ export default function Step2Manager({
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="p-3 w-12 text-center">SL</th>
-                  <th className="p-3 min-w-[300px]">Squire Pipe / Structure Profile</th>
+                  <th className="p-3 min-w-[300px]">Structure Profile / Material</th>
                   <th className="p-3 min-w-[180px]">Size / Gauge & Weight Specs</th>
                   <th className="p-3 w-28 text-center">Quantity</th>
                   <th className="p-3 w-28 text-center">Unit</th>
@@ -2851,17 +3150,17 @@ export default function Step2Manager({
                         {idx + 1}
                       </td>
 
-                      {/* SQUIRE PIPE DROPDOWN / SEARCHABLE SELECT */}
+                      {/* STRUCTURE PROFILE DROPDOWN / SEARCHABLE SELECT */}
                       <td className="p-2">
                         <SearchableSelect
-                          options={squirePipeOptions}
+                          options={allStructureOptions}
                           value={item.name}
                           onChange={(val) => handleFrameChange(idx, 'name', val)}
-                          placeholder="Select Squire Pipe (e.g. 1.5&quot; 16g)"
+                          placeholder="Select Structure Profile (e.g. Aluminium Section, Square Pipe)"
                           className="w-full text-xs font-bold"
                         />
 
-                        {/* Custom Dropdown / Squire Pipe Profile Selector */}
+                        {/* Custom Dropdown / Structure Profile Selector */}
                         {(() => {
                           const matchedCustomDropdown = matchCustomDropdown(item, 'structure');
                           if (matchedCustomDropdown) {
@@ -2874,11 +3173,40 @@ export default function Step2Manager({
                                 value={findSelectedSquirePipe(item.name, item.description)}
                                 onChange={(e) => {
                                   const val = e.target.value;
+                                  if (val.startsWith('custom_dropdown_')) {
+                                    const dropId = val.replace('custom_dropdown_', '');
+                                    const drop = (customDropdownConfigs || []).find(c => String(c.id) === String(dropId));
+                                    if (drop) {
+                                      const firstOpt = drop.options?.[0];
+                                      const updated = [...currentFrameItems];
+                                      const curr = { ...updated[idx] };
+                                      curr.name = firstOpt?.name || drop.name;
+                                      curr.custom_dropdown_id = drop.id;
+                                      curr.custom_dropdown_name = drop.name;
+                                      curr.description = firstOpt?.specs || firstOpt?.group || '';
+                                      curr.unit = firstOpt?.unit || 'NOS';
+                                      curr.rate = firstOpt?.rate || 0;
+                                      curr.kg = firstOpt?.qty || '';
+                                      if (!curr.sqft || parseFloat(curr.sqft) <= 0) curr.sqft = 1;
+                                      const isWeight = isFrameWeightApplicable(curr);
+                                      const weight = isWeight ? getFrameItemWeight(curr) : 1;
+                                      const qty = parseFloat(curr.sqft) || 1;
+                                      const r = parseFloat(curr.rate) || 0;
+                                      curr.total = Number((weight * qty * r).toFixed(2));
+                                      curr.amount = curr.total;
+                                      updated[idx] = curr;
+                                      updateQuoteData({ frame_items: updated });
+                                      return;
+                                    }
+                                  }
+
                                   const opt = squirePipeOptions.find(p => String(p.id) === String(val));
                                   if (opt) {
                                     const updated = [...currentFrameItems];
                                     const curr = { ...updated[idx] };
                                     curr.name = opt.name;
+                                    curr.custom_dropdown_id = null;
+                                    curr.custom_dropdown_name = null;
                                     curr.description = `${opt.gauge || ''} (${opt.kg ? `${opt.kg} KG` : ''})`.trim();
                                     curr.gauge = opt.gauge || '';
                                     curr.kg = opt.kg;
@@ -2892,7 +3220,8 @@ export default function Step2Manager({
                                     if (newRate > 0) {
                                       curr.rate = newRate;
                                     }
-                                    const weight = getFrameItemWeight(curr);
+                                    const isWeight = isFrameWeightApplicable(curr);
+                                    const weight = isWeight ? getFrameItemWeight(curr) : 1;
                                     const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
                                     const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
                                     curr.total = Number((weight * qty * r).toFixed(2));
@@ -2902,9 +3231,18 @@ export default function Step2Manager({
                                   }
                                 }}
                                 className="w-full text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded px-1.5 py-0.5 text-indigo-700 dark:text-indigo-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-                                title="Select Squire Pipe Profile & Gauge"
+                                title="Select Structure Profile & Gauge"
                               >
                                 <option value="">-- Select Profile & Gauge --</option>
+                                {structureDropdownConfigs.length > 0 && (
+                                  <optgroup label="Custom Structure Dropdowns">
+                                    {structureDropdownConfigs.map(c => (
+                                      <option key={`cd_${c.id}`} value={`custom_dropdown_${c.id}`}>
+                                        {c.name} ({c.options?.length || 0} variants)
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
                                 {Object.entries(squirePipeGroups).map(([groupName, groupItems]) => (
                                   <optgroup key={groupName} label={groupName}>
                                     {groupItems.map(p => (
@@ -2943,9 +3281,10 @@ export default function Step2Manager({
                           className="w-20 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold outline-none focus:border-indigo-500 shadow-xs"
                         />
                         {(() => {
-                          const w = getFrameItemWeight(item);
+                          const isWeight = isFrameWeightApplicable(item);
+                          const w = isWeight ? getFrameItemWeight(item) : 1;
                           const q = parseFloat(item.sqft) || 0;
-                          if (w > 1 && q > 0) {
+                          if (isWeight && w > 1 && q > 0) {
                             const totWt = Number((w * q).toFixed(2));
                             return (
                               <span
@@ -2994,10 +3333,11 @@ export default function Step2Manager({
                       <td className="p-3 text-right font-mono font-extrabold text-slate-900 dark:text-white text-sm">
                         <div>₹{(parseFloat(item.total) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                         {(() => {
-                          const w = getFrameItemWeight(item);
+                          const isWeight = isFrameWeightApplicable(item);
+                          const w = isWeight ? getFrameItemWeight(item) : 1;
                           const q = parseFloat(item.sqft) || 0;
                           const r = parseFloat(item.rate) || 0;
-                          if (w > 1 && q > 0 && r > 0) {
+                          if (isWeight && w > 1 && q > 0 && r > 0) {
                             return (
                               <span className="block text-[9.5px] font-normal text-slate-400 dark:text-slate-500" title={`Equation: ${w} KG × ${q} × ₹${r}`}>
                                 {w} kg × {q} × ₹{r}

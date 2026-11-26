@@ -135,12 +135,22 @@ export function getFrameItemWeight(item) {
 }
 
 /**
+ * Determines whether a frame item's rate is per weight (Kg) or per count/length (NOS, MTR, SQFT, etc.)
+ */
+export function isFrameWeightApplicable(item) {
+  if (!item || typeof item !== 'object') return false;
+  const unit = String(item.unit || '').trim().toLowerCase();
+  return unit === 'kg' || unit === 'kgs' || unit === 'kilogram' || unit === 'kilograms';
+}
+
+/**
  * Calculates the total amount for a frame structure item:
- * Equation: (weight provided in spec) * Quantity * Rate
+ * Equation: (weight provided in spec, if unit is Kg) * Quantity * Rate
  */
 export function calculateFrameItemAmount(item) {
   if (!item || typeof item !== 'object') return 0;
-  const weight = getFrameItemWeight(item);
+  const isWeight = isFrameWeightApplicable(item);
+  const weight = isWeight ? getFrameItemWeight(item) : 1;
   const qty = parseFloat(item.sqft !== undefined ? item.sqft : (item.qty !== undefined ? item.qty : 1)) || 0;
   const rate = parseFloat(item.rate) || 0;
   return Number((weight * qty * rate).toFixed(2));
@@ -152,7 +162,8 @@ export function calculateFrameItemAmount(item) {
 export function normalizeFrameItem(item) {
   if (!item || typeof item !== 'object') return item;
   const copy = { ...item };
-  const weight = getFrameItemWeight(copy);
+  const isWeight = isFrameWeightApplicable(copy);
+  const weight = isWeight ? getFrameItemWeight(copy) : 1;
   if (weight > 1 && (copy.kg === undefined || copy.kg === null || copy.kg === '')) {
     copy.kg = weight;
   }
@@ -162,10 +173,10 @@ export function normalizeFrameItem(item) {
   const total = parseFloat(copy.total !== undefined ? copy.total : copy.amount) || 0;
 
   // If old data had weight populated as quantity (i.e. rawQty == weight):
-  if (weight > 1 && rawQty === weight && rate > 0 && Math.abs(total - (weight * rate)) < 0.05) {
+  if (isWeight && weight > 1 && rawQty === weight && rate > 0 && Math.abs(total - (weight * rate)) < 0.05) {
     copy.sqft = 1;
     copy.qty = 1;
-  } else if (weight > 1 && rate > 0 && rawQty > weight && Math.abs(total - (rawQty * rate)) < 0.05 && Math.abs((rawQty / weight) - Math.round(rawQty / weight)) < 0.01) {
+  } else if (isWeight && weight > 1 && rate > 0 && rawQty > weight && Math.abs(total - (rawQty * rate)) < 0.05 && Math.abs((rawQty / weight) - Math.round(rawQty / weight)) < 0.01) {
     const inferredCount = Math.round(rawQty / weight);
     copy.sqft = inferredCount;
     copy.qty = inferredCount;
