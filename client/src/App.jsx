@@ -923,6 +923,7 @@ function MainAppContent() {
       setSaving(true);
       await axios.post('/api/quotes', {
         ...quoteData,
+        saved_to_vault: 1,
         currentUser
       });
       try {

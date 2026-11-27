@@ -559,8 +559,12 @@ router.post('/create-draft', (req, res) => {
 
 // GET /api/quotes or /api/saved-quotes - List all quotations with full details & category ref numbers
 router.get('/', (req, res) => {
+  const isVault = req.baseUrl && req.baseUrl.includes('saved-quotes');
+  const query = isVault
+    ? `SELECT * FROM quotations WHERE saved_to_vault = 1 ORDER BY updated_at DESC, id DESC`
+    : `SELECT * FROM quotations ORDER BY updated_at DESC, id DESC`;
   db.all(
-    `SELECT * FROM quotations ORDER BY updated_at DESC, id DESC`,
+    query,
     [],
     (err, rows) => {
       if (err) {
@@ -778,6 +782,7 @@ router.post('/', (req, res) => {
           quotation_line_items = ?,
           options = ?,
           active_option_index = ?,
+          saved_to_vault = CASE WHEN ? = 1 THEN 1 ELSE saved_to_vault END,
           approval_status = COALESCE(?, approval_status),
           approved_by = COALESCE(?, approved_by),
           approved_at = COALESCE(?, approved_at),
@@ -842,6 +847,7 @@ router.post('/', (req, res) => {
         quotationLineItemsJson,
         optionsJson,
         active_option_index,
+        req.body.saved_to_vault ? 1 : 0,
         finalApprovalStatus,
         finalApprovedBy,
         finalApprovedAt,
@@ -899,8 +905,8 @@ router.post('/', (req, res) => {
           expenses, expenses_total, subtotal, profit_percent, profit_amount,
           pre_tax_total, tax_percent, tax_amount, frame_items, frame_total, grand_total, rounded_total,
           terms_conditions, status, category, category_ref_no, quotation_line_items,
-          options, active_option_index, approval_status, approved_by, approved_at, approval_notes, ms_rate_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          options, active_option_index, approval_status, approved_by, approved_at, approval_notes, ms_rate_mode, saved_to_vault
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `;
 
       db.run(insertQuery, [
@@ -943,7 +949,8 @@ router.post('/', (req, res) => {
         approved_by,
         approved_at,
         approval_notes,
-        ms_rate_mode
+        ms_rate_mode,
+        req.body.saved_to_vault ? 1 : 0
       ], function(iErr) {
         if (iErr) {
           console.error('Error inserting quotation:', iErr);
