@@ -1109,6 +1109,37 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                             )}
                           </div>
                         </div>
+                      ) : costStat ? (
+                        <div className="p-3 bg-slate-50/70 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700/80">
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                              <Calculator className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                              Avg Cost of Production
+                            </span>
+                            <span className="px-2 py-0.5 text-[10px] font-bold font-mono bg-slate-200/70 dark:bg-slate-800 text-slate-500 dark:text-slate-400 rounded-md">
+                              0 quotes
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                            Not used in any quotations yet — average cost unavailable.
+                          </p>
+                        </div>
+                      ) : costStat ? (
+                        <div className="p-3 bg-slate-50/70 dark:bg-slate-900/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-700/80 text-center space-y-0.5">
+                          <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            No quotations created with this preset yet
+                          </div>
+                          <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                            Average cost of production will appear once used in a quotation
+                          </div>
+                        </div>
+                      ) : costStat && !costStat.has_historical_data ? (
+                        <div className="p-3 bg-slate-50/70 dark:bg-slate-900/50 rounded-xl border border-dashed border-slate-200 dark:border-slate-700/80 flex items-center justify-center gap-2 text-center">
+                          <Calculator className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                            Not used in any quotations yet — average cost unavailable
+                          </span>
+                        </div>
                       ) : (
                         <div className="p-2.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 text-[10px] text-slate-400 text-center animate-pulse">
                           Calculating cost analytics...
