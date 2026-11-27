@@ -1058,20 +1058,16 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                   {/* Production Cost Card Section */}
                   {showCostOption && (
                     <div className="pt-1">
-                      {costStat ? (
+                      {costStat && costStat.has_historical_data ? (
                         <div className="p-3 bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-700/80 rounded-xl transition-all hover:border-slate-300 dark:hover:border-slate-600">
                           <div className="flex items-center justify-between gap-1 mb-1.5">
                             <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                               <Calculator className="w-3.5 h-3.5 text-amber-500" />
-                              {costStat.has_historical_data ? 'Avg Cost of Production' : 'Est. Baseline Cost'}
+                              Avg Cost of Production
                             </span>
-                            {costStat.has_historical_data ? (
-                              <span className="px-2 py-0.5 text-[10px] font-bold font-mono bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded-md border border-amber-500/20">
-                                {costStat.quote_count} {costStat.quote_count === 1 ? 'quote' : 'quotes'}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-slate-400 font-medium">Template baseline</span>
-                            )}
+                            <span className="px-2 py-0.5 text-[10px] font-bold font-mono bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded-md border border-amber-500/20">
+                              {costStat.quote_count} {costStat.quote_count === 1 ? 'quote' : 'quotes'}
+                            </span>
                           </div>
 
                           <div className="flex items-baseline justify-between gap-2">
@@ -1080,7 +1076,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                                 ₹{costStat.avg_cost.toLocaleString('en-IN')}
                               </span>
                               <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                                {costStat.has_historical_data ? '/ unit' : 'est.'}
+                                / unit
                               </span>
                             </div>
 
