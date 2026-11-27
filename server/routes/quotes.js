@@ -1294,7 +1294,7 @@ router.get('/:id/history', (req, res) => {
 router.delete('/:id', (req, res) => {
   const { id } = req.params;
 
-  db.get("SELECT is_locked, locked_by, quote_id FROM quotations WHERE id = ? OR quote_id = ?", [id, id], (chkErr, row) => {
+  db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [id, id], (chkErr, row) => {
     if (chkErr) {
       console.error('Error checking lock status before delete:', chkErr);
       return res.status(500).json({ error: chkErr.message });
@@ -1312,7 +1312,47 @@ router.delete('/:id', (req, res) => {
       }
       // Also cleanup saved_quotations table if present
       db.run("DELETE FROM saved_quotations WHERE id = ? OR quote_number = ?", [id, id], () => {});
-      res.json({ success: true, message: `Quotation ${id} deleted successfully.` });
+      res.json({
+        success: true,
+        message: `Quotation ${id} deleted successfully.`,
+        deletedQuote: row || null
+      });
+    });
+  });
+});
+
+// POST /api/quotes/restore - Restore a previously deleted quotation (for Undo)
+router.post('/restore', (req, res) => {
+  const { quote } = req.body;
+  if (!quote || typeof quote !== 'object') {
+    return res.status(400).json({ error: 'Missing quotation data to restore.' });
+  }
+
+  db.all("PRAGMA table_info(quotations)", (err, columns) => {
+    if (err || !columns) {
+      return res.status(500).json({ error: 'Failed to inspect quotations schema.' });
+    }
+    const validCols = new Set(columns.map(c => c.name));
+    const entries = Object.entries(quote).filter(([k, v]) => validCols.has(k) && v !== undefined);
+    if (entries.length === 0) {
+      return res.status(400).json({ error: 'No valid quotation columns provided.' });
+    }
+
+    const colNames = entries.map(([k]) => k);
+    const placeholders = entries.map(() => '?').join(', ');
+    const values = entries.map(([, v]) => v);
+
+    const sql = `INSERT OR REPLACE INTO quotations (${colNames.join(', ')}) VALUES (${placeholders})`;
+    db.run(sql, values, function(insertErr) {
+      if (insertErr) {
+        console.error('Error restoring quotation:', insertErr);
+        return res.status(500).json({ error: insertErr.message });
+      }
+      res.json({
+        success: true,
+        message: `Quotation #${quote.quote_id || quote.id} restored successfully.`,
+        id: quote.id || this.lastID
+      });
     });
   });
 });

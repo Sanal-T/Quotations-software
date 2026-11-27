@@ -29,6 +29,7 @@ export default function DashboardPage({
   onLoadQuote,
   onCloneQuote,
   onNewQuote,
+  onUpdateUndoState = null,
   canUndo = false,
   canRedo = false,
   undo,
@@ -44,6 +45,57 @@ export default function DashboardPage({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [undoPast, setUndoPast] = useState([]);
+  const [undoFuture, setUndoFuture] = useState([]);
+
+  const handleUndoDelete = async () => {
+    if (undoPast.length === 0) return;
+    const action = undoPast[undoPast.length - 1];
+    try {
+      await axios.post('/api/quotes/restore', { quote: action.quote });
+      setUndoPast(prev => prev.slice(0, -1));
+      setUndoFuture(prev => [action, ...prev]);
+      await fetchQuotes(true);
+    } catch (err) {
+      console.error('Undo delete quote error:', err);
+      await alert({
+        title: 'Error Restoring Quotation',
+        message: 'Failed to restore the deleted quotation. Please try again.',
+        type: 'danger'
+      });
+    }
+  };
+
+  const handleRedoDelete = async () => {
+    if (undoFuture.length === 0) return;
+    const action = undoFuture[0];
+    try {
+      await axios.delete(`/api/quotes/${action.quote.id || action.quote.quote_id}`);
+      setUndoFuture(prev => prev.slice(1));
+      setUndoPast(prev => [...prev, action]);
+      await fetchQuotes(true);
+    } catch (err) {
+      console.error('Redo delete quote error:', err);
+      await alert({
+        title: 'Error Deleting Quotation',
+        message: 'Failed to re-delete quotation. Please try again.',
+        type: 'danger'
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (onUpdateUndoState) {
+      onUpdateUndoState({
+        canUndo: undoPast.length > 0,
+        canRedo: undoFuture.length > 0,
+        undo: handleUndoDelete,
+        redo: handleRedoDelete,
+        undoCount: undoPast.length,
+        redoCount: undoFuture.length
+      });
+    }
+  }, [undoPast, undoFuture]);
 
   const fetchQuotes = async (isSilent = false) => {
     try {
@@ -82,7 +134,11 @@ export default function DashboardPage({
 
   const handleDeleteQuote = async (id) => {
     try {
-      await axios.delete(`/api/quotes/${id}`);
+      const res = await axios.delete(`/api/quotes/${id}`);
+      if (res.data?.deletedQuote) {
+        setUndoPast(prev => [...prev, { type: 'delete', quote: res.data.deletedQuote }]);
+        setUndoFuture([]);
+      }
       setDeleteConfirmId(null);
       fetchQuotes();
     } catch (err) {

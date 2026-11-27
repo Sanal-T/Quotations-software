@@ -35,6 +35,7 @@ export default function SavedQuotesPage({
   onLockQuote,
   onUnlockQuote,
   onOpenHistory,
+  onUpdateUndoState = null,
   canUndo = false,
   canRedo = false,
   undo,
@@ -50,6 +51,59 @@ export default function SavedQuotesPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [deleteSuccessMsg, setDeleteSuccessMsg] = useState('');
+  const [undoPast, setUndoPast] = useState([]);
+  const [undoFuture, setUndoFuture] = useState([]);
+
+  const handleUndoDelete = async () => {
+    if (undoPast.length === 0) return;
+    const action = undoPast[undoPast.length - 1];
+    try {
+      await axios.post('/api/quotes/restore', { quote: action.quote });
+      setUndoPast(prev => prev.slice(0, -1));
+      setUndoFuture(prev => [action, ...prev]);
+      await fetchSavedQuotes(true);
+      setDeleteSuccessMsg(`Quotation "${action.quote.quote_id || action.quote.id}" restored.`);
+      setTimeout(() => setDeleteSuccessMsg(''), 4000);
+    } catch (err) {
+      console.error('Undo delete saved quote error:', err);
+      await alert({
+        title: 'Error Restoring Quotation',
+        message: 'Failed to restore the deleted quotation.',
+        type: 'danger'
+      });
+    }
+  };
+
+  const handleRedoDelete = async () => {
+    if (undoFuture.length === 0) return;
+    const action = undoFuture[0];
+    try {
+      await axios.delete(`/api/saved-quotes/${action.quote.id || action.quote.quote_id}`);
+      setUndoFuture(prev => prev.slice(1));
+      setUndoPast(prev => [...prev, action]);
+      await fetchSavedQuotes(true);
+    } catch (err) {
+      console.error('Redo delete saved quote error:', err);
+      await alert({
+        title: 'Error Deleting Quotation',
+        message: 'Failed to re-delete quotation.',
+        type: 'danger'
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (onUpdateUndoState) {
+      onUpdateUndoState({
+        canUndo: undoPast.length > 0,
+        canRedo: undoFuture.length > 0,
+        undo: handleUndoDelete,
+        redo: handleRedoDelete,
+        undoCount: undoPast.length,
+        redoCount: undoFuture.length
+      });
+    }
+  }, [undoPast, undoFuture]);
 
   // Fetch saved quotations from backend API (with silent background live refresh)
   const fetchSavedQuotes = async (isSilent = false) => {
@@ -157,7 +211,11 @@ export default function SavedQuotesPage({
     if (!isConfirmed) return;
 
     try {
-      await axios.delete(`/api/saved-quotes/${id}`);
+      const res = await axios.delete(`/api/saved-quotes/${id}`);
+      if (res.data?.deletedQuote) {
+        setUndoPast(prev => [...prev, { type: 'delete', quote: res.data.deletedQuote }]);
+        setUndoFuture([]);
+      }
       setSavedQuotes(prev => prev.filter(q => q.id !== id));
       setDeleteSuccessMsg(`Quotation "${quoteNo}" removed from vault.`);
       setTimeout(() => setDeleteSuccessMsg(''), 4000);

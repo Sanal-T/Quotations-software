@@ -641,44 +641,84 @@ function MainAppContent() {
     redo: () => {}
   });
 
+  const [dashboardUndoState, setDashboardUndoState] = useState({
+    canUndo: false,
+    canRedo: false,
+    undo: () => {},
+    redo: () => {}
+  });
+
+  const [savedQuotesUndoState, setSavedQuotesUndoState] = useState({
+    canUndo: false,
+    canRedo: false,
+    undo: () => {},
+    redo: () => {}
+  });
+
   const isLoginPage = location.pathname === '/login';
   const isMaterialsPage = location.pathname.startsWith('/materials');
   const isPresetsPage = location.pathname.startsWith('/presets');
+  const isDashboardPage = location.pathname.startsWith('/dashboard');
+  const isSavedQuotesPage = location.pathname.startsWith('/saved-quotes');
 
   const activeCanUndo = isMaterialsPage
     ? materialsUndoState.canUndo
     : isPresetsPage
     ? presetsUndoState.canUndo
+    : isDashboardPage
+    ? dashboardUndoState.canUndo
+    : isSavedQuotesPage
+    ? savedQuotesUndoState.canUndo
     : past.length > 0;
 
   const activeCanRedo = isMaterialsPage
     ? materialsUndoState.canRedo
     : isPresetsPage
     ? presetsUndoState.canRedo
+    : isDashboardPage
+    ? dashboardUndoState.canRedo
+    : isSavedQuotesPage
+    ? savedQuotesUndoState.canRedo
     : future.length > 0;
 
   const activeUndo = isMaterialsPage
     ? materialsUndoState.undo
     : isPresetsPage
     ? presetsUndoState.undo
+    : isDashboardPage
+    ? dashboardUndoState.undo
+    : isSavedQuotesPage
+    ? savedQuotesUndoState.undo
     : undo;
 
   const activeRedo = isMaterialsPage
     ? materialsUndoState.redo
     : isPresetsPage
     ? presetsUndoState.redo
+    : isDashboardPage
+    ? dashboardUndoState.redo
+    : isSavedQuotesPage
+    ? savedQuotesUndoState.redo
     : redo;
 
   const activeUndoCount = isMaterialsPage
     ? (materialsUndoState.undoCount ?? (materialsUndoState.canUndo ? 1 : 0))
     : isPresetsPage
     ? (presetsUndoState.undoCount ?? (presetsUndoState.canUndo ? 1 : 0))
+    : isDashboardPage
+    ? (dashboardUndoState.undoCount ?? (dashboardUndoState.canUndo ? 1 : 0))
+    : isSavedQuotesPage
+    ? (savedQuotesUndoState.undoCount ?? (savedQuotesUndoState.canUndo ? 1 : 0))
     : past.length;
 
   const activeRedoCount = isMaterialsPage
     ? (materialsUndoState.redoCount ?? (materialsUndoState.canRedo ? 1 : 0))
     : isPresetsPage
     ? (presetsUndoState.redoCount ?? (presetsUndoState.canRedo ? 1 : 0))
+    : isDashboardPage
+    ? (dashboardUndoState.redoCount ?? (dashboardUndoState.canRedo ? 1 : 0))
+    : isSavedQuotesPage
+    ? (savedQuotesUndoState.redoCount ?? (savedQuotesUndoState.canRedo ? 1 : 0))
     : future.length;
 
   // Global Keyboard shortcut listener for Ctrl+Z and Ctrl+Y / Ctrl+Shift+Z
@@ -1160,6 +1200,7 @@ function MainAppContent() {
                     onNewQuote={handleNewQuote}
                     onLockQuote={handleLockQuote}
                     onUnlockQuote={handleUnlockQuote}
+                    onUpdateUndoState={setDashboardUndoState}
                     canUndo={activeCanUndo}
                     canRedo={activeCanRedo}
                     undo={activeUndo}
@@ -1300,13 +1341,14 @@ function MainAppContent() {
                     onNewQuote={handleNewQuote}
                     onLockQuote={handleLockQuote}
                     onUnlockQuote={handleUnlockQuote}
+                    onUpdateUndoState={setSavedQuotesUndoState}
                     onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
-                    canUndo={past.length > 0}
-                    canRedo={future.length > 0}
-                    undo={undo}
-                    redo={redo}
-                    undoCount={past.length}
-                    redoCount={future.length}
+                    canUndo={activeCanUndo}
+                    canRedo={activeCanRedo}
+                    undo={activeUndo}
+                    redo={activeRedo}
+                    undoCount={activeUndoCount}
+                    redoCount={activeRedoCount}
                     onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
                   />
                 )
