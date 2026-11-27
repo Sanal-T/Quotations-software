@@ -1264,7 +1264,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
               {editMode ? (
                 <input
                   type="text"
-                  value={quoteData.quote_no !== undefined ? quoteData.quote_no : (quoteData.quote_id ? quoteData.quote_id.split('-').pop() : '')}
+                  value={quoteData.quote_no !== undefined ? quoteData.quote_no : (quoteData.quote_id ? `${quoteData.quote_id.split('-').pop()}-V${quoteData.quote_version || 1}` : '')}
                   onChange={(e) => {
                     handleMetaChange('quote_no', e.target.value);
                   }}
@@ -1273,7 +1273,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                   className="px-1.5 py-0.5 font-mono text-black font-bold bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white text-[11px] text-right w-28"
                 />
               ) : (
-                <span className="font-mono text-black font-bold">{quoteData.quote_no || (quoteData.quote_id ? quoteData.quote_id.split('-').pop() : '-')}</span>
+                <span className="font-mono text-black font-bold">{quoteData.quote_no || (quoteData.quote_id ? `${quoteData.quote_id.split('-').pop()}-V${quoteData.quote_version || 1}` : '-')}</span>
               )}
             </p>
           </div>

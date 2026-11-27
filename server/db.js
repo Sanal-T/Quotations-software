@@ -350,6 +350,8 @@ db.serialize(() => {
         { name: 'products', type: 'TEXT' },
         { name: 'is_locked', type: 'INTEGER DEFAULT 0' },
         { name: 'saved_to_vault', type: 'INTEGER DEFAULT 0' },
+        { name: 'quote_version', type: 'INTEGER DEFAULT 0' },
+        { name: 'quote_no', type: 'TEXT' },
         { name: 'locked_by', type: 'TEXT' },
         { name: 'locked_at', type: 'DATETIME' },
         { name: 'lock_reason', type: 'TEXT' },

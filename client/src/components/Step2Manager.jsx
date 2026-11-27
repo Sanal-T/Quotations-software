@@ -1867,11 +1867,20 @@ export default function Step2Manager({
   // Forward Quote to Front Office
   const handleForwardToFrontOffice = async () => {
     try {
+      const nextVersion = (Number(quoteData.quote_version) || 0) + 1;
+      const baseNo = quoteData.quote_id ? String(quoteData.quote_id).split('-').pop() : '';
+      const nextQuoteNo = baseNo ? `${baseNo}-V${nextVersion}` : `V${nextVersion}`;
       const updatedQuote = {
         ...quoteData,
+        quote_version: nextVersion,
+        quote_no: nextQuoteNo,
         status: 'Forwarded to Front Office'
       };
-      updateQuoteData({ status: 'Forwarded to Front Office' });
+      updateQuoteData({
+        quote_version: nextVersion,
+        quote_no: nextQuoteNo,
+        status: 'Forwarded to Front Office'
+      });
       await axios.post('/api/quotes', {
         ...updatedQuote,
         currentUser
