@@ -18,7 +18,7 @@ process.on('uncaughtException', (err) => {
   console.warn('[SERVER_UNCAUGHT_GUARD]', err.message || err);
 });
 process.on('unhandledRejection', (reason) => {
-  console.warn('[SERVER_REJECTION_GUARD]', reason ? (reason.message || reason) : 'Unknown rejection');
+  console.warn('[SERVER_REJECTION_GUARD]', reason ? (reason.stack || reason.message || reason) : 'Unknown rejection');
 });
 
 // Middleware

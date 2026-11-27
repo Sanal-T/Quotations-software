@@ -86,7 +86,10 @@ function normalizeArgs(params, cb) {
   if (typeof params === 'function') {
     return { args: [], callback: params };
   }
-  return { args: Array.isArray(params) ? params : [], callback: cb };
+  if (params === undefined || params === null) {
+    return { args: [], callback: cb };
+  }
+  return { args: Array.isArray(params) ? params : [params], callback: cb };
 }
 
 const db = {
@@ -149,10 +152,14 @@ const db = {
 
     execQuery()
       .then((ctx) => {
-        if (callback) callback.call(ctx, null);
+        if (typeof callback === 'function') callback.call(ctx, null);
       })
       .catch((err) => {
-        if (callback) callback.call({ lastID: null, changes: 0 }, err);
+        if (typeof callback === 'function') {
+          callback.call({ lastID: null, changes: 0 }, err);
+        } else {
+          console.error('[DB_RUN_ERROR]', err?.message || err);
+        }
       });
   },
 
