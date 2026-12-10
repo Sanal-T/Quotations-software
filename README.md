@@ -37,14 +37,14 @@ The system streamlines project estimation, operational expense tracking, profit 
 
 ### 4. **Master Data & History Management**
 - **Materials Master Catalog**: Admin modal to add custom materials, update standard unit rates, or delete items.
-- **Quotation History**: Persistent SQLite database storing saved estimates, with search, load, clone, and delete features.
+- **Quotation History**: Persistent PostgreSQL database storing saved estimates, with search, load, clone, and delete features.
 
 ---
 
 ## 🛠️ Architecture & Tech Stack
 
 - **Backend**: Node.js & Express (`server/server.js`)
-- **Database**: SQLite3 (`server/db.js` - `interext_quotations.db`)
+- **Database**: PostgreSQL (`server/db.js`)
 - **Frontend**: React 18, Vite, Tailwind CSS, Lucide-React icons
 - **Document Generators**: `exceljs` (Excel), `docx` (Word), `html2pdf.js` (PDF), `multer` (File Uploads)
 
@@ -63,7 +63,7 @@ The system streamlines project estimation, operational expense tracking, profit 
    npm install
    npm run dev
    ```
-   *Backend API runs at `http://localhost:5000`*
+   *Backend API runs at `http://localhost:7500`*
 
 2. **Start Frontend Client** (in a second terminal):
    ```bash
@@ -80,7 +80,7 @@ The system streamlines project estimation, operational expense tracking, profit 
 ```
 Quotation System/
 ├── server/
-│   ├── db.js                 # SQLite schema & default materials seed data
+│   ├── db.js                 # PostgreSQL connection and compatibility adapter
 │   ├── server.js             # Express server entry point
 │   ├── uploads/              # Uploaded mockup images folder
 │   ├── routes/

@@ -1,3 +1,4 @@
+import { saveQuotation } from './utils/saveQuotation';
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
@@ -47,10 +48,6 @@ function MainAppContent() {
     }
   };
 
-  useEffect(() => {
-    fetchMasterMaterials();
-  }, []);
-
   // Employee Authentication State
   const [currentUser, setCurrentUser] = useState(() => {
     try {
@@ -60,6 +57,10 @@ function MainAppContent() {
       return null;
     }
   });
+
+  useEffect(() => {
+    if (currentUser) fetchMasterMaterials();
+  }, [currentUser?.id]);
 
   // Theme Management
   const [theme, setTheme] = useState(() => {
@@ -111,7 +112,6 @@ function MainAppContent() {
     error: null
   });
   const autosaveTimerRef = React.useRef(null);
-  const isInitialMountRef = React.useRef(true);
 
   // Restore working quotation from localStorage on page refresh so project is never lost
   const [quoteData, setQuoteData] = useState(() => {
@@ -136,6 +136,8 @@ function MainAppContent() {
     }
     return recalculateQuoteTotals(initialQuote);
   });
+
+  const loadedQuote = React.useRef(quoteData);
 
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isManageStaffOpen, setIsManageStaffOpen] = useState(false);
@@ -163,16 +165,10 @@ function MainAppContent() {
 
   // 2. Debounced Continuous Server Auto-Save Engine (Saves to database seamlessly in background)
   useEffect(() => {
-    if (!quoteData || !quoteData.quote_id) return;
-
-    // Skip autosave on initial component mount
-    if (isInitialMountRef.current) {
-      isInitialMountRef.current = false;
-      return;
-    }
+    if (!currentUser || !quoteData || !quoteData.quote_id || quoteData === loadedQuote.current) return;
 
     // Do not attempt to autosave locked quotations
-    if (quoteData.is_locked) {
+    if (quoteData.is_locked || quoteData.approval_status === 'approved') {
       return;
     }
 
@@ -190,7 +186,7 @@ function MainAppContent() {
     autosaveTimerRef.current = setTimeout(async () => {
       try {
         setAutosaveStatus(prev => ({ ...prev, status: 'saving' }));
-        await axios.post('/api/quotes', {
+        await saveQuotation({
           ...quoteData,
           currentUser,
           is_autosave: true
@@ -221,8 +217,8 @@ function MainAppContent() {
   useEffect(() => {
     const interval = setInterval(() => {
       if (autosaveStatus.status === 'offline' || autosaveStatus.status === 'unsaved') {
-        if (quoteData && quoteData.quote_id && !quoteData.is_locked) {
-          axios.post('/api/quotes', {
+        if (currentUser && quoteData && quoteData !== loadedQuote.current && quoteData.quote_id && !quoteData.is_locked && quoteData.approval_status !== 'approved') {
+          saveQuotation({
             ...quoteData,
             currentUser,
             is_autosave: true
@@ -262,6 +258,7 @@ function MainAppContent() {
       if (res.data) {
         const loaded = recalculateQuoteTotals(res.data);
         loadedQueryIdRef.current = String(loaded.quote_id || quoteId);
+        loadedQuote.current = loaded;
         setQuoteData(loaded);
         try {
           localStorage.setItem('interext_active_quote', JSON.stringify(loaded));
@@ -281,9 +278,7 @@ function MainAppContent() {
     const queryId = params.get('id') || params.get('quote_id');
     if (
       queryId &&
-      queryId !== loadedQueryIdRef.current &&
-      queryId !== String(quoteData?.quote_id) &&
-      queryId !== String(quoteData?.id)
+      queryId !== loadedQueryIdRef.current
     ) {
       loadedQueryIdRef.current = String(queryId);
       handleLoadQuote(queryId);
@@ -409,11 +404,12 @@ function MainAppContent() {
       let updatedProducts;
       let activeIdx;
 
-      // If switching active option and products were not explicitly provided in this call,
-      // load the target option's products and activeProductIndex
-      if (fields.activeOptionIndex !== undefined && fields.activeOptionIndex !== prevOptIdx && !fields.products) {
+      const optionChanged = fields.activeOptionIndex !== undefined && (
+        activeOptIdx !== prevOptIdx || updatedOptions[activeOptIdx]?.id !== prev.options?.[prevOptIdx]?.id
+      );
+      if (optionChanged) {
         // Save current active option state into updatedOptions first before leaving
-        if (prevOptIdx >= 0 && updatedOptions[prevOptIdx]) {
+        if (!fields.options && prevOptIdx >= 0 && updatedOptions[prevOptIdx]) {
           updatedOptions[prevOptIdx] = {
             ...updatedOptions[prevOptIdx],
             products: Array.isArray(prev.products) ? prev.products.map(p => ({ ...p })) : [],
@@ -427,15 +423,24 @@ function MainAppContent() {
         }
 
         const targetOpt = updatedOptions[activeOptIdx] || updatedOptions[0] || {};
-        updatedProducts = Array.isArray(targetOpt.products) && targetOpt.products.length > 0
+        updatedProducts = fields.products ?? (Array.isArray(targetOpt.products) && targetOpt.products.length > 0
           ? targetOpt.products.map(p => ({ ...p }))
-          : [createDefaultProduct(1, '', prev.designer_name, prev.estimator_name)];
-        activeIdx = typeof targetOpt.activeProductIndex === 'number' ? targetOpt.activeProductIndex : 0;
+          : [createDefaultProduct(1, '', prev.designer_name, prev.estimator_name)]);
+        activeIdx = fields.activeProductIndex ?? targetOpt.activeProductIndex ?? 0;
         fields.quotation_line_items = targetOpt.quotation_line_items || null;
         fields.custom_amount_override = targetOpt.custom_amount_override || false;
         fields.custom_rounded_total = targetOpt.custom_rounded_total || undefined;
         fields.rounded_total = targetOpt.rounded_total || 0;
         fields.grand_total = targetOpt.grand_total || 0;
+        fields.include_tax = targetOpt.include_tax ?? true;
+        fields.tax_enabled = fields.include_tax;
+        fields.hide_tax = !fields.include_tax;
+        fields.gst_percent = targetOpt.gst_percent ?? 18;
+        fields.gst_basis = targetOpt.gst_basis ?? null;
+        fields.gst_amount = targetOpt.gst_amount ?? 0;
+        fields._customGstAmount = targetOpt._customGstAmount ?? false;
+        fields.custom_adjustments = targetOpt.custom_adjustments ?? [];
+        fields.amount_in_words = targetOpt.amount_in_words ?? null;
       } else {
         updatedProducts = Array.isArray(prev.products) ? prev.products.map(p => ({ ...p })) : [];
         activeIdx = typeof prev.activeProductIndex === 'number' ? prev.activeProductIndex : 0;
@@ -484,7 +489,7 @@ function MainAppContent() {
         const syncKeys = [
           'quotation_line_items', 'custom_adjustments', 'custom_rounded_total',
           'rounded_total', 'grand_total', 'include_tax', 'tax_enabled', 'hide_tax',
-          'gst_percent', 'gst_amount', 'amount_in_words', 'grand_total_label',
+          'gst_percent', 'gst_basis', 'gst_amount', '_customGstAmount', 'amount_in_words', 'grand_total_label',
           'ms_rate_mode', 'show_subtotal', 'show_specification'
         ];
         syncKeys.forEach(k => {
@@ -750,12 +755,30 @@ function MainAppContent() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeCanUndo, activeCanRedo, activeUndo, activeRedo]);
 
+  useEffect(() => {
+    axios.get('/api/auth/session').then(({ data }) => {
+      setCurrentUser(data.user);
+    }).catch(error => {
+      if (error.response?.status === 401) {
+        setCurrentUser(null);
+        localStorage.removeItem('interext_user');
+      }
+    });
+  }, []);
+
   const handleLoginSuccess = (userObj) => {
     setCurrentUser(userObj);
     localStorage.setItem('interext_user', JSON.stringify(userObj));
   };
 
   const handleLogout = () => {
+    axios.post('/api/auth/logout').catch(() => {});
+    clearTimeout(autosaveTimerRef.current);
+    setQuoteData(recalculateQuoteTotals(initialQuote));
+    setPast([]);
+    setFuture([]);
+    localStorage.removeItem('interext_active_quote');
+    localStorage.removeItem('interext_active_quote_id');
     setCurrentUser(null);
     localStorage.removeItem('interext_user');
     navigate('/login');
@@ -793,15 +816,7 @@ function MainAppContent() {
       }
     } catch (err) {
       console.error('Error creating atomic draft quote:', err);
-      // Resilient fallback
-      let fallbackId = '201';
-      try {
-        const nextRes = await axios.get('/api/quotes/next-id');
-        if (nextRes.data?.nextQuoteId) fallbackId = nextRes.data.nextQuoteId;
-      } catch (e) {}
-      const fallbackQuote = recalculateQuoteTotals({ ...initialQuote, quote_id: fallbackId });
-      setQuoteData(fallbackQuote);
-      navigate(`/quote/step1?id=${fallbackId}`);
+      window.alert(err.response?.data?.error || 'Could not create a draft. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -921,7 +936,7 @@ function MainAppContent() {
 
     try {
       setSaving(true);
-      await axios.post('/api/quotes', {
+      await saveQuotation({
         ...quoteData,
         saved_to_vault: 1,
         currentUser
@@ -1020,6 +1035,7 @@ function MainAppContent() {
 
       loadedQueryIdRef.current = String(recalculated.quote_id);
 
+      loadedQuote.current = recalculated;
       setQuoteData(recalculated);
       try {
         localStorage.setItem('interext_active_quote', JSON.stringify(recalculated));

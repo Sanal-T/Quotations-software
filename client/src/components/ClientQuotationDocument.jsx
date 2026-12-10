@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { isAcpWorkCategory } from '../utils/presetUtils';
 import { Plus, Trash2, Eye, EyeOff, RotateCcw, Layers, FileText } from 'lucide-react';
-import { numberToIndianRupeesWords, getQuotationLineItems, getTransportationCharges } from '../utils/productUtils';
+import { numberToIndianRupeesWords, getQuotationLineItems, getQuotationTotals, getTransportationCharges } from '../utils/productUtils';
 import { formatIndianDate } from '../utils/dateUtils';
 import { useDialog } from '../context/DialogContext';
 import ImagePreviewModal from './ImagePreviewModal';
@@ -38,36 +38,17 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     return displayLineItems.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
   }, [displayLineItems]);
 
-  const overallRoundedTotal = quoteData.custom_rounded_total !== undefined && quoteData.custom_rounded_total !== null && quoteData.custom_rounded_total !== '' && parseFloat(quoteData.custom_rounded_total) > 0
-    ? parseFloat(quoteData.custom_rounded_total) || 0
-    : (displayLineItems.length > 0 ? tableItemsSubtotal : (parseFloat(quoteData.rounded_total) || Math.round(parseFloat(quoteData.grand_total) || 0)));
-
-  const isTaxEnabled = quoteData.include_tax !== undefined
-    ? Boolean(quoteData.include_tax)
-    : (quoteData.tax_enabled !== undefined
-        ? Boolean(quoteData.tax_enabled)
-        : (quoteData.hide_tax ? false : (quoteData.gst_percent !== 0)));
+  const {
+    subtotal: overallRoundedTotal, isTaxEnabled, gstPercent, gstAmount,
+    adjustments: customAdjustments, adjustmentsTotal, total: totalWithGst
+  } = getQuotationTotals(quoteData, displayLineItems.length > 0
+    ? tableItemsSubtotal
+    : (parseFloat(quoteData.rounded_total) || Math.round(parseFloat(quoteData.grand_total) || 0)));
 
   const showSubtotal = quoteData.show_subtotal !== false;
-  const transportationTotal = getTransportationCharges(quoteData);
-  const taxableTotal = Math.max(0, overallRoundedTotal - transportationTotal);
-  const gstPercent = quoteData.gst_percent !== undefined ? parseFloat(quoteData.gst_percent) : 18;
-  const gstAmount = !isTaxEnabled
-    ? 0
-    : (quoteData.gst_amount !== undefined && quoteData._customGstAmount
-        ? parseFloat(quoteData.gst_amount)
-        : Math.round(taxableTotal * (gstPercent / 100)));
-
   const taxPrefix = quoteData.tax_prefix !== undefined ? quoteData.tax_prefix : 'ADD';
   const taxLabel = quoteData.tax_label !== undefined ? quoteData.tax_label : 'GST';
 
-  const customAdjustments = Array.isArray(quoteData.custom_adjustments) ? quoteData.custom_adjustments : [];
-  const adjustmentsTotal = customAdjustments.reduce((sum, adj) => {
-    const amt = parseFloat(adj.amount) || 0;
-    return adj.type === 'subtract' ? sum - amt : sum + amt;
-  }, 0);
-
-  const totalWithGst = overallRoundedTotal + gstAmount + adjustmentsTotal;
   const autoAmountInWords = numberToIndianRupeesWords(totalWithGst);
   const displayAmountInWords = quoteData.amount_in_words || autoAmountInWords;
 
@@ -89,32 +70,10 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
       });
 
       const rawSubtotal = optLineItems.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
-      const optRoundedTotal = (opt.custom_rounded_total !== undefined && opt.custom_rounded_total !== null && opt.custom_rounded_total !== '' && parseFloat(opt.custom_rounded_total) > 0)
-        ? parseFloat(opt.custom_rounded_total)
-        : (isCurrentActive && quoteData.custom_rounded_total ? parseFloat(quoteData.custom_rounded_total) : (rawSubtotal || parseFloat(opt.rounded_total) || 0));
-
-      const effectiveSubtotal = optRoundedTotal > 0 ? optRoundedTotal : rawSubtotal;
-
-      const optIsTaxEnabled = opt.include_tax !== undefined
-        ? Boolean(opt.include_tax)
-        : isTaxEnabled;
-
-      const optTransportTotal = getTransportationCharges(opt);
-      const optTaxable = Math.max(0, effectiveSubtotal - optTransportTotal);
-
-      const optGstAmount = !optIsTaxEnabled
-        ? 0
-        : (opt.gst_amount !== undefined && opt._customGstAmount
-            ? parseFloat(opt.gst_amount)
-            : Math.round(optTaxable * (gstPercent / 100)));
-
-      const optAdjustments = Array.isArray(opt.custom_adjustments) ? opt.custom_adjustments : customAdjustments;
-      const optAdjustmentsTotal = optAdjustments.reduce((sum, adj) => {
-        const amt = parseFloat(adj.amount) || 0;
-        return adj.type === 'subtract' ? sum - amt : sum + amt;
-      }, 0);
-
-      const optTotalWithGst = effectiveSubtotal + optGstAmount + optAdjustmentsTotal;
+      const {
+        subtotal: effectiveSubtotal, isTaxEnabled: optIsTaxEnabled, gstPercent: optGstPercent,
+        gstAmount: optGstAmount, total: optTotalWithGst
+      } = getQuotationTotals(opt, optLineItems.length > 0 ? rawSubtotal : (parseFloat(opt.rounded_total) || 0));
       const optAmountInWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalWithGst);
 
       // Mockup image for visual proofs
@@ -131,6 +90,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         lineItems: optLineItems,
         subtotal: effectiveSubtotal,
         isTaxEnabled: optIsTaxEnabled,
+        gstPercent: optGstPercent,
         gstAmount: optGstAmount,
         totalWithGst: optTotalWithGst,
         amountInWords: optAmountInWords,
@@ -138,7 +98,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         proofLabel
       };
     });
-  }, [rawOptions, quoteData, activeIndex, isTaxEnabled, gstPercent, customAdjustments]);
+  }, [rawOptions, quoteData, activeIndex]);
 
   // Combined mode line item update handler
   const handleCombinedLineItemChange = (optIdx, itemIdx, field, value) => {
@@ -153,6 +113,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     const updatedLineItems = currentItems.map((it, i) => {
       if (i !== itemIdx) return it;
       const copy = { ...it, [field]: value };
+      if (['quantity', 'rate', 'amount'].includes(field)) copy.manual_price = true;
 
       if (field === 'specification' && copy.show_specification === undefined) {
         copy.show_specification = true;
@@ -463,6 +424,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     const newGrand = val + newGst + adjustmentsTotal;
 
     updateQuoteData(syncWithActiveOption({
+      custom_amount_override: true,
       custom_rounded_total: val,
       rounded_total: val,
       gst_amount: newGst,
@@ -532,6 +494,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     const updatedLineItems = currentItems.map((it, i) => {
       if (i !== index) return it;
       const copy = { ...it, [field]: value };
+      if (['quantity', 'rate', 'amount'].includes(field)) copy.manual_price = true;
 
       if (field === 'specification' && copy.show_specification === undefined) {
         copy.show_specification = true;
@@ -853,6 +816,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     updateQuoteData(syncWithActiveOption({
       quotation_line_items: base,
       custom_adjustments: [],
+      custom_amount_override: false,
       custom_rounded_total: null,
       rounded_total: newSubtotal,
       gst_amount: newGst,
@@ -1264,7 +1228,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
               {editMode ? (
                 <input
                   type="text"
-                  value={quoteData.quote_no !== undefined ? quoteData.quote_no : (quoteData.quote_id ? `${quoteData.quote_id.split('-').pop()}-V${quoteData.quote_version || 1}` : '')}
+                  value={quoteData.quote_no ?? (quoteData.quote_id ? `${String(quoteData.quote_id).split('-').pop()}-V${quoteData.quote_version || 1}` : '')}
                   onChange={(e) => {
                     handleMetaChange('quote_no', e.target.value);
                   }}
@@ -1520,7 +1484,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                     {optItem.isTaxEnabled && (
                       <tr className="border-t border-black bg-[#F8FAFC]">
                         <td colSpan={5} className="p-1.5 text-left font-bold text-slate-700 text-[10px] border-r border-black uppercase tracking-wider">
-                          {taxPrefix} {gstPercent}% {taxLabel}
+                          {taxPrefix} {optItem.gstPercent}% {taxLabel}
                         </td>
                         <td className="p-1.5 text-right font-mono font-bold text-slate-700 text-[10.5px]">
                           ₹{optItem.gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
