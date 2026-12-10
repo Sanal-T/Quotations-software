@@ -116,13 +116,15 @@ export default function Step3QuotationView({
     try {
       setIsApproving(true);
       setApprovalFeedback(null);
-      const quoteId = quoteData.id || quoteData.quote_id;
-      await axios.post(`/api/quotes/${quoteId}/approve`, {
+      const quoteId = quoteData.quote_id || quoteData.id;
+      const { data: saved } = await axios.post(`/api/quotes/${quoteId}/approve`, {
         currentUser,
+        row_revision: quoteData.row_revision,
         notes: approvalNotes || 'Approved for Client Quotation release'
       });
       const approvedAt = new Date().toISOString();
       updateQuoteData({
+        row_revision: saved.row_revision,
         approval_status: 'approved',
         approved_by: currentUser?.name || 'Management',
         approved_at: approvedAt,
@@ -153,13 +155,14 @@ export default function Step3QuotationView({
     try {
       setIsRejecting(true);
       setApprovalFeedback(null);
-      const quoteId = quoteData.id || quoteData.quote_id;
-      await axios.post(`/api/quotes/${quoteId}/reject`, {
+      const quoteId = quoteData.quote_id || quoteData.id;
+      const { data: saved } = await axios.post(`/api/quotes/${quoteId}/reject`, {
         currentUser,
         notes: reason
       });
       updateQuoteData({
         status: 'Estimator Part',
+        row_revision: saved.row_revision,
         approval_status: 'rejected',
         approved_by: null,
         approved_at: null,
@@ -178,21 +181,22 @@ export default function Step3QuotationView({
   };
 
   const locked = Boolean(isLocked || quoteData?.is_locked);
+  const canEditDocument = !locked && !isApproved;
   const canUnlock = canUnlockQuote(currentUser, quoteData);
   const canLock = canLockQuote(currentUser);
 
   const [editMode, setEditMode] = useState(false);
 
   useEffect(() => {
-    if (locked && editMode) {
+    if (!canEditDocument && editMode) {
       setEditMode(false);
     }
-  }, [locked, editMode]);
+  }, [canEditDocument, editMode]);
 
   useEffect(() => {
     const handleGlobalEditToggle = (e) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'e') {
-        if (!locked) {
+        if (canEditDocument) {
           e.preventDefault();
           setEditMode(prev => !prev);
         }
@@ -200,7 +204,7 @@ export default function Step3QuotationView({
     };
     window.addEventListener('keydown', handleGlobalEditToggle);
     return () => window.removeEventListener('keydown', handleGlobalEditToggle);
-  }, [locked]);
+  }, [canEditDocument]);
 
   const [exporting, setExporting] = useState(false);
   const [isComparisonActive, setIsComparisonActive] = useState(false);
@@ -1205,22 +1209,29 @@ export default function Step3QuotationView({
               )
             )}
 
+            {isApproved && canApprove && !locked && (
+              <button type="button" onClick={handleOpenRevisionModal}
+                className="rounded-xl border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                Request revision
+              </button>
+            )}
+
             {/* Live Edit Mode Toggle */}
             <button
               type="button"
-              disabled={locked}
-              onClick={() => !locked && setEditMode(prev => !prev)}
+              disabled={!canEditDocument}
+              onClick={() => canEditDocument && setEditMode(prev => !prev)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs border ${
-                locked
+                !canEditDocument
                   ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-400 border-slate-200 dark:border-slate-700 cursor-not-allowed opacity-75'
                   : editMode
                     ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-400 font-black cursor-pointer'
                     : 'bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800/80 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white border-slate-200/90 dark:border-slate-700/80 cursor-pointer'
               }`}
-              title={locked ? "Quotation is locked. Unlock to edit inline." : (editMode ? "Done Editing (Switch to Clean Preview Mode)" : "Enable Live Inline Editing on Document")}
+              title={!canEditDocument ? "Request a revision or unlock the quotation before editing." : (editMode ? "Done Editing (Switch to Clean Preview Mode)" : "Enable Live Inline Editing on Document")}
             >
               {locked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : (editMode ? <Check className="w-3.5 h-3.5 text-slate-950" /> : <Edit3 className="w-3.5 h-3.5 text-amber-500" />)}
-              <span>{locked ? 'Locked' : (editMode ? 'Done Editing' : 'Edit')}</span>
+              <span>{!canEditDocument ? 'Read-only' : (editMode ? 'Done Editing' : 'Edit')}</span>
             </button>
 
             {/* Activity / Audit History Button */}
@@ -1342,15 +1353,15 @@ export default function Step3QuotationView({
                 </div>
                 <div className="flex items-center gap-4 text-right">
                   <div>
-                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Subtotal</span>
+                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Before GST</span>
                     <span className="font-mono font-bold text-xs text-slate-700 dark:text-slate-300">
-                      ₹{(quoteData.subtotal || 0).toLocaleString()}
+                      ₹{(quoteData.rounded_total || 0).toLocaleString()}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Quoted Total</span>
+                    <span className="text-[10px] text-slate-500 uppercase block font-semibold">Final total</span>
                     <span className="font-mono font-black text-base text-amber-700 dark:text-amber-300">
-                      ₹{(quoteData.rounded_total || 0).toLocaleString()}
+                      ₹{(quoteData.grand_total ?? quoteData.rounded_total ?? 0).toLocaleString()}
                     </span>
                   </div>
                 </div>
@@ -1882,127 +1893,9 @@ export default function Step3QuotationView({
                       </tr>
                     )}
 
-                    {/* Structure & Frame Materials (when toggle is ON) */}
-                    {isFrameIncluded && currentFrameItems.map((frame, frameIdx) => {
-                      const slNo = currentMaterials.length + frameIdx + 1;
-                      const fRate = parseFloat(frame.rate) || 0;
-                      const fQty = frame.qty !== undefined ? frame.qty : (frame.sqft !== undefined ? frame.sqft : 1);
-                      const fWeight = getFrameItemWeight(frame);
-                      const fAmt = parseFloat(frame.amount !== undefined ? frame.amount : frame.total) || Number((fWeight * fQty * fRate).toFixed(2));
-                      return (
-                        <tr key={`frame-${frameIdx}`} className="hover:bg-slate-50 bg-slate-50/30">
-                          <td className="p-0.5 text-center font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">{slNo}</td>
-                          <td className="p-1 font-bold border-r border-slate-400 align-middle text-[10px] break-words leading-tight">
-                            {editMode ? (
-                              <input
-                                type="text"
-                                value={frame.name || ''}
-                                onChange={(e) => handleFrameChange(frameIdx, 'name', e.target.value)}
-                                className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                              />
-                            ) : (
-                              frame.name || 'Frame Support'
-                            )}
-                          </td>
-                          <td className="p-0.5 text-center border-r border-slate-400 text-[9.5px] leading-tight text-slate-700 align-middle break-words">
-                            {editMode ? (
-                              <input
-                                type="text"
-                                value={frame.description || '-'}
-                                onChange={(e) => handleFrameChange(frameIdx, 'description', e.target.value)}
-                                className="w-full text-center px-1 py-0.5 text-[11px] text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                              />
-                            ) : (
-                              frame.description || '-'
-                            )}
-                          </td>
-                          <td className="p-0.5 text-center font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">
-                            {editMode ? (
-                              <input
-                                type="text"
-                                value={frame.unit || 'Nos'}
-                                onChange={(e) => handleFrameChange(frameIdx, 'unit', e.target.value)}
-                                className="w-10 text-center px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                              />
-                            ) : (
-                              frame.unit || 'Nos'
-                            )}
-                          </td>
-                          <td className="p-0.5 text-center font-mono font-bold border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">
-                            {editMode ? (
-                              <input
-                                type="number"
-                                step="any"
-                                value={fQty}
-                                onChange={(e) => handleFrameChange(frameIdx, 'qty', e.target.value)}
-                                className="w-12 text-center px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                              />
-                            ) : (
-                              fQty
-                            )}
-                          </td>
-                          <td className="p-0.5 text-right font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">
-                            {editMode ? (
-                              <input
-                                type="number"
-                                step="any"
-                                value={fRate}
-                                onChange={(e) => handleFrameChange(frameIdx, 'rate', e.target.value)}
-                                className="w-14 text-right px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                              />
-                            ) : (
-                              fRate.toLocaleString()
-                            )}
-                          </td>
-                          <td className="p-1 text-right font-mono font-bold align-middle text-[10px] whitespace-nowrap">
-                            {editMode ? (
-                              <input
-                                type="number"
-                                step="any"
-                                value={fAmt}
-                                onChange={(e) => handleFrameChange(frameIdx, 'amount', e.target.value)}
-                                className="w-16 text-right px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
-                              />
-                            ) : (
-                              fAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                            )}
-                          </td>
-                          {editMode && (
-                            <td className="p-1 text-center no-print border-l border-slate-300 align-middle">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveFrameItem(frameIdx)}
-                                className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
-                                title="Remove Frame Item"
-                              >
-                                <Trash2 className="w-3.5 h-3.5 mx-auto" />
-                              </button>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-
-                    {/* Add Frame Item Button Row (Edit Mode Only) */}
-                    {editMode && isFrameIncluded && (
-                      <tr className="no-print bg-slate-100/70">
-                        <td colSpan={8} className="p-1.5 text-left border-b border-slate-300">
-                          <button
-                            type="button"
-                            onClick={handleAddFrameItem}
-                            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 bg-slate-200 hover:bg-slate-300 rounded border border-slate-400 transition"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Add Structure / Frame Item</span>
-                          </button>
-                        </td>
-                      </tr>
-                    )}
-
                     {/* Continuous Labour & Other Charges (N+1, N+2, ...) */}
                     {expenseEntries.map((exp, expIdx) => {
-                      const frameOffset = isFrameIncluded ? currentFrameItems.length : 0;
-                      const slNo = currentMaterials.length + frameOffset + expIdx + 1;
+                      const slNo = currentMaterials.length + expIdx + 1;
                       const expRate = parseFloat(exp.rate !== undefined ? exp.rate : exp.amount) || 0;
                       const expQty = exp.qty !== undefined ? exp.qty : 1;
                       const expAmt = parseFloat(exp.amount) || (expQty * expRate);
@@ -2235,6 +2128,123 @@ export default function Step3QuotationView({
                       </td>
                       {editMode && <td className="no-print"></td>}
                     </tr>
+
+                    {/* Structure & Frame Materials (when toggle is ON) */}
+                    {isFrameIncluded && currentFrameItems.map((frame, frameIdx) => {
+                      const slNo = frameIdx + 1;
+                      const fRate = parseFloat(frame.rate) || 0;
+                      const fQty = frame.qty !== undefined ? frame.qty : (frame.sqft !== undefined ? frame.sqft : 1);
+                      const fWeight = getFrameItemWeight(frame);
+                      const fAmt = parseFloat(frame.amount !== undefined ? frame.amount : frame.total) || Number((fWeight * fQty * fRate).toFixed(2));
+                      return (
+                        <tr key={`frame-${frameIdx}`} className="hover:bg-slate-50 bg-slate-50/30">
+                          <td className="p-0.5 text-center font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">{slNo}</td>
+                          <td className="p-1 font-bold border-r border-slate-400 align-middle text-[10px] break-words leading-tight">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={frame.name || ''}
+                                onChange={(e) => handleFrameChange(frameIdx, 'name', e.target.value)}
+                                className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              frame.name || 'Frame Support'
+                            )}
+                          </td>
+                          <td className="p-0.5 text-center border-r border-slate-400 text-[9.5px] leading-tight text-slate-700 align-middle break-words">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={frame.description || '-'}
+                                onChange={(e) => handleFrameChange(frameIdx, 'description', e.target.value)}
+                                className="w-full text-center px-1 py-0.5 text-[11px] text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              frame.description || '-'
+                            )}
+                          </td>
+                          <td className="p-0.5 text-center font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">
+                            {editMode ? (
+                              <input
+                                type="text"
+                                value={frame.unit || 'Nos'}
+                                onChange={(e) => handleFrameChange(frameIdx, 'unit', e.target.value)}
+                                className="w-10 text-center px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              frame.unit || 'Nos'
+                            )}
+                          </td>
+                          <td className="p-0.5 text-center font-mono font-bold border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fQty}
+                                onChange={(e) => handleFrameChange(frameIdx, 'qty', e.target.value)}
+                                className="w-12 text-center px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              fQty
+                            )}
+                          </td>
+                          <td className="p-0.5 text-right font-mono border-r border-slate-400 align-middle text-[10px] whitespace-nowrap">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fRate}
+                                onChange={(e) => handleFrameChange(frameIdx, 'rate', e.target.value)}
+                                className="w-14 text-right px-0.5 py-0.5 text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              fRate.toLocaleString()
+                            )}
+                          </td>
+                          <td className="p-1 text-right font-mono font-bold align-middle text-[10px] whitespace-nowrap">
+                            {editMode ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fAmt}
+                                onChange={(e) => handleFrameChange(frameIdx, 'amount', e.target.value)}
+                                className="w-16 text-right px-0.5 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
+                              />
+                            ) : (
+                              fAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            )}
+                          </td>
+                          {editMode && (
+                            <td className="p-1 text-center no-print border-l border-slate-300 align-middle">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveFrameItem(frameIdx)}
+                                className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
+                                title="Remove Frame Item"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 mx-auto" />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+
+                    {/* Add Frame Item Button Row (Edit Mode Only) */}
+                    {editMode && isFrameIncluded && (
+                      <tr className="no-print bg-slate-100/70">
+                        <td colSpan={8} className="p-1.5 text-left border-b border-slate-300">
+                          <button
+                            type="button"
+                            onClick={handleAddFrameItem}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold text-slate-800 bg-slate-200 hover:bg-slate-300 rounded border border-slate-400 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Structure / Frame Item</span>
+                          </button>
+                        </td>
+                      </tr>
+                    )}
 
                     {/* STRUCTURE & FRAME SUPPORT ROW */}
                     {isFrameIncluded && totalFrameSection > 0 && (

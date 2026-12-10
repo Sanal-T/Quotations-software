@@ -96,6 +96,9 @@ export function cloneOptionWithSpecs(sourceOption, newIndex = 2, newTitle = '', 
   cloned.quotation_line_items = null;
   cloned.custom_amount_override = false;
   cloned.custom_rounded_total = undefined;
+  cloned._customGstAmount = false;
+  cloned.gst_amount = undefined;
+  cloned.amount_in_words = undefined;
 
   // 100% Exact spec + material + pricing duplication
   if (Array.isArray(cloned.products)) {
@@ -186,6 +189,24 @@ export function normalizeFrameItem(item) {
   copy.total = Number((weight * finalQty * rate).toFixed(2));
   copy.amount = copy.total;
   return copy;
+}
+
+export function getQuotationTotals(source, lineSubtotal) {
+  const subtotal = getQuotationSubtotal(source, lineSubtotal);
+  const gstPercent = parseFloat(source.gst_percent ?? 18);
+  const isTaxEnabled = source.include_tax ?? source.tax_enabled ?? (!source.hide_tax && gstPercent !== 0);
+  const transport = source.gst_basis === 'full_quote' ? 0 : getTransportationCharges(source);
+  const taxable = Math.max(0, subtotal - transport);
+  const customGst = source._customGstAmount ? parseFloat(source.gst_amount) : NaN;
+  const gstAmount = isTaxEnabled
+    ? (Number.isFinite(customGst) ? customGst : Math.round(taxable * gstPercent / 100))
+    : 0;
+  const adjustments = Array.isArray(source.custom_adjustments) ? source.custom_adjustments : [];
+  const adjustmentsTotal = adjustments.reduce((sum, adjustment) => {
+    const amount = parseFloat(adjustment.amount) || 0;
+    return sum + (adjustment.type === 'subtract' ? -amount : amount);
+  }, 0);
+  return { subtotal, gstPercent, isTaxEnabled, gstAmount, adjustments, adjustmentsTotal, total: subtotal + gstAmount + adjustmentsTotal };
 }
 
 /**
@@ -297,7 +318,8 @@ export function recalculateProductTotals(source = {}) {
   // 7. Combined Grand Total & Final Rounded LS Total
   const grandTotal = Number((mainSignageTotal + (isFrameIncluded ? totalFrameSection : 0)).toFixed(2));
 
-  const qty = parseFloat(source.quantity !== undefined ? source.quantity : 1) || 1;
+  const enteredQuantity = parseFloat(source.quantity);
+  const qty = Number.isFinite(enteredQuantity) ? enteredQuantity : 1;
   let finalRate = source.rate !== undefined && source.rate !== null && source.rate !== '' ? parseFloat(source.rate) : undefined;
   let finalAmount = source.amount !== undefined && source.amount !== null && source.amount !== '' ? parseFloat(source.amount) : undefined;
 
@@ -321,6 +343,9 @@ export function recalculateProductTotals(source = {}) {
     roundedTotal = Math.round(grandTotal);
     finalAmount = roundedTotal;
     finalRate = qty > 0 ? Number((roundedTotal / qty).toFixed(2)) : roundedTotal;
+  } else if (Array.isArray(source.material_items) && !materialTotal && !expensesTotal && !frameTotal && !isCustomAmountOverride && !isCustomRateOverride) {
+    finalAmount = 0;
+    finalRate = 0;
   } else if (finalAmount !== undefined && !isNaN(finalAmount) && finalAmount > 0) {
     roundedTotal = finalAmount;
     if (finalRate === undefined || isNaN(finalRate) || finalRate <= 0) {
@@ -502,6 +527,13 @@ export function getTransportationCharges(container = {}) {
   return Number(expensesTransport.toFixed(2));
 }
 
+export function getQuotationSubtotal(source, calculatedTotal) {
+  const override = parseFloat(source.custom_rounded_total);
+  return source.custom_amount_override === true && Number.isFinite(override) && override >= 0
+    ? override
+    : calculatedTotal;
+}
+
 /**
  * Recalculate financial totals for the whole quotation containing multiple products
  */
@@ -551,100 +583,24 @@ export function recalculateQuoteTotals(source = {}) {
     });
   });
 
-  // Calculate overall quotation sums (Sum of all product LS amounts, or quotation_line_items if customized)
-  let validLineItems = null;
-  if (Array.isArray(source.quotation_line_items) && source.quotation_line_items.length > 0) {
-    const validProductIds = new Set(recalculatedProducts.map(p => p.id).filter(Boolean));
-    const validProductTitles = new Set(recalculatedProducts.map(p => (p.title || '').trim().toLowerCase()).filter(Boolean));
-    const filtered = source.quotation_line_items.filter(item => {
-      if (item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')) return true;
-      if (item.is_manual || item.is_custom_item) return true;
-      if (item.id && validProductIds.has(item.id)) return true;
-      if (item.original_product_id && validProductIds.has(item.original_product_id)) return true;
-      const itemTitle = (item.title || '').trim().toLowerCase();
-      if (itemTitle && validProductTitles.has(itemTitle)) return true;
-      return false;
-    });
-    if (filtered.length > 0) {
-      // Find which products from recalculatedProducts are NOT covered by filtered line items
-      const coveredProdIds = new Set();
-      const coveredProdTitles = new Set();
-      filtered.forEach(it => {
-        if (it.id) coveredProdIds.add(String(it.id));
-        if (it.original_product_id) coveredProdIds.add(String(it.original_product_id));
-        if (it.title) coveredProdTitles.add(it.title.trim().toLowerCase());
-      });
+  const validLineItems = getQuotationLineItems({ ...source, products: recalculatedProducts });
+  const calculatedSum = validLineItems.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
 
-      recalculatedProducts.forEach((p, pIdx) => {
-        const isCovered = (p.id && (coveredProdIds.has(String(p.id)))) ||
-                          (p.title && coveredProdTitles.has((p.title || '').trim().toLowerCase()));
-        if (!isCovered) {
-          const q = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
-          const pAmt = (parseFloat(p.amount) > 0 ? parseFloat(p.amount) : 0) ||
-                       (parseFloat(p.rounded_total) > 0 ? parseFloat(p.rounded_total) : 0) ||
-                       (Math.round(parseFloat(p.grand_total) || 0));
-          const r = q > 0 ? Number((pAmt / q).toFixed(2)) : pAmt;
-          filtered.push({
-            ...p,
-            id: p.id || `line_missing_${pIdx + 1}`,
-            original_product_id: p.id,
-            original_index: pIdx,
-            is_frame_product: false,
-            title: p.title || `PRODUCT ${pIdx + 1}`,
-            specification: p.specification || '',
-            show_specification: p.show_specification !== undefined ? Boolean(p.show_specification) : Boolean(p.specification && p.specification.trim()),
-            units: p.units || 'LS',
-            quantity: q,
-            rate: r,
-            amount: pAmt,
-            rounded_total: pAmt
-          });
-        }
-      });
-
-      validLineItems = filtered;
-    }
-  }
-
-  const quotationLineItemsSum = validLineItems
-    ? validLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0)
-    : 0;
-
-  const calculatedSum = quotationLineItemsSum > 0
-    ? quotationLineItemsSum
-    : recalculatedProducts.reduce((acc, p) => {
-        const pAmt = (parseFloat(p.amount) > 0 ? parseFloat(p.amount) : 0) ||
-                     (parseFloat(p.rounded_total) > 0 ? parseFloat(p.rounded_total) : 0) ||
-                     (Math.round(parseFloat(p.grand_total) || 0));
-        return acc + pAmt;
-      }, 0);
-
-  const overallRoundedTotal = (source.custom_amount_override && source.custom_rounded_total !== undefined && parseFloat(source.custom_rounded_total) > 0)
-    ? parseFloat(source.custom_rounded_total) || 0
-    : (recalculatedProducts.length > 0 ? calculatedSum : (parseFloat(source.rounded_total) || Math.round(parseFloat(source.grand_total) || 0)));
-
-  const isTaxEnabled = source.include_tax !== undefined
-    ? Boolean(source.include_tax)
-    : (source.tax_enabled !== undefined
-        ? Boolean(source.tax_enabled)
-        : (source.hide_tax ? false : (source.gst_percent !== 0)));
-
-  const transportationTotal = getTransportationCharges(source);
-  const taxableTotal = Math.max(0, overallRoundedTotal - transportationTotal);
-  const gstPercent = source.gst_percent !== undefined ? parseFloat(source.gst_percent) : 18;
-  const gstAmount = !isTaxEnabled
-    ? 0
-    : (source.gst_amount !== undefined && source._customGstAmount
-        ? parseFloat(source.gst_amount)
-        : Math.round(taxableTotal * (gstPercent / 100)));
-
-  const customAdjustments = Array.isArray(source.custom_adjustments) ? source.custom_adjustments : [];
-  const adjustmentsTotal = customAdjustments.reduce((sum, adj) => {
-    const amt = parseFloat(adj.amount) || 0;
-    return adj.type === 'subtract' ? sum - amt : sum + amt;
-  }, 0);
-
-  const grandTotalWithTax = overallRoundedTotal + gstAmount + adjustmentsTotal;
+  const selectedOption = source.options?.[source.activeOptionIndex ?? source.active_option_index ?? 0];
+  const taxSettings = {
+    ...selectedOption,
+    ...source,
+    gst_basis: source.gst_basis ?? selectedOption?.gst_basis,
+    include_tax: source.include_tax ?? source.tax_enabled
+      ?? (source.hide_tax ? false : selectedOption?.include_tax),
+    gst_percent: source.gst_percent ?? selectedOption?.gst_percent,
+    custom_amount_override: source.custom_amount_override ?? selectedOption?.custom_amount_override,
+    custom_rounded_total: source.custom_rounded_total ?? selectedOption?.custom_rounded_total
+  };
+  const {
+    subtotal: overallRoundedTotal, isTaxEnabled, gstPercent, gstAmount,
+    adjustments: customAdjustments, total: grandTotalWithTax
+  } = getQuotationTotals(taxSettings, calculatedSum);
 
   const overallMaterialTotal = recalculatedProducts.reduce((acc, p) => acc + (p.material_total || 0), 0);
   const overallExpensesTotal = recalculatedProducts.reduce((acc, p) => acc + (p.expenses_total || 0), 0);
@@ -721,88 +677,13 @@ export function recalculateQuoteTotals(source = {}) {
         }))
       : [createDefaultProduct(1, '', source.designer_name, source.estimator_name)];
 
-    let validOptLineItems = null;
-    if (Array.isArray(opt.quotation_line_items) && opt.quotation_line_items.length > 0) {
-      const validOptProductIds = new Set(optProducts.map(p => p.id).filter(Boolean));
-      const validOptProductTitles = new Set(optProducts.map(p => (p.title || '').trim().toLowerCase()).filter(Boolean));
-      const filtered = opt.quotation_line_items.filter(item => {
-        if (item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')) return true;
-        if (item.is_manual || item.is_custom_item) return true;
-        if (item.id && validOptProductIds.has(item.id)) return true;
-        if (item.original_product_id && validOptProductIds.has(item.original_product_id)) return true;
-        const itemTitle = (item.title || '').trim().toLowerCase();
-        if (itemTitle && validOptProductTitles.has(itemTitle)) return true;
-        return false;
-      });
-      if (filtered.length > 0) {
-        // Find which products from optProducts are NOT covered by filtered line items
-        const coveredOptIds = new Set();
-        const coveredOptTitles = new Set();
-        filtered.forEach(it => {
-          if (it.id) coveredOptIds.add(String(it.id));
-          if (it.original_product_id) coveredOptIds.add(String(it.original_product_id));
-          if (it.title) coveredOptTitles.add(it.title.trim().toLowerCase());
-        });
+    const validOptLineItems = getQuotationLineItems({ ...source, ...opt, products: optProducts, quotation_line_items: opt.quotation_line_items });
+    const optSum = validOptLineItems.reduce((sum, item) => sum + (parseFloat(item.amount) || 0), 0);
 
-        optProducts.forEach((p, pIdx) => {
-          const isCovered = (p.id && (coveredOptIds.has(String(p.id)))) ||
-                            (p.title && coveredOptTitles.has((p.title || '').trim().toLowerCase()));
-          if (!isCovered) {
-            const q = parseFloat(p.quantity !== undefined ? p.quantity : 1) || 1;
-            const pAmt = (parseFloat(p.amount) > 0 ? parseFloat(p.amount) : 0) ||
-                         (parseFloat(p.rounded_total) > 0 ? parseFloat(p.rounded_total) : 0) ||
-                         (Math.round(parseFloat(p.grand_total) || 0));
-            const r = q > 0 ? Number((pAmt / q).toFixed(2)) : pAmt;
-            filtered.push({
-              ...p,
-              id: p.id || `opt_line_missing_${pIdx + 1}`,
-              original_product_id: p.id,
-              original_index: pIdx,
-              is_frame_product: false,
-              title: p.title || `PRODUCT ${pIdx + 1}`,
-              specification: p.specification || '',
-              show_specification: p.show_specification !== undefined ? Boolean(p.show_specification) : Boolean(p.specification && p.specification.trim()),
-              units: p.units || 'LS',
-              quantity: q,
-              rate: r,
-              amount: pAmt,
-              rounded_total: pAmt
-            });
-          }
-        });
-
-        validOptLineItems = filtered;
-      }
-    }
-
-    const optLineItemsSum = validOptLineItems
-      ? validOptLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0)
-      : 0;
-
-    const optSum = optLineItemsSum > 0
-      ? optLineItemsSum
-      : optProducts.reduce((acc, p) => {
-          const pAmt = (parseFloat(p.amount) > 0 ? parseFloat(p.amount) : 0) ||
-                       (parseFloat(p.rounded_total) > 0 ? parseFloat(p.rounded_total) : 0) ||
-                       (Math.round(parseFloat(p.grand_total) || 0));
-          return acc + pAmt;
-        }, 0);
-
-    const optRounded = (opt.custom_amount_override && opt.custom_rounded_total !== undefined && parseFloat(opt.custom_rounded_total) > 0)
-      ? parseFloat(opt.custom_rounded_total) || 0
-      : (optProducts.length > 0 ? optSum : (parseFloat(opt.rounded_total) || 0));
-
-    const optTransportationTotal = getTransportationCharges(opt);
-    const optTaxable = Math.max(0, optRounded - optTransportationTotal);
-    const optTax = opt.include_tax !== undefined ? Boolean(opt.include_tax) : true;
-    const optGstPct = opt.gst_percent !== undefined ? parseFloat(opt.gst_percent) : 18;
-    const optGstAmt = !optTax ? 0 : Math.round(optTaxable * (optGstPct / 100));
-    const optAdjustments = Array.isArray(opt.custom_adjustments) ? opt.custom_adjustments : [];
-    const optAdjTotal = optAdjustments.reduce((sum, adj) => {
-      const amt = parseFloat(adj.amount) || 0;
-      return adj.type === 'subtract' ? sum - amt : sum + amt;
-    }, 0);
-    const optGrandTotal = optRounded + optGstAmt + optAdjTotal;
+    const {
+      subtotal: optRounded, isTaxEnabled: optTax, gstPercent: optGstPct, gstAmount: optGstAmt,
+      adjustments: optAdjustments, total: optGrandTotal
+    } = getQuotationTotals(opt, optSum);
 
     return {
       ...opt,
@@ -838,6 +719,7 @@ export function recalculateQuoteTotals(source = {}) {
     gst_percent: gstPercent,
     gst_amount: gstAmount,
     custom_adjustments: customAdjustments,
+    gst_basis: taxSettings.gst_basis,
     grand_total_with_tax: grandTotalWithTax,
     overall_material_total: Number(overallMaterialTotal.toFixed(2)),
     overall_expenses_total: Number(overallExpensesTotal.toFixed(2)),
@@ -948,6 +830,115 @@ export function numberToIndianRupeesWords(amount) {
   return finalWords.replace(/\s+/g, ' ');
 }
 
+const CONSUMABLE_SPEC_PATTERN = /\b(paper\s*drawing|wire|silicon|silicone|gum|glue|adhesive|tape|screw|rivet|fastener|nut|bolt)\b/i;
+
+export function getActiveMaterialNames(materialItems) {
+  let items = [];
+  if (Array.isArray(materialItems)) {
+    items = materialItems;
+  } else if (typeof materialItems === 'string') {
+    try { items = JSON.parse(materialItems || '[]'); } catch (e) { items = []; }
+  }
+  if (!Array.isArray(items) || items.length === 0) return [];
+
+  const isRowActive = (m) => {
+    if (!m || typeof m !== 'object') return false;
+    const qty = parseFloat(m.sqft !== undefined ? m.sqft : m.qty) || 0;
+    const total = parseFloat(m.total !== undefined ? m.total : m.amount) || 0;
+    const w = parseFloat(m.width) || 0;
+    const h = parseFloat(m.height) || 0;
+    return qty > 0 || total > 0 || (w > 0 && h > 0);
+  };
+
+  const activeRows = items.some(isRowActive) ? items.filter(isRowActive) : items;
+  const seen = new Set();
+  const names = [];
+  for (const m of activeRows) {
+    const name = (m?.name || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
+export function buildSpecificationFromMaterials(materialItems, includeConsumables = false) {
+  const names = getActiveMaterialNames(materialItems);
+  const filtered = includeConsumables ? names : names.filter(n => !CONSUMABLE_SPEC_PATTERN.test(n));
+  return (filtered.length > 0 ? filtered : names).join(', ');
+}
+
+export function enrichSpecificationWithMaterials(spec, materialItems) {
+  const rawSpec = typeof spec === 'string' ? spec.trim() : '';
+  const activeNames = getActiveMaterialNames(materialItems);
+  if (activeNames.length === 0) return rawSpec;
+
+  const nonConsumables = activeNames.filter(n => !CONSUMABLE_SPEC_PATTERN.test(n));
+  const pool = nonConsumables.length > 0 ? nonConsumables : activeNames;
+
+  if (!rawSpec) {
+    return pool.join(', ');
+  }
+
+  const groups = {
+    ss: pool.filter(n => /\bss\b|stainless|titanium|channel|projection/i.test(n) && !/acrylic|\bacp\b|\bpvc\b|led|power\s*supply/i.test(n)),
+    acrylic: pool.filter(n => /acrylic|led\s*special|black\s*502|opal|clear\s*sheet/i.test(n) && !/direct\s*print/i.test(n)),
+    tray: pool.filter(n => /\bacp\b|\bpvc\b|tray/i.test(n)),
+    led: pool.filter(n => /led\s*strip|led\s*module|\bneon\b/i.test(n)),
+    powerSupply: pool.filter(n => /power\s*supply|\bsmps\b|driver/i.test(n)),
+  };
+
+  const specLower = rawSpec.toLowerCase();
+  const parts = rawSpec.split(',').map(s => s.trim()).filter(Boolean);
+  const out = [];
+  const seenOut = new Set();
+  const pushUnique = (text) => {
+    for (const piece of String(text).split(',').map(s => s.trim()).filter(Boolean)) {
+      const k = piece.toLowerCase();
+      if (!seenOut.has(k)) {
+        seenOut.add(k);
+        out.push(piece);
+      }
+    }
+  };
+
+  for (const part of parts) {
+    const hasSpecificSsFinish = /\b(gold|silver|rose|mirror|brush|brushed|black|copper|bronze|titanium|matte|glossy|colour|color)\b/i.test(part);
+    if (groups.ss.length > 0 && (/\bss\b|stainless|\bprojection\b/i.test(part)) && !hasSpecificSsFinish) {
+      groups.ss.forEach(pushUnique);
+      continue;
+    }
+
+    const hasPsBrandOrWatt = /\b(\d+\s*w|impex|osram|meanwell|mean\s*well)\b/i.test(part);
+    if (groups.powerSupply.length > 0 && /\b(power\s*supply|smps|driver)\b/i.test(part) && !hasPsBrandOrWatt) {
+      groups.powerSupply.forEach(pushUnique);
+      continue;
+    }
+
+    const hasLedColor = /\b(white|warm|cool|yellow|blue|red|green|rgb|amber|pink|2\s*year|5\s*year)\b/i.test(part);
+    if (groups.led.length > 0 && /\b(led\s*strip|led\s*module|led\s*light)\b/i.test(part) && !hasLedColor) {
+      groups.led.forEach(pushUnique);
+      continue;
+    }
+
+    if (groups.acrylic.length > 0 && /^\d*\s*mm\s*(?:grade\s*\d+\s*)?acrylic$/i.test(part) && !groups.acrylic.some(n => specLower.includes(n.toLowerCase()))) {
+      groups.acrylic.forEach(pushUnique);
+      continue;
+    }
+
+    if (groups.tray.length > 0 && /^(?:led\s*tray\s*acp|acp\s*tray|pvc\s*tray|led\s*tray)$/i.test(part) && !groups.tray.some(n => specLower.includes(n.toLowerCase()))) {
+      groups.tray.forEach(pushUnique);
+      continue;
+    }
+
+    pushUnique(part);
+  }
+
+  return out.join(', ');
+}
+
 /**
  * Get display line items for the Client Quotation Document.
  * Automatically outputs Structure & Frame Materials as a separate product titled 'MS Work'.
@@ -980,114 +971,75 @@ export function getQuotationLineItems(quoteData = {}) {
       ];
 
   const isSeparateMsWork = quoteData.ms_rate_mode !== 'combined';
+  const isFrameLine = row => row.is_frame_product || row.title?.trim().toLowerCase() === 'ms work';
 
-  // If quotation_line_items has been customized, ensure it only contains items valid for rawProducts AND matches ms_rate_mode
   if (Array.isArray(quoteData.quotation_line_items) && quoteData.quotation_line_items.length > 0) {
-    const hasFrameItem = quoteData.quotation_line_items.some(item =>
-      item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')
-    );
-
-    const anyProdHasFrame = rawProducts.some(p => {
-      let fItems = [];
-      if (Array.isArray(p.frame_items)) fItems = p.frame_items;
-      else if (typeof p.frame_items === 'string') {
-        try { fItems = JSON.parse(p.frame_items || '[]'); } catch (e) {}
+    const generatedRows = getQuotationLineItems({ ...quoteData, quotation_line_items: null });
+    const matchedRows = new Set();
+    const manualIds = new Set();
+    const result = [];
+    for (const item of quoteData.quotation_line_items) {
+      const isManual = item.is_manual || item.is_custom_item;
+      const candidates = generatedRows.filter(row => Boolean(isFrameLine(row)) === Boolean(isFrameLine(item)));
+      const targetId = item.original_product_id ?? item.id;
+      let match = targetId != null && candidates.find(row => String(row.id) === String(targetId));
+      if (!match && !isManual && item.original_product_id == null) {
+        const title = item.title?.trim().toLowerCase();
+        if (item.parent_product_id != null) {
+          match = candidates.find(row => row.parent_product_id === item.parent_product_id);
+        } else if (title) {
+          const titleMatches = candidates.filter(row => row.title?.trim().toLowerCase() === title);
+          match = titleMatches.length === 1
+            ? titleMatches[0]
+            : titleMatches.find(row => row.original_index === item.original_index);
+        }
       }
-      const isInc = p.include_frame !== undefined ? Boolean(p.include_frame) : (fItems.length > 0);
-      const fTot = isInc ? fItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0) : 0;
-      const tfs = p.total_frame_section !== undefined && p.total_frame_section > 0 ? parseFloat(p.total_frame_section) : (fTot + (p.frame_margin_amount || 0));
-      return isInc && (tfs > 0 || fItems.length > 0);
-    });
 
-    const isModeMismatch = (!isSeparateMsWork && hasFrameItem) || (isSeparateMsWork && anyProdHasFrame && !hasFrameItem);
-
-    if (!isModeMismatch) {
-      const validProductIds = new Set(rawProducts.map(p => p.id).filter(Boolean));
-      const validProductTitles = new Set(rawProducts.map(p => (p.title || '').trim().toLowerCase()).filter(Boolean));
-
-      const filtered = quoteData.quotation_line_items.filter(item => {
-        if (item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')) {
-          return isSeparateMsWork;
-        }
-        if (item.is_manual || item.is_custom_item) {
-          return true;
-        }
-        if (item.id && validProductIds.has(item.id)) {
-          return true;
-        }
-        if (item.original_product_id && validProductIds.has(item.original_product_id)) {
-          return true;
-        }
-        const itemTitle = (item.title || '').trim().toLowerCase();
-        if (itemTitle && validProductTitles.has(itemTitle)) {
-          return true;
-        }
-        return false;
-      });
-
-      if (filtered.length > 0) {
-        // Find which products from rawProducts are NOT covered in filtered line items
-        const coveredIds = new Set();
-        const coveredTitles = new Set();
-        filtered.forEach(it => {
-          if (it.id) coveredIds.add(String(it.id));
-          if (it.original_product_id) coveredIds.add(String(it.original_product_id));
-          if (it.title) coveredTitles.add(it.title.trim().toLowerCase());
-        });
-
-        rawProducts.forEach((prod, pIdx) => {
-          const isCovered = (prod.id && coveredIds.has(String(prod.id))) ||
-                            (prod.title && coveredTitles.has((prod.title || '').trim().toLowerCase()));
-          if (!isCovered) {
-            const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-            const amt = (parseFloat(prod.amount) > 0 ? parseFloat(prod.amount) : 0) ||
-                        (parseFloat(prod.rounded_total) > 0 ? parseFloat(prod.rounded_total) : 0) ||
-                        (Math.round(parseFloat(prod.grand_total) || 0));
-            const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-
-            filtered.push({
-              ...prod,
-              id: prod.id || `prod_${pIdx + 1}`,
-              original_product_id: prod.id,
-              original_index: pIdx,
-              is_frame_product: false,
-              title: prod.title || `PRODUCT ${pIdx + 1}`,
-              specification: prod.specification || '',
-              show_specification: prod.show_specification !== undefined
-                ? Boolean(prod.show_specification)
-                : Boolean(prod.specification && prod.specification.trim()),
-              units: prod.units || 'LS',
-              quantity: q,
-              rate: r,
-              amount: amt,
-              rounded_total: amt
-            });
-          }
-        });
-
-        return filtered.map(item => ({
+      if (match) {
+        if (matchedRows.has(match)) continue;
+        matchedRows.add(match);
+        const quantity = item.quantity === undefined ? match.quantity : (parseFloat(item.quantity) || 0);
+        const amount = item.manual_price || isManual ? (parseFloat(item.amount) || 0) : match.amount;
+        const resolvedSpec = isManual
+          ? (item.specification ?? match.specification ?? '')
+          : enrichSpecificationWithMaterials(item.specification ?? match.specification ?? '', match.material_items);
+        result.push({
+          ...match,
           ...item,
-          show_specification: item.show_specification !== undefined
-            ? Boolean(item.show_specification)
-            : Boolean(item.specification && item.specification.trim())
-        }));
+          specification: resolvedSpec,
+          id: match.id,
+          original_index: match.original_index,
+          parent_product_id: match.parent_product_id,
+          quantity,
+          amount,
+          rounded_total: amount,
+          rate: quantity > 0 ? Number((amount / quantity).toFixed(2)) : amount
+        });
+      } else if (isManual && item.original_product_id == null && item.parent_product_id == null) {
+        const id = item.id == null ? null : String(item.id);
+        if (id && manualIds.has(id)) continue;
+        if (id) manualIds.add(id);
+        result.push(item);
       }
     }
+    return [...result, ...generatedRows.filter(row => !matchedRows.has(row))];
   }
 
-  // 1. Filter out any accidental duplicate MS Work rows from prior state saves
-  let seenFrameProduct = false;
-  const cleanProducts = rawProducts.filter(p => {
-    const isFrame = p.is_frame_product || (p.title && p.title.toLowerCase().trim() === 'ms work');
-    if (isFrame) {
-      if (!isSeparateMsWork) return false;
-      if (seenFrameProduct) return false;
-      seenFrameProduct = true;
+  const hasCalculatedFrame = rawProducts.some(product => !isFrameLine(product) &&
+    product.include_frame !== false && Number(product.total_frame_section ?? product.frame_total) > 0);
+  let seenLegacyFrame = false;
+  const seenProductIds = new Set();
+  const cleanProducts = rawProducts.filter(product => {
+    if (isFrameLine(product)) {
+      if (hasCalculatedFrame || seenLegacyFrame) return false;
+      seenLegacyFrame = true;
     }
+    if (product.id == null) return true;
+    const id = String(product.id);
+    if (seenProductIds.has(id)) return false;
+    seenProductIds.add(id);
     return true;
   });
-
-  const alreadyHasFrameProduct = seenFrameProduct;
 
   const lineItems = [];
   cleanProducts.forEach((prod, pIdx) => {
@@ -1115,43 +1067,6 @@ export function getQuotationLineItems(quoteData = {}) {
       return;
     }
 
-    // If MS Work is already in the list as a separate item, do NOT split this product again
-    if (alreadyHasFrameProduct) {
-      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-      let amt = 0;
-      if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
-        amt = parseFloat(prod.custom_rounded_total) || 0;
-      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
-        amt = parseFloat(prod.amount);
-      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
-        amt = parseFloat(prod.rounded_total);
-      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
-        amt = Math.round(parseFloat(prod.grand_total));
-      } else if (prod.rate !== undefined && parseFloat(prod.rate) > 0) {
-        amt = Math.round(q * parseFloat(prod.rate));
-      }
-      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-
-      lineItems.push({
-        ...prod,
-        id: prod.id || `prod_${pIdx + 1}`,
-        original_index: pIdx,
-        is_frame_product: false,
-        title: prod.title || `PRODUCT ${pIdx + 1}`,
-        specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined
-          ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
-        units: prod.units || 'LS',
-        quantity: q,
-        rate: r,
-        amount: amt,
-        rounded_total: amt
-      });
-      return;
-    }
-
-    // Check if structure & frame materials are included for this product
     let frameItems = [];
     if (Array.isArray(prod.frame_items)) {
       frameItems = prod.frame_items;
@@ -1164,7 +1079,7 @@ export function getQuotationLineItems(quoteData = {}) {
       ? parseFloat(prod.total_frame_section)
       : (frameTotal + (prod.frame_margin_amount || 0));
 
-    if (isFrameIncluded && (totalFrameSection > 0 || frameItems.length > 0) && isSeparateMsWork) {
+    if (isFrameIncluded && totalFrameSection > 0 && isSeparateMsWork) {
       // 1. Main Signage Product
       let mainSignageAmt = 0;
       if (prod.main_signage_total !== undefined && prod.main_signage_total > 0) {
@@ -1184,6 +1099,7 @@ export function getQuotationLineItems(quoteData = {}) {
 
       const mainQty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
       const mainRate = mainQty > 0 ? Number((mainSignageAmt / mainQty).toFixed(2)) : mainSignageAmt;
+      const enrichedSpec = enrichSpecificationWithMaterials(prod.specification || '', prod.material_items);
 
       lineItems.push({
         ...prod,
@@ -1191,10 +1107,10 @@ export function getQuotationLineItems(quoteData = {}) {
         original_index: pIdx,
         is_frame_product: false,
         title: prod.title || `PRODUCT ${pIdx + 1}`,
-        specification: prod.specification || '',
+        specification: enrichedSpec,
         show_specification: prod.show_specification !== undefined
           ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
+          : Boolean(enrichedSpec && enrichedSpec.trim()),
         units: prod.units || 'LS',
         quantity: mainQty,
         rate: mainRate,
@@ -1203,7 +1119,14 @@ export function getQuotationLineItems(quoteData = {}) {
       });
 
       // 2. MS Work Product (Structure & Frame)
-      const frameAmt = Math.round(totalFrameSection);
+      const combinedAmount = Number(prod.rounded_total ?? prod.amount);
+      const frameAmt = Math.min(Math.round(totalFrameSection), Number.isFinite(combinedAmount) ? Math.max(0, combinedAmount) : Infinity);
+      if (Number.isFinite(combinedAmount)) {
+        const signageRow = lineItems.at(-1);
+        signageRow.amount = Math.max(0, combinedAmount - frameAmt);
+        signageRow.rounded_total = signageRow.amount;
+        signageRow.rate = Number((signageRow.amount / mainQty).toFixed(2));
+      }
       lineItems.push({
         id: `${prod.id || `prod_${pIdx + 1}`}_ms_work`,
         parent_product_id: prod.id || `prod_${pIdx + 1}`,
@@ -1234,6 +1157,7 @@ export function getQuotationLineItems(quoteData = {}) {
         amt = Math.round(q * parseFloat(prod.rate));
       }
       const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
+      const enrichedSpec = enrichSpecificationWithMaterials(prod.specification || '', prod.material_items);
 
       lineItems.push({
         ...prod,
@@ -1241,10 +1165,10 @@ export function getQuotationLineItems(quoteData = {}) {
         original_index: pIdx,
         is_frame_product: false,
         title: prod.title || `PRODUCT ${pIdx + 1}`,
-        specification: prod.specification || '',
+        specification: enrichedSpec,
         show_specification: prod.show_specification !== undefined
           ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
+          : Boolean(enrichedSpec && enrichedSpec.trim()),
         units: prod.units || 'LS',
         quantity: q,
         rate: r,

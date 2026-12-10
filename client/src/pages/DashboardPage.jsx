@@ -101,7 +101,12 @@ export default function DashboardPage({
     try {
       if (!isSilent) setLoading(true);
       const res = await axios.get('/api/quotes');
-      const fresh = res.data || [];
+      const fresh = [...(res.data || [])].sort((a, b) => {
+        const numA = parseInt(String(a.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
+        const numB = parseInt(String(b.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
+        if (numB !== numA) return numB - numA;
+        return (b.id || 0) - (a.id || 0);
+      });
       setQuotes(prev => {
         // Fast signature comparison to avoid unnecessary re-renders while updating live
         const prevSign = prev.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}_${q.rounded_total || ''}`).join('|');
@@ -225,7 +230,7 @@ export default function DashboardPage({
     });
   }, [quotes, searchTerm, statusFilter]);
 
-  const totalEstimateValue = quotes.reduce((acc, q) => acc + (parseFloat(q.rounded_total || q.grand_total) || 0), 0);
+  const totalEstimateValue = quotes.reduce((acc, q) => acc + (parseFloat(q.grand_total ?? q.rounded_total) || 0), 0);
 
   return (
     <div className="space-y-8 animate-fadeIn w-full pt-6">
@@ -396,7 +401,7 @@ export default function DashboardPage({
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">{q.designer_name || 'N/A'}</span>
                     </td>
                     <td className="p-3 text-right font-mono font-extrabold text-sm text-slate-900 dark:text-white">
-                      ₹{(q.rounded_total || Math.round(q.grand_total || 0)).toLocaleString()}
+                      ₹{(q.grand_total ?? q.rounded_total ?? 0).toLocaleString()}
                     </td>
                     <td className="p-3 text-center">
                       <div className="flex flex-col items-center gap-1">

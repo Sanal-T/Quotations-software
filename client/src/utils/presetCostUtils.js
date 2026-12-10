@@ -36,6 +36,7 @@ export function calculatePresetProductionCosts(presets = [], quotes = []) {
         const opts = typeof q.options === 'string' ? JSON.parse(q.options || '[]') : (q.options || []);
         (opts || []).forEach(opt => {
           (opt.products || []).forEach(p => {
+            if (p.id && products.some(existing => existing.quote_db_id === q.id && existing.id === p.id)) return;
             products.push({
               ...p,
               quote_db_id: q.id,
@@ -96,8 +97,8 @@ export function calculatePresetProductionCosts(presets = [], quotes = []) {
     const labourItems = toArray(preset.labour_items);
     const frameItems = toArray(preset.frame_items);
 
-    const templateMatCost = matItems.reduce((acc, it) => acc + ((parseFloat(it?.sqft) || 1) * (parseFloat(it?.rate) || 0)), 0);
-    const templateLabourCost = labourItems.reduce((acc, it) => acc + ((parseFloat(it?.qty) || 1) * (parseFloat(it?.rate || it?.cost || it?.amount) || 0)), 0);
+    const templateMatCost = matItems.reduce((acc, it) => acc + ((parseFloat(it?.sqft ?? 1) || 0) * (parseFloat(it?.rate) || 0)), 0);
+    const templateLabourCost = labourItems.reduce((acc, it) => acc + ((parseFloat(it?.qty ?? 1) || 0) * (parseFloat(it?.rate || it?.cost || it?.amount) || 0)), 0);
     const templateFrameCost = frameItems.reduce((acc, it) => acc + (parseFloat(it?.total || it?.amount || it?.cost) || 0), 0);
     const templateCost = Math.round(templateMatCost + templateLabourCost + templateFrameCost);
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { isAcpWorkCategory } from '../utils/presetUtils';
+import { enrichSpecificationWithMaterials } from '../utils/productUtils';
 import { Grid, Layers, Trash2 } from 'lucide-react';
 
 export default function ProductionEstimateDocument({
@@ -493,7 +494,10 @@ export default function ProductionEstimateDocument({
                 />
               ) : (
                 <span className="font-semibold text-slate-900 text-[11.5px] leading-tight inline-block">
-                  {currentProd.specification || currentProd.work_description || quoteData.specification || quoteData.work_description || '-'}
+                  {enrichSpecificationWithMaterials(
+                    currentProd.specification || currentProd.work_description || quoteData.specification || quoteData.work_description || '',
+                    currentMaterials
+                  ) || '-'}
                 </span>
               )}
             </div>

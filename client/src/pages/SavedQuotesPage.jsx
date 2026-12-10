@@ -110,7 +110,12 @@ export default function SavedQuotesPage({
     try {
       if (!isSilent) setLoading(true);
       const res = await axios.get('/api/saved-quotes');
-      const fresh = res.data || [];
+      const fresh = (res.data || []).filter(quote => quote.saved_to_vault).sort((a, b) => {
+        const numA = parseInt(String(a.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
+        const numB = parseInt(String(b.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
+        if (numB !== numA) return numB - numA;
+        return (b.id || 0) - (a.id || 0);
+      });
       setSavedQuotes(prev => {
         const prevSign = prev.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}`).join('|');
         const freshSign = fresh.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}`).join('|');
@@ -160,7 +165,7 @@ export default function SavedQuotesPage({
   // Statistics Summary
   const stats = useMemo(() => {
     const totalCount = savedQuotes.length;
-    const totalValuation = savedQuotes.reduce((acc, q) => acc + (parseFloat(q.rounded_total || q.grand_total) || 0), 0);
+    const totalValuation = savedQuotes.reduce((acc, q) => acc + (parseFloat(q.grand_total ?? q.rounded_total) || 0), 0);
     const bsCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'BS').length;
     const isCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'IS').length;
     const esCount = savedQuotes.filter(q => getCategoryInfo(q.category).code === 'ES').length;
@@ -446,7 +451,7 @@ export default function SavedQuotesPage({
                   <div className="bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
                     <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase">Quoted Total:</span>
                     <span className="text-base font-black font-mono text-amber-600 dark:text-amber-400">
-                      ₹{(q.rounded_total || q.grand_total || 0).toLocaleString()}
+                      ₹{(q.grand_total ?? q.rounded_total ?? 0).toLocaleString()}
                     </span>
                   </div>
                 </div>

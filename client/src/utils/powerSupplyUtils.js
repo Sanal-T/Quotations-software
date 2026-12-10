@@ -1,4 +1,137 @@
 export const POWER_SUPPLY_OPTIONS = [
+  // 0: LED Power Supply (Default)
+  {
+    id: 'led_ps_60w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '60W',
+    name: 'LED Power Supply - 12V - 5A',
+    shortLabel: '60W (12V 5A)',
+    rate: 349,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_100w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '100W',
+    name: 'LED Power Supply 100 W',
+    shortLabel: '100W',
+    rate: 470,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_150w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '150W',
+    name: 'LED Power Supply 150 W',
+    shortLabel: '150W',
+    rate: 547,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_200w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '200W',
+    name: 'LED Power Supply 200 W',
+    shortLabel: '200W',
+    rate: 534,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_250w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '250W',
+    name: 'LED Power Supply 250 W',
+    shortLabel: '250W',
+    rate: 650,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_300w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '300W',
+    name: 'LED Power Supply 300 W',
+    shortLabel: '300W',
+    rate: 778,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_400w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '400W',
+    name: 'LED Power Supply 400 W',
+    shortLabel: '400W',
+    rate: 804,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_500w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '500W',
+    name: 'LED Power Supply 500 W',
+    shortLabel: '500W',
+    rate: 1177,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_600w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '600W',
+    name: 'LED Power Supply 600 W',
+    shortLabel: '600W',
+    rate: 1237,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_700w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '700W',
+    name: 'LED Power Supply 700 W',
+    shortLabel: '700W',
+    rate: 1415,
+    unit: 'nos'
+  },
+  {
+    id: 'led_ps_800w',
+    brand: 'LED Power Supply',
+    subdivision: 'LED Power Supply',
+    subdivisionIndex: 0,
+    warranty: 'Standard',
+    wattage: '800W',
+    name: 'LED Power Supply 800 W',
+    shortLabel: '800W',
+    rate: 1654,
+    unit: 'nos'
+  },
   // 1: 2 Year Warranty Impex
   {
     id: 'impex_100w',
@@ -357,9 +490,21 @@ export function calculateTotalLightingLoad(materialItems = []) {
  * - Single PSU <= 800W: Smallest available model >= targetWatts
  * - Multiple PSUs > 800W: Combination of 800W units + optimal remainder unit
  */
-export function recommendPowerSupplies(targetWatts = 0, brand = 'Impex') {
+export function recommendPowerSupplies(targetWatts = 0, brand = 'LED Power Supply') {
   if (!targetWatts || targetWatts <= 0) return [];
   
+  if (brand === 'LED Power Supply') {
+    const options = POWER_SUPPLY_OPTIONS.filter(option => option.brand === brand)
+      .sort((a, b) => parseFloat(a.wattage) - parseFloat(b.wattage));
+    const largest = options.at(-1);
+    const capacity = parseFloat(largest.wattage);
+    const count = Math.floor(targetWatts / capacity);
+    const remainder = targetWatts % capacity;
+    const tail = options.find(option => parseFloat(option.wattage) >= remainder);
+    if (!remainder || tail === largest) return [{ ...largest, count: count + Number(remainder > 0) }];
+    return [...(count ? [{ ...largest, count }] : []), { ...tail, count: 1 }];
+  }
+
   const isOsram = String(brand).toLowerCase().includes('osram');
   
   if (isOsram) {

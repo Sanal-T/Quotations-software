@@ -543,6 +543,125 @@ router.put('/custom/unit', (req, res) => {
   });
 });
 
+// UPDATE FULL CUSTOM MATERIAL (Name, Unit, Rate across custom_materials, presets, custom_dropdowns, and structure_materials)
+router.put('/custom', (req, res) => {
+  const { oldName, newName, unit, rate } = req.body;
+  if (!oldName || !newName || !String(newName).trim() || rate === undefined || isNaN(parseFloat(rate))) {
+    return res.status(400).json({ error: 'Valid oldName, newName, and rate are required.' });
+  }
+
+  const origName = String(oldName).trim();
+  const normOld = origName.toLowerCase();
+  const nextName = String(newName).trim();
+  const rateNum = parseFloat(rate);
+  const matUnit = unit ? normalizeUnit(unit) : 'NOS';
+
+  db.all("SELECT id, title, material_items FROM presets", [], (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+
+    db.all("SELECT id, name, options FROM custom_dropdowns", [], (cdErr, dropdownRows) => {
+      let updatedPresetsCount = 0;
+      let oldRate = null;
+
+      db.serialize(() => {
+        db.run("BEGIN TRANSACTION");
+
+        // 1. Update custom_materials (handle rename cleanly even if target name already exists)
+        if (normOld !== nextName.toLowerCase()) {
+          db.run("DELETE FROM custom_materials WHERE LOWER(TRIM(name)) = ?", [nextName.toLowerCase()]);
+        }
+        db.run(
+          "UPDATE custom_materials SET name = ?, unit = ?, rate = ? WHERE LOWER(TRIM(name)) = ?",
+          [nextName, matUnit, rateNum, normOld],
+          function (uErr) {
+            if (!uErr && this.changes === 0) {
+              db.run(
+                `INSERT INTO custom_materials (name, unit, rate, category)
+                 VALUES (?, ?, ?, 'Custom / Preset')
+                 ON CONFLICT(name) DO UPDATE SET unit = excluded.unit, rate = excluded.rate`,
+                [nextName, matUnit, rateNum]
+              );
+            }
+          }
+        );
+
+        // 2. Update all presets containing this material
+        const stmt = db.prepare("UPDATE presets SET material_items = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+        (rows || []).forEach(p => {
+          let items = [];
+          try { items = JSON.parse(p.material_items || '[]'); } catch (e) { items = []; }
+
+          let changed = false;
+          items.forEach(m => {
+            if ((m.name || '').trim().toLowerCase() === normOld) {
+              if (oldRate === null && m.rate !== undefined) oldRate = parseFloat(m.rate);
+              m.name = nextName;
+              m.unit = matUnit;
+              m.rate = rateNum;
+              const qty = parseFloat(m.sqft) || 0;
+              m.total = Number((qty * rateNum).toFixed(2));
+              changed = true;
+            }
+          });
+
+          if (changed) {
+            stmt.run(JSON.stringify(items), p.id);
+            updatedPresetsCount++;
+          }
+        });
+        stmt.finalize();
+
+        // 3. Update custom_dropdowns options if this material exists in any dropdown
+        if (!cdErr && Array.isArray(dropdownRows)) {
+          const cdStmt = db.prepare("UPDATE custom_dropdowns SET options = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?");
+          dropdownRows.forEach(cd => {
+            let opts = [];
+            try { opts = JSON.parse(cd.options || '[]'); } catch (e) { opts = []; }
+            let cdChanged = false;
+            opts.forEach(opt => {
+              if ((opt.name || '').trim().toLowerCase() === normOld) {
+                opt.name = nextName;
+                opt.unit = matUnit;
+                opt.rate = rateNum;
+                cdChanged = true;
+              }
+            });
+            if (cdChanged) {
+              cdStmt.run(JSON.stringify(opts), cd.id);
+            }
+          });
+          cdStmt.finalize();
+        }
+
+        // 4. Update structure_materials if matched
+        db.run(
+          "UPDATE structure_materials SET rate = ?, default_rate = ? WHERE LOWER(TRIM(item)) = ? OR LOWER(TRIM(item || ' - ' || unit)) = ?",
+          [rateNum, rateNum, normOld, normOld]
+        );
+
+        // 5. Rate History record if rate changed
+        if (oldRate !== null && Math.abs(oldRate - rateNum) > 0.01) {
+          const diff = rateNum - oldRate;
+          const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
+          db.run(
+            "INSERT INTO material_rate_history (material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?)",
+            [nextName, oldRate, rateNum, diff, pct, 'Presets Custom Materials Editor']
+          );
+        }
+
+        db.run("COMMIT", (commitErr) => {
+          if (commitErr) return res.status(500).json({ error: commitErr.message });
+          res.json({
+            success: true,
+            message: `Updated "${nextName}" (${matUnit}, ₹${rateNum})${updatedPresetsCount > 0 ? ` across ${updatedPresetsCount} preset(s)` : ''}.`,
+            updatedPresetsCount
+          });
+        });
+      });
+    });
+  });
+});
+
 // UPDATE CUSTOM MATERIAL RATE ACROSS ALL PRESETS & CUSTOM_MATERIALS
 router.put('/custom/rate', (req, res) => {
   const { materialName, newRate, unit } = req.body;
@@ -779,7 +898,7 @@ router.put('/:id', (req, res) => {
     const query = `UPDATE materials SET name = ?, unit = ?, default_rate = ?, category = ? WHERE id = ?`;
     db.run(query, [updatedName, updatedUnit, updatedRate, updatedCategory, id], function(updateErr) {
       if (updateErr) {
-        if (updateErr.message && updateErr.message.includes('UNIQUE constraint failed')) {
+        if (updateErr.code === '23505' || (updateErr.message && updateErr.message.includes('UNIQUE constraint failed'))) {
           return res.status(400).json({ error: `Material with name "${updatedName}" already exists.` });
         }
         return res.status(500).json({ error: updateErr.message });
@@ -918,18 +1037,18 @@ router.get('/tally-status', (req, res) => {
 });
 
 router.post('/sync-tally', async (req, res) => {
-  const { tallyHost, tallyPort, rates } = req.body;
+  const { rates } = req.body;
 
   // Option 1: Direct Tally rates array supplied (from XML/Excel upload or webhook)
   if (Array.isArray(rates) && rates.length > 0) {
     let updatedCount = 0;
-    const stmt = db.prepare("UPDATE materials SET default_rate = ? WHERE name LIKE ? OR name = ?");
+    const stmt = db.prepare("UPDATE materials SET default_rate = ? WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))");
 
     rates.forEach(item => {
       if (item.name && item.rate !== undefined) {
         const parsedRate = parseFloat(item.rate);
         if (!isNaN(parsedRate) && parsedRate >= 0) {
-          stmt.run(parsedRate, `%${item.name}%`, item.name, function() {
+          stmt.run(parsedRate, item.name, function() {
             if (this.changes > 0) updatedCount++;
           });
         }
@@ -946,7 +1065,7 @@ router.post('/sync-tally', async (req, res) => {
   }
 
   // Option 2: Live HTTP Query to Tally Cloud Server (103.25.126.203:9000)
-  const result = await performTallySync(tallyHost, tallyPort);
+  const result = await performTallySync();
   if (result.success) {
     res.json(result);
   } else {
@@ -985,7 +1104,7 @@ router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) 
           if (text.includes('material') || text.includes('item') || text.includes('particulars') || text.includes('description') || text === 'name') {
             nameColIdx = colNumber;
           }
-          if (text === 'rate' || text.includes('price') || text.includes('unit price') || text.includes('cost') || text.includes('amount')) {
+          if (text === 'rate' || ['unit rate', 'unit price', 'price', 'unit cost'].includes(text)) {
             rateColIdx = colNumber;
           }
           if (text.includes('quantity') || text === 'qty' || text === 'nos' || text.includes('count')) {
@@ -997,6 +1116,11 @@ router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) 
         });
       }
     });
+
+    if (rateColIdx < 1) {
+      require('fs').unlinkSync(filePath);
+      return res.status(400).json({ error: 'Use an explicit Rate or Unit Price column.' });
+    }
 
     worksheet.eachRow((row, rowNumber) => {
       const nameStr = (row.getCell(nameColIdx).text || row.getCell(nameColIdx).value || '').toString().trim();
@@ -1101,6 +1225,46 @@ router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) 
     const fs = require('fs');
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     res.status(500).json({ error: 'Failed to process Tally Excel file. Ensure it is exported as Excel (.xlsx).' });
+  }
+});
+
+// Export materials table as .xlsx
+router.post('/export-xlsx', async (req, res) => {
+  try {
+    const { sheetName = 'Materials', fileName = 'materials_export.xlsx', headers = [], rows = [] } = req.body || {};
+    const ExcelJS = require('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    const safeSheetName = String(sheetName).replace(/[\\/*?:[\]]/g, '').slice(0, 31) || 'Materials';
+    const sheet = workbook.addWorksheet(safeSheetName);
+
+    if (Array.isArray(headers) && headers.length > 0) {
+      const headerRow = sheet.addRow(headers);
+      headerRow.font = { bold: true };
+    }
+
+    if (Array.isArray(rows)) {
+      rows.forEach((r) => {
+        if (Array.isArray(r)) sheet.addRow(r);
+      });
+    }
+
+    sheet.columns.forEach((col, idx) => {
+      let maxLen = headers[idx] ? String(headers[idx]).length : 10;
+      col.eachCell({ includeEmpty: false }, (cell) => {
+        const len = String(cell.value ?? '').length;
+        if (len > maxLen) maxLen = len;
+      });
+      col.width = Math.min(Math.max(maxLen + 2, 10), 50);
+    });
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const safeFileName = String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_') || 'materials_export.xlsx';
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    res.send(Buffer.from(buffer));
+  } catch (err) {
+    console.error('XLSX export error:', err);
+    res.status(500).json({ error: 'Failed to generate .xlsx export' });
   }
 });
 

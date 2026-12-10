@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Sparkles, Layers, Save, Check, Settings, ChevronDown, ExternalLink } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { isAreaUnit } from '../utils/unitUtils';
+import { isAreaUnit, calculateQuantity } from '../utils/unitUtils';
 import { getCategoryInfo } from '../utils/presetUtils';
 import { STANDARD_OPERATIONAL_CHARGES } from './Step2Manager';
 import { useDialog } from '../context/DialogContext';

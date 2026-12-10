@@ -3,6 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+const db = require('./db');
+const { readSession, requireStaff } = require('./services/staffSession');
 
 const authRoutes = require('./routes/auth');
 const materialsRoutes = require('./routes/materials');
@@ -31,20 +33,30 @@ const uploadsDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
-app.use('/uploads', express.static(uploadsDir));
+app.use(readSession);
+app.use('/uploads', requireStaff, express.static(uploadsDir));
 
 // API Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/materials', materialsRoutes);
-app.use('/api/quotes', quotesRoutes);
-app.use('/api/saved-quotes', quotesRoutes);
-app.use('/api/export', exportRoutes);
-app.use('/api/presets', presetsRoutes);
-app.use('/api/custom-dropdowns', customDropdownsRoutes);
+app.use('/api/materials', requireStaff, materialsRoutes);
+app.use('/api/quotes', requireStaff, quotesRoutes);
+app.use('/api/saved-quotes', requireStaff, quotesRoutes);
+app.use('/api/export', requireStaff, exportRoutes);
+app.use('/api/presets', requireStaff, presetsRoutes);
+app.use('/api/custom-dropdowns', requireStaff, customDropdownsRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', app: 'Quotation & Estimation System API', time: new Date().toISOString() });
+});
+
+app.get('/api/ready', async (req, res) => {
+  try {
+    await db.pool.query('SELECT 1 FROM quotations LIMIT 1');
+    res.json({ status: 'ready' });
+  } catch {
+    res.status(503).json({ status: 'unavailable' });
+  }
 });
 
 // Serve frontend client build in production

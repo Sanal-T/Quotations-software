@@ -51,52 +51,45 @@ async function performTallySync(hostOverride, portOverride) {
     }, (res) => {
       let xmlData = '';
       res.on('data', chunk => xmlData += chunk);
-      res.on('end', () => {
-        const matches = [...xmlData.matchAll(/<DSPDISPNAME>(.*?)<\/DSPDISPNAME>[\s\S]*?<DSPCLRATE>(.*?)<\/DSPCLRATE>/gi)];
-        let syncCount = 0;
-
-        if (matches.length > 0) {
-          db.all("SELECT id, name, default_rate FROM materials", [], (err, existingMaterials) => {
-            if (err || !existingMaterials) return;
-
-            const matMap = new Map();
-            existingMaterials.forEach(m => matMap.set(m.name.toLowerCase().trim(), m));
-
-            matches.forEach(m => {
-              try {
-                const matName = m[1].trim();
-                const rawRate = m[2].replace(/[^0-9.]/g, '');
-                const rateVal = parseFloat(rawRate);
-
-                if (matName && !isNaN(rateVal) && rateVal > 0) {
-                  const existing = matMap.get(matName.toLowerCase());
-                  if (existing && Math.abs(existing.default_rate - rateVal) > 0.01) {
-                    const oldRate = existing.default_rate;
-                    const diff = rateVal - oldRate;
-                    const pct = oldRate > 0 ? parseFloat(((diff / oldRate) * 100).toFixed(2)) : 0;
-
-                    db.run("UPDATE materials SET default_rate = ? WHERE id = ?", [rateVal, existing.id], (uErr) => {
-                      if (!uErr) syncCount++;
-                    });
-
-                    db.run("INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                      [existing.id, existing.name, oldRate, rateVal, diff, pct, 'Tally Cloud Auto-Sync']
-                    );
-                  }
-                }
-              } catch (e) {}
-            });
-          });
+      res.on('end', async () => {
+        let client;
+        try {
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            throw new Error('Tally returned HTTP ' + res.statusCode);
+          }
+          const matches = [...xmlData.matchAll(/<DSPDISPNAME>(.*?)<\/DSPDISPNAME>[\s\S]*?<DSPCLRATE>(.*?)<\/DSPCLRATE>/gi)];
+          client = await db.pool.connect();
+          await client.query('BEGIN');
+          let updatedCount = 0;
+          for (const [, name, rawRate] of matches) {
+            const rate = Number.parseFloat(rawRate.trim().replace(/,/g, ''));
+            if (!Number.isFinite(rate) || rate <= 0) continue;
+            const { rows } = await client.query(
+              'SELECT id, name, default_rate FROM materials WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) FOR UPDATE',
+              [name]
+            );
+            if (rows.length !== 1) continue;
+            const item = rows[0];
+            const difference = rate - item.default_rate;
+            if (Math.abs(difference) <= 0.01) continue;
+            const percent = item.default_rate > 0 ? Math.round(difference / item.default_rate * 10000) / 100 : 0;
+            await client.query('UPDATE materials SET default_rate = $1 WHERE id = $2', [rate, item.id]);
+            await client.query(
+              'INSERT INTO material_rate_history (material_id, material_name, old_rate, new_rate, rate_diff, change_percent, source) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+              [item.id, item.name, item.default_rate, rate, difference, percent, 'Tally Cloud Auto-Sync']
+            );
+            updatedCount += 1;
+          }
+          await client.query('COMMIT');
+          lastSyncStatus = { status: 'Online', lastSyncedAt: new Date().toISOString(), updatedCount, message: 'Updated ' + updatedCount + ' material rates.' };
+          resolve({ success: true, ...lastSyncStatus });
+        } catch (error) {
+          if (client) await client.query('ROLLBACK').catch(() => {});
+          lastSyncStatus = { status: 'Offline', lastSyncedAt: new Date().toISOString(), updatedCount: 0, message: error.message };
+          resolve({ success: false, ...lastSyncStatus });
+        } finally {
+          client?.release();
         }
-
-        lastSyncStatus = {
-          status: 'Online',
-          lastSyncedAt: new Date().toISOString(),
-          updatedCount: syncCount,
-          message: `Live Tally Cloud Sync Active (${tallyHost}:${tallyPort}). Auto-updated ${syncCount} material rates.`
-        };
-
-        resolve({ success: true, ...lastSyncStatus });
       });
     });
 

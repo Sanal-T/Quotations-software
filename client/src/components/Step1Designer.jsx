@@ -1,3 +1,4 @@
+import { saveQuotation } from '../utils/saveQuotation';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { handleEnterKeyNavigation } from '../utils/keyboardNavigation';
@@ -43,7 +44,7 @@ import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, get
 import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
-import { getFrameItemWeight } from '../utils/productUtils';
+import { getFrameItemWeight, enrichSpecificationWithMaterials } from '../utils/productUtils';
 import axios from 'axios';
 import { useDialog } from '../context/DialogContext';
 
@@ -152,7 +153,7 @@ export default function Step1Designer({
   }, [currentMaterials]);
 
   const psRecommendations = useMemo(() => {
-    return recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+    return recommendPowerSupplies(lightingLoad.targetWatts, 'LED Power Supply');
   }, [lightingLoad.targetWatts]);
 
   const handleApplyPowerSupplies = (newRows = []) => {
@@ -544,7 +545,7 @@ export default function Step1Designer({
         project_name: projectName,
         status: 'Estimator Part'
       });
-      await axios.post('/api/quotes', {
+      await saveQuotation({
         ...updatedQuote,
         currentUser
       });
@@ -925,7 +926,7 @@ export default function Step1Designer({
 
   const handleAddPowerSupplyRow = () => {
     if (lightingLoad.hasLighting && lightingLoad.targetWatts > 0) {
-      const recs = recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+      const recs = recommendPowerSupplies(lightingLoad.targetWatts, 'LED Power Supply');
       if (recs.length > 0) {
         const newRows = recs.map(p => createPowerSupplyMaterialRow(p, p.count || 1));
         handleApplyPowerSupplies(newRows);
@@ -1678,9 +1679,21 @@ export default function Step1Designer({
           </div>
 
           <div className="md:col-span-12">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Product Specification / Size Details
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Product Specification / Size Details
+              </label>
+              <button
+                type="button"
+                onClick={() => updateQuoteData({
+                  specification: enrichSpecificationWithMaterials(currentProduct.specification || '', currentMaterials)
+                })}
+                className="text-[11px] font-semibold text-amber-600 hover:text-amber-700 dark:text-amber-400 cursor-pointer"
+                title="Update specification with full material names, colors & finishes from the Materials table"
+              >
+                Sync from Materials
+              </button>
+            </div>
             <input
               type="text"
               value={currentProduct.specification || ''}

@@ -4,6 +4,24 @@ const nodemailer = require('nodemailer');
 const fs = require('fs');
 const path = require('path');
 const db = require('../db');
+const { randomBytes, randomInt, scryptSync, timingSafeEqual } = require('node:crypto');
+const { setSession, revokeStaffSessions, requireStaff, requireManager, logout } = require('../services/staffSession');
+
+function hashPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  return 'scrypt$' + salt + '$' + scryptSync(password, salt, 64).toString('hex');
+}
+
+function verifyPassword(password, stored) {
+  if (typeof password !== 'string' || typeof stored !== 'string') return false;
+  if (!stored.startsWith('scrypt$')) return stored === password;
+  const [, salt, digest] = stored.split('$');
+  const expected = Buffer.from(digest || '', 'hex');
+  return expected.length === 64 && timingSafeEqual(expected, scryptSync(password, salt, 64));
+}
+
+router.get('/session', requireStaff, (req, res) => res.json({ user: req.staff }));
+router.post('/logout', logout);
 
 // Temporary in-memory store for 6-digit Security OTPs
 const otpStore = new Map();
@@ -63,7 +81,6 @@ async function sendOtpEmail(targetEmail, employeeName, otpCode) {
         subject: `${otpCode} is your Security Verification Code`,
         html: htmlContent
       });
-      console.log(`[SMTP SUCCESS] Sent Security OTP ${otpCode} to ${targetEmail}`);
       return { success: true };
     } catch (err) {
       console.error('[SMTP ERROR]', err.message);
@@ -71,14 +88,10 @@ async function sendOtpEmail(targetEmail, employeeName, otpCode) {
     }
   } else {
     console.log(`=================================================`);
-    console.log(` OUTBOUND EMAIL OTP DISPATCH LOG`);
-    console.log(` Target Account: ${employeeName}`);
-    console.log(` Recipient Email: ${targetEmail}`);
-    console.log(` Generated Security OTP: ${otpCode}`);
     console.log(`=================================================`);
     return {
       success: false,
-      error: `Gmail SMTP credentials not set in server/.env. Enter your Gmail and 16-letter App Password in server/.env, or enter Master Key ADMIN123 to authorize reset.`
+      error: `SMTP credentials are not configured.`
     };
   }
 }
@@ -131,7 +144,7 @@ router.get('/designations', (req, res) => {
 });
 
 // Add new designation
-router.post('/designations', (req, res) => {
+router.post('/designations', requireManager, (req, res) => {
   const { title, department } = req.body;
   if (!title || !title.trim()) {
     return res.status(400).json({ error: 'Designation / Role title is required.' });
@@ -161,7 +174,7 @@ router.post('/designations', (req, res) => {
 });
 
 // Edit / Update existing designation
-router.put('/designations/:id', (req, res) => {
+router.put('/designations/:id', requireManager, (req, res) => {
   const { id } = req.params;
   const { title, department } = req.body;
   if (!title || !title.trim()) {
@@ -207,7 +220,7 @@ router.put('/designations/:id', (req, res) => {
 });
 
 // Delete a designation
-router.delete('/designations/:id', (req, res) => {
+router.delete('/designations/:id', requireManager, (req, res) => {
   const { id } = req.params;
   db.run("DELETE FROM designations WHERE id = ?", [id], function(err) {
     if (err) return res.status(500).json({ error: err.message });
@@ -221,7 +234,7 @@ router.get('/employees', (req, res) => {
     if (err) {
       return res.status(500).json({ error: err.message });
     }
-    res.json(rows);
+    res.json(req.staff ? rows : rows.map(({ id, name, designation, department }) => ({ id, name, designation, department })));
   });
 });
 
@@ -251,14 +264,20 @@ router.post('/register', (req, res) => {
   db.all("SELECT id, name FROM users", [], (chkErr, existingUsers) => {
     if (chkErr) return res.status(500).json({ error: chkErr.message });
 
+    if ((existingUsers || []).length && !['Admin', 'Front Office'].includes(req.staff?.department)) {
+      return res.status(403).json({ error: 'Staff administration requires management access.' });
+    }
     const duplicate = (existingUsers || []).find(u => normalizePersonKey(u.name) === inputKey);
     if (duplicate) {
       return res.status(400).json({ error: `An employee account already exists for "${duplicate.name}" (casing variation).` });
     }
 
     const department = getDepartmentForDesignation(designation, customDept);
+    if (req.staff?.department === 'Front Office' && department === 'Admin') {
+      return res.status(403).json({ error: 'Administrator access is required to assign this role.' });
+    }
     const query = `INSERT INTO users (name, designation, department, phone, email, password) VALUES (?, ?, ?, ?, ?, ?)`;
-    db.run(query, [name.trim(), designation, department, phone || '', email || '', password], function(err) {
+    db.run(query, [name.trim(), designation, department, phone || '', email || '', hashPassword(password)], function(err) {
       if (err) {
         if (err.message && err.message.includes('UNIQUE constraint failed')) {
           return res.status(400).json({ error: 'An employee account with this name already exists.' });
@@ -274,6 +293,7 @@ router.post('/register', (req, res) => {
         phone: phone || '',
         email: email || ''
       };
+      if (!req.staff) setSession(req, res, userObj);
       res.json({ message: 'Employee account registered successfully.', user: userObj });
     });
   });
@@ -304,7 +324,7 @@ router.post('/login', (req, res) => {
       return res.status(404).json({ error: 'Employee profile not found.' });
     }
 
-    if (row.password !== password) {
+    if (!verifyPassword(password, row.password)) {
       return res.status(401).json({ error: 'Incorrect password for selected employee.' });
     }
 
@@ -316,7 +336,16 @@ router.post('/login', (req, res) => {
       phone: row.phone,
       email: row.email
     };
-    res.json({ message: 'Login successful.', user: userObj });
+    const finish = () => {
+      setSession(req, res, userObj);
+      res.json({ message: 'Login successful.', user: userObj });
+    };
+    if (row.password.startsWith('scrypt$')) return finish();
+    db.run('UPDATE users SET password = ? WHERE id = ? AND password = ?', [hashPassword(password), row.id, row.password], function(error) {
+      if (error) return res.status(500).json({ error: 'Unable to update password storage.' });
+      if (!this.changes) return res.status(409).json({ error: 'Password changed. Sign in again.' });
+      finish();
+    });
   });
 });
 
@@ -348,8 +377,14 @@ router.post('/send-otp', async (req, res) => {
     }
 
     // Generate 6-digit Security OTP
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    otpStore.set(row.name, {
+    const prior = otpStore.get(inputKey);
+    if (prior && Date.now() - prior.sentAt < 60000) {
+      return res.status(429).json({ error: 'Wait one minute before requesting another code.' });
+    }
+    const generatedOtp = String(randomInt(100000, 1000000));
+    otpStore.set(inputKey, {
+      sentAt: Date.now(),
+      attempts: 0,
       otp: generatedOtp,
       expiresAt: Date.now() + 10 * 60 * 1000 // 10 minutes expiry
     });
@@ -376,12 +411,8 @@ router.post('/send-otp', async (req, res) => {
         maskedEmail: maskedTargetEmail
       });
     } else {
-      res.json({
-        message: `Security OTP Generated for (${maskedTargetEmail}). (${mailResult.error})`,
-        sentEmail: false,
-        maskedEmail: maskedTargetEmail,
-        debugOtp: generatedOtp
-      });
+      otpStore.delete(inputKey);
+      res.status(503).json({ error: 'Unable to deliver the verification code.' });
     }
   });
 });
@@ -400,46 +431,27 @@ router.post('/reset-password', (req, res) => {
 
   const inputKey = normalizePersonKey(name);
 
-  // Check stored OTP OR Master Admin Authorization Key ("ADMIN123" or "999999")
-  let record = otpStore.get(name);
-  if (!record) {
-    // Check if stored under a variation of the key
-    for (const [k, v] of otpStore.entries()) {
-      if (normalizePersonKey(k) === inputKey) {
-        record = v;
-        break;
-      }
-    }
+  const record = otpStore.get(inputKey);
+  if (!record || Date.now() > record.expiresAt) {
+    otpStore.delete(inputKey);
+    return res.status(400).json({ error: 'Request a new verification code.' });
   }
-
-  const isMasterKey = (otp.trim() === 'ADMIN123' || otp.trim() === '999999');
-
-  if (!isMasterKey) {
-    if (!record) {
-      return res.status(400).json({ error: 'No active OTP request found. Please click "Send Security OTP" first.' });
-    }
-
-    if (Date.now() > record.expiresAt) {
-      otpStore.delete(name);
-      return res.status(400).json({ error: 'OTP has expired. Please request a new Security OTP.' });
-    }
-
-    if (record.otp !== otp.trim()) {
-      return res.status(400).json({ error: 'Invalid 6-digit Security OTP code. Please check your email inbox and try again.' });
-    }
+  if (record.otp !== String(otp).trim()) {
+    record.attempts += 1;
+    if (record.attempts >= 5) otpStore.delete(inputKey);
+    return res.status(400).json({ error: 'Invalid verification code.' });
   }
+  otpStore.delete(inputKey);
 
   db.all("SELECT id, name, designation, department FROM users", [], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
     const row = (rows || []).find(r => normalizePersonKey(r.name) === inputKey);
     if (!row) return res.status(404).json({ error: 'Employee account not found.' });
 
-    db.run("UPDATE users SET password = ? WHERE id = ?", [newPassword, row.id], function(uErr) {
+    db.run("UPDATE users SET password = ? WHERE id = ?", [hashPassword(newPassword), row.id], function(uErr) {
       if (uErr) return res.status(500).json({ error: uErr.message });
 
-      // Clear used OTP
-      otpStore.delete(name);
-      otpStore.delete(row.name);
+      revokeStaffSessions(row.id);
 
       res.json({
         message: `Password reset successfully verified for ${row.name}. You can now log in with your new password.`,
@@ -450,7 +462,7 @@ router.post('/reset-password', (req, res) => {
 });
 
 // Change Password Endpoint (Case-insensitive user match)
-router.post('/change-password', (req, res) => {
+router.post('/change-password', requireStaff, (req, res) => {
   const { name, currentPassword, newPassword } = req.body;
 
   if (!name || !currentPassword || !newPassword) {
@@ -468,30 +480,41 @@ router.post('/change-password', (req, res) => {
     const row = (rows || []).find(r => normalizePersonKey(r.name) === inputKey);
     if (!row) return res.status(404).json({ error: 'Employee account not found.' });
 
-    if (row.password !== currentPassword) {
+    if (String(row.id) !== String(req.staff.id) || !verifyPassword(currentPassword, row.password)) {
       return res.status(401).json({ error: 'Current password is incorrect.' });
     }
 
-    db.run("UPDATE users SET password = ? WHERE id = ?", [newPassword, row.id], function(uErr) {
+    db.run("UPDATE users SET password = ? WHERE id = ?", [hashPassword(newPassword), row.id], function(uErr) {
       if (uErr) return res.status(500).json({ error: uErr.message });
+      revokeStaffSessions(row.id);
       res.json({ message: 'Password changed successfully.' });
     });
   });
 });
 
+function protectAdministrator(req, res, next) {
+  if (req.staff.department === 'Admin') return next();
+  db.get('SELECT department FROM users WHERE id = ?', [req.params.id], (error, row) => {
+    if (error) return res.status(500).json({ error: 'Could not verify staff role.' });
+    if (row?.department === 'Admin') return res.status(403).json({ error: 'Administrator access is required.' });
+    next();
+  });
+}
+
 // Delete Employee Account (Admin / Front Office feature)
-router.delete('/employees/:id', (req, res) => {
+router.delete('/employees/:id', requireManager, protectAdministrator, (req, res) => {
   const { id } = req.params;
   db.run("DELETE FROM users WHERE id = ?", [id], function(err) {
     if (err) {
       return res.status(500).json({ error: err.message });
     }
+    revokeStaffSessions(id);
     res.json({ message: 'Employee account deleted successfully.' });
   });
 });
 
 // Update Employee Profile Details (Name, Designation, Department, Phone, Email, Password)
-router.put('/employees/:id', (req, res) => {
+router.put('/employees/:id', requireManager, protectAdministrator, (req, res) => {
   const { id } = req.params;
   const { name, designation, department: customDept, phone, email, password } = req.body;
 
@@ -511,16 +534,20 @@ router.put('/employees/:id', (req, res) => {
     }
 
     const department = getDepartmentForDesignation(designation, customDept);
+    if (req.staff?.department === 'Front Office' && department === 'Admin') {
+      return res.status(403).json({ error: 'Administrator access is required to assign this role.' });
+    }
 
     if (password && password.trim() !== '') {
       const query = `UPDATE users SET name = ?, designation = ?, department = ?, phone = ?, email = ?, password = ? WHERE id = ?`;
-      db.run(query, [name.trim(), designation, department, phone || '', email || '', password, id], function(err) {
+      db.run(query, [name.trim(), designation, department, phone || '', email || '', hashPassword(password), id], function(err) {
         if (err) {
           if (err.message && err.message.includes('UNIQUE constraint failed')) {
             return res.status(400).json({ error: 'An employee account with this name already exists.' });
           }
           return res.status(500).json({ error: err.message });
         }
+        revokeStaffSessions(id);
         res.json({ message: 'Employee profile updated successfully.', user: { id: parseInt(id), name: name.trim(), designation, department, phone, email } });
       });
     } else {
@@ -532,6 +559,7 @@ router.put('/employees/:id', (req, res) => {
           }
           return res.status(500).json({ error: err.message });
         }
+        revokeStaffSessions(id);
         res.json({ message: 'Employee profile updated successfully.', user: { id: parseInt(id), name: name.trim(), designation, department, phone, email } });
       });
     }
@@ -539,7 +567,7 @@ router.put('/employees/:id', (req, res) => {
 });
 
 // GET Current SMTP Configuration Status
-router.get('/smtp-config', (req, res) => {
+router.get('/smtp-config', requireManager, (req, res) => {
   const isConfigured = !!(
     process.env.SMTP_USER &&
     !process.env.SMTP_USER.includes('your-company-email') &&
@@ -552,64 +580,54 @@ router.get('/smtp-config', (req, res) => {
     smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',
     smtpPort: process.env.SMTP_PORT || '587',
     smtpUser: process.env.SMTP_USER || '',
-    smtpPassMasked: process.env.SMTP_PASS ? `${process.env.SMTP_PASS.slice(0, 3)}••••••••${process.env.SMTP_PASS.slice(-2)}` : ''
+    smtpPassMasked: process.env.SMTP_PASS ? '••••••••' : ''
   });
 });
 
 // Save SMTP Credentials & Persist to server/.env with Automatic Test Verification
-router.post('/smtp-config', async (req, res) => {
+router.post('/smtp-config', requireManager, async (req, res) => {
   const { smtpHost, smtpPort, smtpUser, smtpPass } = req.body;
 
   if (!smtpUser || !smtpPass) {
     return res.status(400).json({ error: 'Gmail Address (SMTP_USER) and 16-letter App Password (SMTP_PASS) are required.' });
   }
 
+  if (req.staff.department !== 'Admin') return res.status(403).json({ error: 'Administrator access is required.' });
   const cleanUser = smtpUser.trim();
   const cleanPass = smtpPass.trim().replace(/\s+/g, ''); // strip spaces from App Password
 
-  // Update process.env in memory
-  process.env.SMTP_HOST = smtpHost || 'smtp.gmail.com';
-  process.env.SMTP_PORT = smtpPort || '587';
-  process.env.SMTP_USER = cleanUser;
-  process.env.SMTP_PASS = cleanPass;
+  const host = smtpHost || 'smtp.gmail.com';
+  const port = Number(smtpPort || 587);
+  if (!/^[a-z0-9.-]+$/i.test(host) || ![465, 587, 25, 2525].includes(port) ||
+      /[\r\n#]/.test(cleanUser + cleanPass)) {
+    return res.status(400).json({ error: 'Invalid SMTP configuration.' });
+  }
 
+  let verified = false;
   try {
+    await nodemailer.createTransport({
+      host, port, secure: port === 465,
+      connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 5000,
+      auth: { user: cleanUser, pass: cleanPass }
+    }).verify();
+    verified = true;
     const envPath = path.join(__dirname, '../.env');
-    let envContent = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8') : '';
-
-    const updateEnvVar = (key, val) => {
-      const regex = new RegExp(`^${key}=.*$`, 'm');
-      if (regex.test(envContent)) {
-        envContent = envContent.replace(regex, `${key}=${val}`);
-      } else {
-        envContent += `\n${key}=${val}`;
-      }
-    };
-
-    updateEnvVar('SMTP_HOST', process.env.SMTP_HOST);
-    updateEnvVar('SMTP_PORT', process.env.SMTP_PORT);
-    updateEnvVar('SMTP_USER', cleanUser);
-    updateEnvVar('SMTP_PASS', cleanPass);
-
-    fs.writeFileSync(envPath, envContent.trim() + '\n', 'utf8');
-
-    // Send a live test email to verify credentials
-    const testOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    const testResult = await sendOtpEmail(cleanUser, 'System Administrator', testOtp);
-
-    if (testResult.success) {
-      res.json({
-        message: `Gmail SMTP Configured Successfully! A test Security OTP email (${testOtp}) was sent to ${cleanUser}.`,
-        configured: true
-      });
-    } else {
-      res.status(400).json({
-        error: `SMTP Credentials saved, but email dispatch failed: ${testResult.error}. Please check your Gmail address and 16-letter App Password.`
-      });
+    const nextSettings = { SMTP_HOST: host, SMTP_PORT: String(port), SMTP_SECURE: String(port === 465), SMTP_USER: cleanUser, SMTP_PASS: cleanPass };
+    const entries = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : [];
+    const preserved = entries.filter(line => !Object.hasOwn(nextSettings, line.split('=')[0]));
+    const nextContent = [...preserved, ...Object.entries(nextSettings).map(([key, value]) => key + '=' + value)].join('\n').trim() + '\n';
+    const temp = envPath + '.' + randomBytes(8).toString('hex') + '.tmp';
+    try {
+      fs.writeFileSync(temp, nextContent, { flag: 'wx' });
+      fs.renameSync(temp, envPath);
+    } finally {
+      if (fs.existsSync(temp)) fs.unlinkSync(temp);
     }
+    Object.assign(process.env, nextSettings);
+    res.json({ message: 'SMTP connection verified and saved.', configured: true });
   } catch (err) {
     console.error('Error saving SMTP config:', err);
-    res.status(500).json({ error: 'Failed to write SMTP configuration to server/.env' });
+    res.status(verified ? 500 : 400).json({ error: verified ? 'Failed to save SMTP configuration.' : 'Could not verify the candidate SMTP configuration.' });
   }
 });
 

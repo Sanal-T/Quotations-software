@@ -1,3 +1,4 @@
+import { saveQuotation } from '../utils/saveQuotation';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { handleEnterKeyNavigation } from '../utils/keyboardNavigation';
@@ -35,7 +36,8 @@ import {
   Box,
   Eye,
   Maximize2,
-  Zap
+  Zap,
+  Upload
 } from 'lucide-react';
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
@@ -228,8 +230,32 @@ export default function Step2Manager({
         if (cImg) list.push({ url: cImg, title: `CAD Diagram #${i + 1}` });
       });
     }
+    if (Array.isArray(currentProduct.frame_images)) {
+      currentProduct.frame_images.forEach((fImg, i) => {
+        if (fImg) list.push({ url: fImg, title: `Structure & Frame #${i + 1}` });
+      });
+    }
     return list;
-  }, [currentProduct.images, currentProduct.mockup_image]);
+  }, [currentProduct.images, currentProduct.mockup_image, currentProduct.frame_images]);
+
+  const [uploadingFrameImage, setUploadingFrameImage] = useState(false);
+  const [showFrameQuickAddMenu, setShowFrameQuickAddMenu] = useState(false);
+  const frameQuickAddRef = useRef(null);
+  const [showLaborQuickAddMenu, setShowLaborQuickAddMenu] = useState(false);
+  const laborQuickAddRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (frameQuickAddRef.current && !frameQuickAddRef.current.contains(e.target)) {
+        setShowFrameQuickAddMenu(false);
+      }
+      if (laborQuickAddRef.current && !laborQuickAddRef.current.contains(e.target)) {
+        setShowLaborQuickAddMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   // Electrical Load & Power Supply Decision Engine (Watts * Meter * 2 -> Next 100W)
   const [showPowerSupplyModal, setShowPowerSupplyModal] = useState(false);
@@ -239,7 +265,7 @@ export default function Step2Manager({
   }, [currentMaterials]);
 
   const psRecommendations = useMemo(() => {
-    return recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+    return recommendPowerSupplies(lightingLoad.targetWatts, 'LED Power Supply');
   }, [lightingLoad.targetWatts]);
 
   const handleApplyPowerSupplies = (newRows = []) => {
@@ -1104,7 +1130,7 @@ export default function Step2Manager({
 
   const handleAddPowerSupplyRow = () => {
     if (lightingLoad.hasLighting && lightingLoad.targetWatts > 0) {
-      const recs = recommendPowerSupplies(lightingLoad.targetWatts, 'Impex');
+      const recs = recommendPowerSupplies(lightingLoad.targetWatts, 'LED Power Supply');
       if (recs.length > 0) {
         const newRows = recs.map(p => createPowerSupplyMaterialRow(p, p.count || 1));
         handleApplyPowerSupplies(newRows);
@@ -1479,36 +1505,39 @@ export default function Step2Manager({
     updateQuoteData({ expenses: updatedExpenses });
   };
 
-  const handleAddCustomLabor = (e) => {
-    e.preventDefault();
-    if (!newLaborName.trim()) return;
-
-    const formattedKey = newLaborName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
-    const q = parseFloat(newLaborQty) || 1;
-    const r = parseFloat(newLaborRate) || (parseFloat(newLaborAmount) || 0);
-    const amt = newLaborAmount !== '' ? (parseFloat(newLaborAmount) || 0) : Number((q * r).toFixed(2));
-
-    const newRow = {
-      name: newLaborName.trim(),
-      size: newLaborSize.trim() || '-',
-      unit: newLaborUnit || 'Job',
-      qty: q,
-      rate: r,
-      amount: amt
-    };
+  const appendExpenseRow = ({ name, size = '-', unit = 'Job', qty = 1, rate = 0, amount }) => {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return;
+    const baseKey = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+    const q = parseFloat(qty) || 1;
+    const r = parseFloat(rate) || 0;
+    const amt = amount !== undefined && amount !== '' ? (parseFloat(amount) || 0) : Number((q * r).toFixed(2));
+    const newRow = { name: cleanName, size: String(size || '-').trim() || '-', unit, qty: q, rate: r, amount: amt };
 
     const raw = currentExpenses;
     let updatedExpenses;
     if (Array.isArray(raw)) {
-      updatedExpenses = [...raw, { key: formattedKey, ...newRow }];
+      updatedExpenses = [...raw, { key: `${baseKey}_${Date.now()}`, ...newRow }];
     } else {
-      updatedExpenses = {
-        ...raw,
-        [formattedKey]: newRow
-      };
+      const uniqueKey = raw[baseKey] ? `${baseKey}_${Date.now()}` : baseKey;
+      updatedExpenses = { ...raw, [uniqueKey]: newRow };
     }
-
     updateQuoteData({ expenses: updatedExpenses });
+    scrollToRowElement('tbody tr[data-labor-row="true"]', false);
+  };
+
+  const handleAddCustomLabor = (e) => {
+    e.preventDefault();
+    if (!newLaborName.trim()) return;
+    const r = parseFloat(newLaborRate) || (parseFloat(newLaborAmount) || 0);
+    appendExpenseRow({
+      name: newLaborName,
+      size: newLaborSize,
+      unit: newLaborUnit || 'Job',
+      qty: newLaborQty,
+      rate: r,
+      amount: newLaborAmount
+    });
     setNewLaborName('');
     setNewLaborSize('-');
     setNewLaborUnit('Job');
@@ -1516,7 +1545,6 @@ export default function Step2Manager({
     setNewLaborRate('');
     setNewLaborAmount('');
     setShowAddLaborInput(false);
-    scrollToRowElement('tbody tr[data-labor-row="true"]', false);
   };
 
   const handleDeleteLaborRow = (key) => {
@@ -1749,6 +1777,78 @@ export default function Step2Manager({
     scrollToRowElement('tbody tr[data-frame-row="true"]', false);
   };
 
+  const handleAddFrameLumpSumRow = (itemName) => {
+    const newItem = {
+      id: Date.now(),
+      name: itemName,
+      description: '',
+      gauge: '-',
+      kg: '',
+      unit: 'LS',
+      sqft: 1,
+      rate: 0,
+      total: 0,
+      amount: 0
+    };
+    updateQuoteData({
+      include_frame: true,
+      frame_items: [...currentFrameItems, newItem]
+    });
+    scrollToRowElement('tbody tr[data-frame-row="true"]', false);
+  };
+
+  const handleAddFrameworkRow = () => handleAddFrameLumpSumRow('Framework');
+  const handleAddFrameLabourChargeRow = () => handleAddFrameLumpSumRow('Labour Charge');
+
+  const handleFrameImageUpload = async (e) => {
+    const files = Array.from(e.target.files || []).filter(f => f && f.type.startsWith('image/'));
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setUploadingFrameImage(true);
+    try {
+      const uploadedUrls = [];
+      for (const file of files) {
+        let url = null;
+        try {
+          const formData = new FormData();
+          formData.append('category', 'frame');
+          formData.append('mockup', file);
+          const res = await axios.post('/api/export/upload', formData);
+          if (res.data && res.data.imageUrl) url = res.data.imageUrl;
+        } catch (err) {
+          console.warn('Structure image server upload fallback to FileReader:', err);
+        }
+        if (!url) {
+          url = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => resolve(null);
+            reader.readAsDataURL(file);
+          });
+        }
+        if (url) uploadedUrls.push(url);
+      }
+
+      if (uploadedUrls.length > 0) {
+        const existing = Array.isArray(currentProduct.frame_images) ? currentProduct.frame_images : [];
+        updateQuoteData({
+          include_frame: true,
+          frame_images: [...existing, ...uploadedUrls]
+        });
+      }
+    } finally {
+      setUploadingFrameImage(false);
+    }
+  };
+
+  const handleRemoveFrameImage = (idxToRemove) => {
+    const existing = Array.isArray(currentProduct.frame_images) ? currentProduct.frame_images : [];
+    updateQuoteData({
+      frame_images: existing.filter((_, idx) => idx !== idxToRemove)
+    });
+  };
+
   const handleAddCustomFrameRow = () => {
     const newItem = {
       id: Date.now(),
@@ -1881,7 +1981,7 @@ export default function Step2Manager({
         quote_no: nextQuoteNo,
         status: 'Forwarded to Front Office'
       });
-      await axios.post('/api/quotes', {
+      await saveQuotation({
         ...updatedQuote,
         currentUser
       });
@@ -2176,7 +2276,7 @@ export default function Step2Manager({
             </div>
             <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
             <div>
-              <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans uppercase">Margin ({currentProduct.profit_percent || 40}%):</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-sans uppercase">Margin ({currentProduct.profit_percent ?? 40}%):</span>
               <span className="font-bold text-amber-600 dark:text-amber-400">₹{(currentProduct.profit_amount || 0).toLocaleString()}</span>
             </div>
             <div className="w-px h-6 bg-slate-200 dark:bg-slate-700" />
@@ -3052,35 +3152,43 @@ export default function Step2Manager({
                   Structure Subtotal: ₹{(currentProduct.frame_total || 0).toLocaleString()}
                 </span>
 
-                <button
-                  type="button"
-                  onClick={handleAddAluminiumSectionFrameRow}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
-                  title="Quick add Aluminium Section structure material"
-                >
-                  <Plus className="w-3.5 h-3.5 text-cyan-500" />
-                  <span>Aluminium Section</span>
-                </button>
+                <div className="relative" ref={frameQuickAddRef}>
+                  <button
+                    type="button"
+                    onClick={() => setShowFrameQuickAddMenu(prev => !prev)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer shadow-xs"
+                    title="Quick add structure material or charge"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>Quick Add</span>
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showFrameQuickAddMenu ? 'rotate-180' : ''}`} />
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleAddAluminiumAngleFrameRow}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
-                  title="Quick add Aluminium Angle structure material"
-                >
-                  <Plus className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Aluminium Angle</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleAddFramePipeRow()}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
-                  title="Quick add MS Square Pipe profile"
-                >
-                  <Plus className="w-3.5 h-3.5 text-indigo-500" />
-                  <span>Square Pipe</span>
-                </button>
+                  {showFrameQuickAddMenu && (
+                    <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-30">
+                      {[
+                        { label: 'Aluminium Section', dot: 'bg-cyan-500', onClick: handleAddAluminiumSectionFrameRow },
+                        { label: 'Aluminium Angle', dot: 'bg-amber-500', onClick: handleAddAluminiumAngleFrameRow },
+                        { label: 'Square Pipe', dot: 'bg-indigo-500', onClick: () => handleAddFramePipeRow() },
+                        { label: 'Framework (LS)', dot: 'bg-emerald-500', onClick: handleAddFrameworkRow },
+                        { label: 'Labour Charge (LS)', dot: 'bg-rose-500', onClick: handleAddFrameLabourChargeRow }
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => {
+                            opt.onClick();
+                            setShowFrameQuickAddMenu(false);
+                          }}
+                          className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2 cursor-pointer transition"
+                        >
+                          <span className={`w-2 h-2 rounded-full ${opt.dot}`} />
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 <button
                   type="button"
@@ -3112,7 +3220,7 @@ export default function Step2Manager({
           </div>
         ) : (
           /* VIEW WHEN ENABLED: STRUCTURE MATERIALS TABLE */
-          <div className="overflow-x-auto min-h-[380px] pb-44 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60 shadow-sm">
+          <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/60 shadow-sm">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-700/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -3161,6 +3269,22 @@ export default function Step2Manager({
                           </button>
                           <button
                             type="button"
+                            onClick={handleAddFrameworkRow}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>Framework</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddFrameLabourChargeRow}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                            <span>Labour Charge</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleAddCustomFrameRow()}
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
                           >
@@ -3193,6 +3317,10 @@ export default function Step2Manager({
                           const matchedCustomDropdown = matchCustomDropdown(item, 'structure');
                           if (matchedCustomDropdown) {
                             return renderCustomDropdownPicker(matchedCustomDropdown, item, idx, true);
+                          }
+                          const normFrameName = (item.name || '').trim().toLowerCase();
+                          if (normFrameName === 'framework' || normFrameName === 'labour charge') {
+                            return null;
                           }
                           return (
                             <div className="mt-1 flex items-center gap-1 bg-indigo-500/10 dark:bg-slate-950/80 p-1 rounded-lg border border-indigo-500/40">
@@ -3342,6 +3470,7 @@ export default function Step2Manager({
                           <option value="PCS">PCS</option>
                           <option value="RFT">RFT</option>
                           <option value="Set">Set</option>
+                          <option value="LS">LS</option>
                         </select>
                       </td>
 
@@ -3439,6 +3568,71 @@ export default function Step2Manager({
                 </tr>
               </tbody>
             </table>
+
+            {/* STRUCTURE & FRAME REFERENCE IMAGES */}
+            <div className="p-4 border-t border-slate-200 dark:border-slate-700/80 bg-white/70 dark:bg-slate-900/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-indigo-500" />
+                    <span>Structure & Frame Images</span>
+                    {Array.isArray(currentProduct.frame_images) && currentProduct.frame_images.length > 0 && (
+                      <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                        {currentProduct.frame_images.length}
+                      </span>
+                    )}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Upload structural drawings, MS frame elevations, or site framework reference photos.
+                  </p>
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer transition shadow-sm">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingFrameImage ? 'Uploading...' : 'Upload Structure Images'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleFrameImageUpload}
+                    disabled={uploadingFrameImage}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {Array.isArray(currentProduct.frame_images) && currentProduct.frame_images.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                  {currentProduct.frame_images.map((imgUrl, idx) => (
+                    <div
+                      key={`${imgUrl.slice(0, 32)}_${idx}`}
+                      className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                      onClick={() => {
+                        const modalIdx = allDesignerImages.findIndex(i => i.url === imgUrl);
+                        setImagePreviewState({ isOpen: true, initialIndex: Math.max(0, modalIdx) });
+                      }}
+                    >
+                      <img
+                        src={imgUrl}
+                        alt={`Structure ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveFrameImage(idx);
+                        }}
+                        className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-rose-600/90 hover:bg-rose-700 text-white opacity-0 group-hover:opacity-100 transition cursor-pointer shadow"
+                        title="Remove image"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -3456,10 +3650,75 @@ export default function Step2Manager({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
               Labour Subtotal: ₹{(quoteData.expenses_total || 0).toLocaleString()}
             </span>
+
+            <div className="relative" ref={laborQuickAddRef}>
+              <button
+                type="button"
+                onClick={() => setShowLaborQuickAddMenu(prev => !prev)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer shadow-xs"
+                title="Quick add labour or processing preset"
+              >
+                <Zap className="w-3.5 h-3.5 text-amber-500" />
+                <span>Quick Presets</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showLaborQuickAddMenu ? 'rotate-180' : ''}`} />
+              </button>
+
+              {showLaborQuickAddMenu && (
+                <div className="absolute right-0 mt-1.5 w-72 max-h-80 overflow-y-auto rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-30">
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Production Labour</div>
+                  {PRODUCTION_LABOUR_PRESETS.map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        appendExpenseRow({ name: p.label, size: p.size, unit: 'LS', qty: 1, rate: p.rate });
+                        setShowLaborQuickAddMenu(false);
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-700/70 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span>{p.label}</span>
+                      <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400">₹{p.rate}</span>
+                    </button>
+                  ))}
+
+                  <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-t border-slate-100 dark:border-slate-700 mt-1">CNC Cutting (by Thickness)</div>
+                  {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
+                    <button
+                      key={`cnc_${p.id}`}
+                      type="button"
+                      onClick={() => {
+                        appendExpenseRow({ name: 'CNC Cutting Charge', size: p.size, unit: 'Sq.Ft', qty: 1, rate: p.rate });
+                        setShowLaborQuickAddMenu(false);
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-700/70 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span>CNC Cutting {p.size}</span>
+                      <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400">₹{p.rate}/Sq.Ft</span>
+                    </button>
+                  ))}
+
+                  <div className="px-3 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-t border-slate-100 dark:border-slate-700 mt-1">Operational & Processing</div>
+                  {STANDARD_OPERATIONAL_CHARGES.map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        appendExpenseRow({ name: p.name, size: p.size || '-', unit: p.unit || 'Job', qty: 1, rate: p.rate });
+                        setShowLaborQuickAddMenu(false);
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-slate-700/70 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span>{p.name}</span>
+                      <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400">₹{p.rate}/{p.unit}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <button
               onClick={() => setShowAddLaborInput(!showAddLaborInput)}
@@ -3475,60 +3734,7 @@ export default function Step2Manager({
         {showAddLaborInput && (
           <form onSubmit={handleAddCustomLabor} className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center gap-3 animate-fadeIn">
             <div className="flex-1 min-w-[220px]">
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400">Charge Type</label>
-                <select
-                  defaultValue=""
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const prodPreset = PRODUCTION_LABOUR_PRESETS.find(p => p.id === val);
-                    const cncPreset = CNC_CUTTING_THICKNESS_PRESETS.find(p => `cnc_${p.id}` === val || p.id === val);
-                    const opPreset = STANDARD_OPERATIONAL_CHARGES.find(p => p.id === val);
-                    if (prodPreset) {
-                      setNewLaborName(prodPreset.label);
-                      setNewLaborSize(prodPreset.size);
-                      setNewLaborUnit('LS');
-                      setNewLaborRate(String(prodPreset.rate));
-                      const q = parseFloat(newLaborQty) || 1;
-                      setNewLaborAmount(String(q * prodPreset.rate));
-                    } else if (cncPreset) {
-                      setNewLaborName('CNC Cutting Charge');
-                      setNewLaborSize(cncPreset.size);
-                      setNewLaborUnit('Sq.Ft');
-                      setNewLaborRate(String(cncPreset.rate));
-                      const q = parseFloat(newLaborQty) || 1;
-                      setNewLaborAmount(String(q * cncPreset.rate));
-                    } else if (opPreset) {
-                      setNewLaborName(opPreset.name);
-                      setNewLaborSize(opPreset.size || '-');
-                      setNewLaborUnit(opPreset.unit || 'Job');
-                      setNewLaborRate(String(opPreset.rate));
-                      const q = parseFloat(newLaborQty) || 1;
-                      setNewLaborAmount(String(q * opPreset.rate));
-                    }
-                  }}
-                  className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-100/70 dark:bg-amber-900/40 rounded px-1.5 py-0.5 border border-amber-300 dark:border-amber-700 outline-none cursor-pointer"
-                >
-                  <option value="" disabled>⚡ Quick Presets ↓</option>
-                  <optgroup label="Production Labour">
-                    {PRODUCTION_LABOUR_PRESETS.map(p => (
-                      <option key={p.id} value={p.id}>{p.label} (₹{p.rate})</option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="CNC Cutting (by Thickness)">
-                    {CNC_CUTTING_THICKNESS_PRESETS.map(p => (
-                      <option key={`cnc_${p.id}`} value={`cnc_${p.id}`}>
-                        CNC Cutting {p.size} (₹{p.rate}/Sq.Ft)
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Operational & Processing">
-                    {STANDARD_OPERATIONAL_CHARGES.map(p => (
-                      <option key={p.id} value={p.id}>{p.name} (₹{p.rate}/{p.unit})</option>
-                    ))}
-                  </optgroup>
-                </select>
-              </div>
+              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Charge Type</label>
               <input
                 type="text"
                 value={newLaborName}
@@ -4212,7 +4418,7 @@ export default function Step2Manager({
           </div>
 
           <div>
-            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Active Margin ({currentProduct.profit_percent || 40}%):</span>
+            <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Active Margin ({currentProduct.profit_percent ?? 40}%):</span>
             <span className="text-base font-extrabold font-mono text-amber-600 dark:text-amber-400 mt-0.5 block">₹{(currentProduct.profit_amount || 0).toLocaleString()}</span>
           </div>
 

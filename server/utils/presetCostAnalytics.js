@@ -20,7 +20,7 @@ function getPresetProductionCosts(callback) {
   db.all('SELECT * FROM presets', [], (err, presets) => {
     if (err) return callback(err);
 
-    db.all('SELECT id, quote_id, project_name, client_name, quote_date, products, options FROM quotations', [], (err2, quotes) => {
+    db.all('SELECT id, quote_id, project_name, client_name, quote_date, products, options FROM quotations ORDER BY quote_date, id', [], (err2, quotes) => {
       if (err2) return callback(err2);
 
       const products = [];
@@ -43,6 +43,7 @@ function getPresetProductionCosts(callback) {
             const opts = JSON.parse(q.options || '[]');
             opts.forEach(opt => {
               (opt.products || []).forEach(p => {
+            if (p.id && products.some(existing => existing.quote_db_id === q.id && existing.id === p.id)) return;
                 products.push({
                   ...p,
                   quote_db_id: q.id,
@@ -103,8 +104,8 @@ function getPresetProductionCosts(callback) {
         const labourItems = toArray(preset.labour_items);
         const frameItems = toArray(preset.frame_items);
 
-        const templateMatCost = matItems.reduce((acc, it) => acc + ((parseFloat(it?.sqft) || 1) * (parseFloat(it?.rate) || 0)), 0);
-        const templateLabourCost = labourItems.reduce((acc, it) => acc + ((parseFloat(it?.qty) || 1) * (parseFloat(it?.rate || it?.cost || it?.amount) || 0)), 0);
+        const templateMatCost = matItems.reduce((acc, it) => acc + ((parseFloat(it?.sqft ?? 1) || 0) * (parseFloat(it?.rate) || 0)), 0);
+        const templateLabourCost = labourItems.reduce((acc, it) => acc + ((parseFloat(it?.qty ?? 1) || 0) * (parseFloat(it?.rate || it?.cost || it?.amount) || 0)), 0);
         const templateFrameCost = frameItems.reduce((acc, it) => acc + (parseFloat(it?.total || it?.amount || it?.cost) || 0), 0);
         const templateCost = Math.round(templateMatCost + templateLabourCost + templateFrameCost);
 

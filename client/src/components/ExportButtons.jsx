@@ -95,6 +95,7 @@ export default function ExportButtons({ quoteData, customRef = null, className =
       setExportingExcel(true);
       const payload = {
         ...quoteData,
+        _customGstAmount: quoteData._customGstAmount || quoteData.gst_basis === 'full_quote',
         documentFormat: documentFormat || quoteData.documentFormat || 'quotation'
       };
       const res = await axios.post('/api/export/excel', payload, {
@@ -122,6 +123,7 @@ export default function ExportButtons({ quoteData, customRef = null, className =
       setExportingWord(true);
       const payload = {
         ...quoteData,
+        _customGstAmount: quoteData._customGstAmount || quoteData.gst_basis === 'full_quote',
         documentFormat: documentFormat || quoteData.documentFormat || 'quotation'
       };
       const res = await axios.post('/api/export/docx', payload, {
@@ -203,6 +205,7 @@ export default function ExportButtons({ quoteData, customRef = null, className =
             </button>
 
             {/* Excel Option */}
+            {documentFormat !== 'production' && (
             <button
               type="button"
               onClick={() => { setDropdownOpen(false); handleExportExcel(); }}
@@ -217,8 +220,10 @@ export default function ExportButtons({ quoteData, customRef = null, className =
                 <span className="text-[10px] text-slate-400 font-normal">Editable .xlsx spreadsheet</span>
               </div>
             </button>
+            )}
 
             {/* Word Option */}
+            {documentFormat !== 'production' && (
             <button
               type="button"
               onClick={() => { setDropdownOpen(false); handleExportWord(); }}
@@ -233,6 +238,7 @@ export default function ExportButtons({ quoteData, customRef = null, className =
                 <span className="text-[10px] text-slate-400 font-normal">Editable .docx document</span>
               </div>
             </button>
+            )}
           </div>
         )}
       </div>

@@ -29,6 +29,7 @@ function mapSqliteTypeToPg(col, createSql) {
   else if (upperType.includes('BLOB')) pgType = 'BYTEA';
 
   const parts = [pgType];
+  if (col.pk) parts.push('PRIMARY KEY');
 
   // Check UNIQUE in createSql for this column
   const colRegex = new RegExp(`\\b${col.name}\\b[^,\\n)]*\\bUNIQUE\\b`, 'i');
@@ -87,6 +88,8 @@ async function migrate() {
   await pgClient.connect();
 
   try {
+    const existing = await pgClient.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() LIMIT 1");
+    if (existing.rowCount) throw new Error('Migration requires an empty destination schema.');
     const tables = await sqliteAll(
       sqliteDb,
       "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
@@ -102,7 +105,6 @@ async function migrate() {
       const cols = await sqliteAll(sqliteDb, `PRAGMA table_info("${tableName}")`);
       const colDefs = cols.map((c) => `"${c.name}" ${mapSqliteTypeToPg(c, tbl.sql || '')}`);
 
-      await pgClient.query(`DROP TABLE IF EXISTS "${tableName}" CASCADE`);
       await pgClient.query(`CREATE TABLE "${tableName}" (${colDefs.join(', ')})`);
 
       const rows = await sqliteAll(sqliteDb, `SELECT * FROM "${tableName}"`);

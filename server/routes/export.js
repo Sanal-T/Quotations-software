@@ -4,6 +4,8 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const ExcelJS = require('exceljs');
+const db = require('../db');
+const { formatFullQuotationRow } = require('./quotes');
 const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, AlignmentType, HeadingLevel, BorderStyle, ImageRun } = require('docx');
 
 // Ensure uploads folder exists
@@ -23,17 +25,19 @@ function getImageBuffer(imgUrlOrPath) {
     if (imgUrlOrPath.includes('/uploads/')) {
       const filename = path.basename(imgUrlOrPath.split('?')[0]);
       const localPath = path.join(uploadsDir, filename);
-      if (fs.existsSync(localPath)) {
+      if (fs.existsSync(localPath) && fs.lstatSync(localPath).isFile()) {
         return fs.readFileSync(localPath);
       }
-    }
-    if (fs.existsSync(imgUrlOrPath)) {
-      return fs.readFileSync(imgUrlOrPath);
     }
   } catch (err) {
     console.error('Error loading image buffer for export:', err);
   }
   return null;
+}
+
+function readBrandLogo() {
+  const logo = path.join(__dirname, '../../client/public/interext-logo.png');
+  return fs.existsSync(logo) ? fs.readFileSync(logo) : null;
 }
 
 // Extract native pixel dimensions (width & height) from PNG/JPEG/GIF image buffer
@@ -218,112 +222,6 @@ function numberToIndianRupeesWords(amount) {
 }
 
 // Extract transportation charges from quote or option
-function getTransportationCharges(quoteOrOption = {}) {
-  if (!quoteOrOption || typeof quoteOrOption !== 'object') return 0;
-
-  const lineItems = quoteOrOption.quotation_line_items || quoteOrOption.lineItems;
-  if (Array.isArray(lineItems) && lineItems.length > 0) {
-    let lineItemTransport = 0;
-    let foundLineItem = false;
-    lineItems.forEach(it => {
-      const t = (it.title || it.name || '').toLowerCase();
-      if (t.includes('transport')) {
-        foundLineItem = true;
-        const q = parseFloat(it.quantity !== undefined ? it.quantity : 1) || 1;
-        const r = parseFloat(it.rate !== undefined ? it.rate : 0) || 0;
-        const amt = it.amount !== undefined && it.amount !== null && it.amount !== ''
-          ? (parseFloat(it.amount) || 0)
-          : Math.round(q * r);
-        lineItemTransport += amt;
-      }
-    });
-    if (foundLineItem) {
-      return Number(lineItemTransport.toFixed(2));
-    }
-  }
-
-  let expensesTransport = 0;
-  const products = Array.isArray(quoteOrOption.products) ? quoteOrOption.products : [];
-  products.forEach(p => {
-    const exp = p.expenses;
-    if (Array.isArray(exp)) {
-      exp.forEach(item => {
-        if (typeof item === 'object' && item !== null) {
-          const k = (item.key || '').toLowerCase();
-          const n = (item.name || item.title || '').toLowerCase();
-          if (k.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(item.qty !== undefined ? item.qty : 0) || 0;
-            const r = parseFloat(item.rate !== undefined ? item.rate : 0) || 0;
-            const amt = item.amount !== undefined && item.amount !== null && item.amount !== ''
-              ? (parseFloat(item.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        }
-      });
-    } else if (typeof exp === 'object' && exp !== null) {
-      Object.entries(exp).forEach(([k, val]) => {
-        const key = k.toLowerCase();
-        if (typeof val === 'object' && val !== null) {
-          const n = (val.name || val.title || '').toLowerCase();
-          if (key.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(val.qty !== undefined ? val.qty : 0) || 0;
-            const r = parseFloat(val.rate !== undefined ? val.rate : 0) || 0;
-            const amt = val.amount !== undefined && val.amount !== null && val.amount !== ''
-              ? (parseFloat(val.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        } else if (key.includes('transport')) {
-          expensesTransport += (parseFloat(val) || 0);
-        }
-      });
-    }
-  });
-
-  if (expensesTransport > 0) return Number(expensesTransport.toFixed(2));
-
-  const topExp = quoteOrOption.expenses;
-  if (topExp) {
-    if (Array.isArray(topExp)) {
-      topExp.forEach(item => {
-        if (typeof item === 'object' && item !== null) {
-          const k = (item.key || '').toLowerCase();
-          const n = (item.name || item.title || '').toLowerCase();
-          if (k.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(item.qty !== undefined ? item.qty : 0) || 0;
-            const r = parseFloat(item.rate !== undefined ? item.rate : 0) || 0;
-            const amt = item.amount !== undefined && item.amount !== null && item.amount !== ''
-              ? (parseFloat(item.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        }
-      });
-    } else if (typeof topExp === 'object') {
-      Object.entries(topExp).forEach(([k, val]) => {
-        const key = k.toLowerCase();
-        if (typeof val === 'object' && val !== null) {
-          const n = (val.name || val.title || '').toLowerCase();
-          if (key.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(val.qty !== undefined ? val.qty : 0) || 0;
-            const r = parseFloat(val.rate !== undefined ? val.rate : 0) || 0;
-            const amt = val.amount !== undefined && val.amount !== null && val.amount !== ''
-              ? (parseFloat(val.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        } else if (key.includes('transport')) {
-          expensesTransport += (parseFloat(val) || 0);
-        }
-      });
-    }
-  }
-
-  return Number(expensesTransport.toFixed(2));
-}
-
-// Format date in Indian format (e.g. "10 Oct 2026")
 function formatIndianDate(dateStr) {
   if (!dateStr) return '';
   try {
@@ -341,263 +239,11 @@ function formatIndianDate(dateStr) {
 }
 
 // Helper to expand products into quotation line items (including separate MS Work product line)
-function getExportProductList(data) {
-  const rawProducts = (Array.isArray(data.products) && data.products.length > 0)
-    ? data.products
-    : [{
-        title: data.project_name || 'Product 1',
-        specification: data.specification || ((data.material_items && data.material_items[0])
-          ? `Size: ${data.material_items[0].description || `${data.material_items[0].width || 80}" x ${data.material_items[0].height || 190}"`}`
-          : ''),
-        show_specification: data.show_specification !== undefined
-          ? Boolean(data.show_specification)
-          : Boolean((data.specification || '').trim()),
-        rounded_total: data.rounded_total || Math.round(parseFloat(data.grand_total) || 0),
-        amount: data.rounded_total || Math.round(parseFloat(data.grand_total) || 0),
-        material_items: data.material_items,
-        expenses: data.expenses,
-        frame_items: data.frame_items,
-        include_frame: data.include_frame,
-        main_signage_total: data.main_signage_total,
-        total_frame_section: data.total_frame_section,
-        frame_total: data.frame_total,
-        images: data.images
-      }];
-
-  const isSeparateMsWork = data.ms_rate_mode !== 'combined';
-
-  if (Array.isArray(data.quotation_line_items) && data.quotation_line_items.length > 0) {
-    const hasFrameItem = data.quotation_line_items.some(item =>
-      item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')
-    );
-
-    const anyProdHasFrame = rawProducts.some(p => {
-      let fItems = [];
-      if (Array.isArray(p.frame_items)) fItems = p.frame_items;
-      else if (typeof p.frame_items === 'string') {
-        try { fItems = JSON.parse(p.frame_items || '[]'); } catch (e) {}
-      }
-      const isInc = p.include_frame !== undefined ? Boolean(p.include_frame) : (fItems.length > 0);
-      const fTot = isInc ? fItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0) : 0;
-      const tfs = p.total_frame_section !== undefined && p.total_frame_section > 0 ? parseFloat(p.total_frame_section) : (fTot + (p.frame_margin_amount || 0));
-      return isInc && (tfs > 0 || fItems.length > 0);
-    });
-
-    const isModeMismatch = (!isSeparateMsWork && hasFrameItem) || (isSeparateMsWork && anyProdHasFrame && !hasFrameItem);
-
-    if (!isModeMismatch) {
-      const validProductIds = new Set(rawProducts.map(p => p.id).filter(Boolean));
-      const validProductTitles = new Set(rawProducts.map(p => (p.title || '').trim().toLowerCase()).filter(Boolean));
-
-      const filtered = data.quotation_line_items.filter(item => {
-        if (item.is_frame_product || (item.title && item.title.toLowerCase().trim() === 'ms work')) return isSeparateMsWork;
-        if (item.is_manual || item.is_custom_item) return true;
-        if (item.id && validProductIds.has(item.id)) return true;
-        if (item.original_product_id && validProductIds.has(item.original_product_id)) return true;
-        const itemTitle = (item.title || '').trim().toLowerCase();
-        if (itemTitle && validProductTitles.has(itemTitle)) return true;
-        return false;
-      });
-
-      if (filtered.length > 0) {
-        // Check for missing products from rawProducts:
-        const coveredIds = new Set();
-        const coveredTitles = new Set();
-        filtered.forEach(it => {
-          if (it.id) coveredIds.add(String(it.id));
-          if (it.original_product_id) coveredIds.add(String(it.original_product_id));
-          if (it.title) coveredTitles.add(it.title.trim().toLowerCase());
-        });
-
-        rawProducts.forEach((prod, pIdx) => {
-          const isFrame = prod.is_frame_product || (prod.title && prod.title.toLowerCase().trim() === 'ms work');
-          if (isFrame) return;
-          const isCovered = (prod.id && coveredIds.has(String(prod.id))) ||
-                            (prod.title && coveredTitles.has((prod.title || '').trim().toLowerCase()));
-          if (!isCovered) {
-            const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-            const amt = (parseFloat(prod.amount) > 0 ? parseFloat(prod.amount) : 0) ||
-                        (parseFloat(prod.rounded_total) > 0 ? parseFloat(prod.rounded_total) : 0) ||
-                        (Math.round(parseFloat(prod.grand_total) || 0));
-            const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-            filtered.push({
-              title: prod.title || `Product ${pIdx + 1}`,
-              specification: prod.specification || '',
-              show_specification: prod.show_specification !== undefined ? Boolean(prod.show_specification) : Boolean(prod.specification && prod.specification.trim()),
-              units: prod.units || 'LS',
-              quantity: q,
-              rate: r,
-              amount: amt
-            });
-          }
-        });
-
-        return filtered.map(it => ({
-          title: (it.title || 'Product').toUpperCase(),
-          specification: it.specification || '',
-          show_specification: it.show_specification !== undefined
-            ? Boolean(it.show_specification)
-            : Boolean(it.specification && it.specification.trim()),
-          units: it.units || 'LS',
-          quantity: parseFloat(it.quantity !== undefined ? it.quantity : 1) || 1,
-          rate: parseFloat(it.rate !== undefined ? it.rate : 0) || 0,
-          amount: parseFloat(it.amount !== undefined ? it.amount : 0) || 0
-        }));
-      }
-    }
-  }
-
-  // 1. Filter out any accidental duplicate MS Work rows from prior state saves
-  let seenFrameProduct = false;
-  const cleanProducts = rawProducts.filter(p => {
-    const isFrame = p.is_frame_product || (p.title && p.title.toLowerCase().trim() === 'ms work');
-    if (isFrame) {
-      if (!isSeparateMsWork) return false;
-      if (seenFrameProduct) return false;
-      seenFrameProduct = true;
-    }
-    return true;
-  });
-
-  const alreadyHasFrameProduct = seenFrameProduct;
-
-  const list = [];
-  cleanProducts.forEach((prod, pIdx) => {
-    if (prod.is_frame_product || (prod.title && prod.title.toLowerCase().trim() === 'ms work')) {
-      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-      const amt = parseFloat(prod.amount !== undefined ? prod.amount : (prod.rounded_total || prod.rate || 0)) || 0;
-      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-      list.push({
-        title: (prod.title || 'MS WORK').toUpperCase(),
-        specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined
-          ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
-        units: prod.units || 'LS',
-        quantity: q,
-        rate: r,
-        amount: amt
-      });
-      return;
-    }
-
-    if (alreadyHasFrameProduct) {
-      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-      let amt = 0;
-      if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
-        amt = parseFloat(prod.custom_rounded_total) || 0;
-      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
-        amt = parseFloat(prod.amount);
-      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
-        amt = parseFloat(prod.rounded_total);
-      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
-        amt = Math.round(parseFloat(prod.grand_total));
-      } else if (prod.rate !== undefined && parseFloat(prod.rate) > 0) {
-        amt = Math.round(q * parseFloat(prod.rate));
-      }
-      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-
-      list.push({
-        title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
-        specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined
-          ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
-        units: prod.units || 'LS',
-        quantity: q,
-        rate: r,
-        amount: amt
-      });
-      return;
-    }
-
-    let frameItems = [];
-    if (Array.isArray(prod.frame_items)) {
-      frameItems = prod.frame_items;
-    } else if (typeof prod.frame_items === 'string') {
-      try { frameItems = JSON.parse(prod.frame_items || '[]'); } catch (e) { frameItems = []; }
-    }
-    const isFrameIncluded = prod.include_frame !== undefined ? Boolean(prod.include_frame) : (frameItems.length > 0);
-    const frameTotal = isFrameIncluded ? frameItems.reduce((acc, item) => acc + (parseFloat(item.total) || 0), 0) : 0;
-    const totalFrameSection = prod.total_frame_section !== undefined && prod.total_frame_section > 0
-      ? parseFloat(prod.total_frame_section)
-      : (frameTotal + (prod.frame_margin_amount || 0));
-
-    if (isFrameIncluded && (totalFrameSection > 0 || frameItems.length > 0) && isSeparateMsWork) {
-      // Main Signage
-      let mainSignageAmt = 0;
-      if (prod.main_signage_total !== undefined && prod.main_signage_total > 0) {
-        mainSignageAmt = Math.round(parseFloat(prod.main_signage_total));
-      } else if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
-        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.custom_rounded_total) - totalFrameSection));
-      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
-        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.amount) - totalFrameSection));
-      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
-        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.rounded_total) - totalFrameSection));
-      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
-        mainSignageAmt = Math.max(0, Math.round(parseFloat(prod.grand_total) - totalFrameSection));
-      } else {
-        const matTot = (Array.isArray(prod.material_items) ? prod.material_items : []).reduce((sum, m) => sum + (parseFloat(m.total) || 0), 0);
-        mainSignageAmt = Math.round(matTot);
-      }
-
-      const mainQty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-      const mainRate = mainQty > 0 ? Number((mainSignageAmt / mainQty).toFixed(2)) : mainSignageAmt;
-
-      list.push({
-        title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
-        specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined
-          ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
-        units: prod.units || 'LS',
-        quantity: mainQty,
-        rate: mainRate,
-        amount: mainSignageAmt
-      });
-
-      // MS Work (Separate Product)
-      const frameAmt = Math.round(totalFrameSection);
-      list.push({
-        title: 'MS WORK',
-        specification: '',
-        show_specification: false,
-        units: 'LS',
-        quantity: 1,
-        rate: frameAmt,
-        amount: frameAmt
-      });
-    } else {
-      const q = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
-      let amt = 0;
-      if (prod.custom_amount_override && prod.custom_rounded_total !== undefined) {
-        amt = parseFloat(prod.custom_rounded_total) || 0;
-      } else if (prod.amount !== undefined && !isNaN(parseFloat(prod.amount)) && parseFloat(prod.amount) > 0) {
-        amt = parseFloat(prod.amount);
-      } else if (prod.rounded_total !== undefined && parseFloat(prod.rounded_total) > 0) {
-        amt = parseFloat(prod.rounded_total);
-      } else if (prod.grand_total !== undefined && parseFloat(prod.grand_total) > 0) {
-        amt = Math.round(parseFloat(prod.grand_total));
-      } else if (prod.rate !== undefined && parseFloat(prod.rate) > 0) {
-        amt = Math.round(q * parseFloat(prod.rate));
-      }
-      const r = q > 0 ? Number((amt / q).toFixed(2)) : amt;
-
-      list.push({
-        title: (prod.title || `PRODUCT ${pIdx + 1}`).toUpperCase(),
-        specification: prod.specification || '',
-        show_specification: prod.show_specification !== undefined
-          ? Boolean(prod.show_specification)
-          : Boolean(prod.specification && prod.specification.trim()),
-        units: prod.units || 'LS',
-        quantity: q,
-        rate: r,
-        amount: amt
-      });
-    }
-  });
-
-  return list;
+function getExportProductList(data, getQuotationLineItems) {
+  return getQuotationLineItems(data).map(item => ({
+    ...item,
+    title: String(item.title || 'Product').toUpperCase()
+  }));
 }
 
 // Multer Storage Configuration
@@ -606,7 +252,7 @@ const storage = multer.diskStorage({
     cb(null, uploadsDir);
   },
   filename: (req, file, cb) => {
-    const category = req.body.category || 'proof';
+    const category = String(req.body.category || 'proof').replace(/[^a-z0-9_-]/gi, '');
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
     const ext = path.extname(file.originalname);
     cb(null, `${category}-${uniqueSuffix}${ext}`);
@@ -649,10 +295,47 @@ router.post('/upload', (req, res) => {
   });
 });
 
+async function requireApprovedClientExport(req, res, next) {
+  if ((req.body.documentFormat || 'quotation') !== 'quotation') return next();
+  const quoteId = req.body.quote_id || req.body.quote_number;
+  if (!quoteId) return res.status(400).json({ error: 'Select a saved quotation.' });
+  try {
+    const { rows: [quote] } = await db.pool.query(
+      'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = $1',
+      [quoteId]
+    );
+    if (quote?.approval_status !== 'approved') {
+      return res.status(403).json({ error: 'Client quotations require management approval.' });
+    }
+    if (String(req.body.row_revision) !== quote.row_revision) {
+      return res.status(409).json({ error: 'Reload the approved revision before exporting.' });
+    }
+    const { recalculateQuoteTotals } = await import('../../client/src/utils/productUtils.js');
+    const saved = formatFullQuotationRow(quote);
+    const calculated = recalculateQuoteTotals(saved);
+    const viewMode = req.body.optionsViewMode === 'single' ? 'single' : 'combined';
+    const optionIndex = req.body.activeOptionIndex;
+    const option = viewMode === 'single' && Number.isInteger(optionIndex) && calculated.options[optionIndex];
+    const document = option ? {
+      ...calculated,
+      ...option,
+      id: calculated.id,
+      activeOptionIndex: optionIndex,
+      active_option_index: optionIndex
+    } : calculated;
+    req.body = { ...document, documentFormat: 'quotation', optionsViewMode: viewMode };
+    next();
+  } catch {
+    res.status(503).json({ error: 'Unable to verify quotation approval.' });
+  }
+}
+
 // Excel Export Endpoint (.xlsx)
-router.post('/excel', async (req, res) => {
+router.post('/excel', requireApprovedClientExport, async (req, res) => {
   try {
     const data = req.body;
+    const { getQuotationLineItems, getQuotationTotals } = await import('../../client/src/utils/productUtils.js');
+    if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
     const roundedTotal = data.rounded_total || Math.round(data.grand_total || 0);
 
@@ -678,8 +361,7 @@ router.post('/excel', async (req, res) => {
       sheet.getRow(1).height = 26;
       sheet.getRow(2).height = 26;
 
-      const logoBuf = getImageBuffer(path.join(__dirname, '../uploads/interext-logo.png')) ||
-                      getImageBuffer(path.join(__dirname, '../../client/public/interext-logo.png'));
+      const logoBuf = getImageBuffer('/uploads/interext-logo.png') || readBrandLogo();
       if (logoBuf) {
         const logoId = workbook.addImage({ buffer: logoBuf, extension: 'png' });
         const dim = getScaledDimensions(logoBuf, 170, 50);
@@ -777,7 +459,7 @@ router.post('/excel', async (req, res) => {
       };
       sheet.getCell('D7').alignment = { horizontal: 'right', vertical: 'middle' };
 
-      const quoteNoVal = data.quote_no || (data.quote_id ? String(data.quote_id).split('-').pop() : '-');
+      const quoteNoVal = data.quote_no || (data.quote_id ? `${String(data.quote_id).split('-').pop()}-V${data.quote_version || 1}` : '-');
       sheet.getCell('D8').value = {
         richText: [
           { text: 'Quot No :  ', font: { name: 'Calibri', size: 9.5, color: { argb: 'FF64748B' } } },
@@ -840,7 +522,7 @@ router.post('/excel', async (req, res) => {
           thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
 
           // C. Option Line Items
-          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items });
+          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items }, getQuotationLineItems);
 
           optExportProducts.forEach((p, pIdx) => {
             const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
@@ -897,7 +579,10 @@ router.post('/excel', async (req, res) => {
           });
 
           // D. Option Subtotal
-          const optSubtotal = optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
+          const {
+            subtotal: optSubtotal, isTaxEnabled: optIsTax, gstPercent: optGstPercent,
+            gstAmount: optGstAmount, total: optTotalTax
+          } = getQuotationTotals(opt, optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
           const subtotalRow = sheet.addRow(['TOTAL AMOUNT', '', '', '', '', `₹${optSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
           subtotalRow.height = 24;
           const subtotalRowNum = subtotalRow.number;
@@ -915,12 +600,8 @@ router.post('/excel', async (req, res) => {
           subtotalValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
 
           // E. Option GST
-          const optIsTax = opt.include_tax !== undefined ? Boolean(opt.include_tax) : (data.include_tax !== false && !data.hide_tax);
-          const optTransportAmt = getTransportationCharges(opt);
-          const optTaxable = Math.max(0, optSubtotal - optTransportAmt);
-          const optGstAmount = optIsTax ? Math.round(optTaxable * 0.18) : 0;
           if (optIsTax) {
-            const gstRow = sheet.addRow(['ADD 18% GST', '', '', '', '', `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+            const gstRow = sheet.addRow([`ADD ${optGstPercent}% GST`, '', '', '', '', `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
             gstRow.height = 20;
             const gstRowNum = gstRow.number;
             sheet.mergeCells(`A${gstRowNum}:E${gstRowNum}`);
@@ -938,7 +619,6 @@ router.post('/excel', async (req, res) => {
           }
 
           // F. Option Total (including Tax) (#6B21A8 Dark Purple)
-          const optTotalTax = optSubtotal + optGstAmount;
           const gtRow = sheet.addRow(['TOTAL AMOUNT (INCLUDING TAX)', '', '', '', '', `₹${optTotalTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
           gtRow.height = 26;
           const gtRowNum = gtRow.number;
@@ -993,7 +673,7 @@ router.post('/excel', async (req, res) => {
         thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
 
         // Multi-Product Specifications List
-        const exportProducts = getExportProductList(data);
+        const exportProducts = getExportProductList(data, getQuotationLineItems);
 
         exportProducts.forEach((p, pIdx) => {
           const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
@@ -1050,31 +730,16 @@ router.post('/excel', async (req, res) => {
         });
 
         // Calculate Subtotal, GST, Custom Adjustments, and Total
-        const subtotalAmount = exportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-
-        const isTaxEnabled = data.include_tax === true || (data.tax_enabled === true && !data.hide_tax && (data.gst_percent !== 0 && data.gst_percent !== '0'));
-        const transportTotal = getTransportationCharges(data);
-        const taxableSubtotal = Math.max(0, subtotalAmount - transportTotal);
-        const gstPercent = data.gst_percent !== undefined ? parseFloat(data.gst_percent) : 18;
-        const gstAmount = !isTaxEnabled
-          ? 0
-          : (data.gst_amount !== undefined && data._customGstAmount
-              ? parseFloat(data.gst_amount)
-              : Math.round(taxableSubtotal * (gstPercent / 100)));
+        const {
+          subtotal: subtotalAmount, isTaxEnabled, gstPercent, gstAmount,
+          adjustments: customAdjustments, total: totalWithGst
+        } = getQuotationTotals(data, exportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
 
         const taxPrefix = data.tax_prefix || 'ADD';
         const taxLabel = data.tax_label || 'GST';
         const showSubtotal = data.show_subtotal !== false;
         const subtotalLabel = data.subtotal_label || 'TOTAL AMOUNT';
         const grandTotalLabel = data.grand_total_label || (isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING TAX)' : 'TOTAL AMOUNT (INCLUDING TAX)');
-
-        const customAdjustments = Array.isArray(data.custom_adjustments) ? data.custom_adjustments : [];
-        const adjustmentsTotal = customAdjustments.reduce((sum, adj) => {
-          const amt = parseFloat(adj.amount) || 0;
-          return adj.type === 'subtract' ? sum - amt : sum + amt;
-        }, 0);
-
-        const totalWithGst = subtotalAmount + gstAmount + adjustmentsTotal;
 
         // 5. TOTAL AMOUNT (SUBTOTAL) ROW
         if (showSubtotal) {
@@ -1542,7 +1207,7 @@ router.post('/excel', async (req, res) => {
 
       // 2. Rows 10 to 12: Light Green Metadata Block (#D1E7DD) spanning Columns A to G
       const metaEntries = [
-        { label1: `Client : ${data.client_name || activeProd.client_name || '-'}`, label2: `Date : ${data.quote_date || (data.created_at ? data.created_at.split('T')[0] : new Date().toISOString().split('T')[0])}` },
+        { label1: `Client : ${data.client_name || activeProd.client_name || '-'}`, label2: `Date : ${data.quote_date || (data.created_at instanceof Date ? data.created_at.toISOString().split('T')[0] : data.created_at ? String(data.created_at).split('T')[0] : new Date().toISOString().split('T')[0])}` },
         { label1: `Contact : ${data.contact_number || activeProd.contact_number || '-'}`, label2: `Designer : ${data.designer_name || activeProd.designer_name || '-'}` },
         { label1: `Place : ${data.place || activeProd.place || '-'}`, label2: `Estimator : ${data.estimator_name || activeProd.estimator_name || '-'}` }
       ];
@@ -1920,9 +1585,11 @@ router.post('/excel', async (req, res) => {
 });
 
 // Word Export Endpoint (.docx)
-router.post('/docx', async (req, res) => {
+router.post('/docx', requireApprovedClientExport, async (req, res) => {
   try {
     const data = req.body;
+    const { getQuotationLineItems, getQuotationTotals } = await import('../../client/src/utils/productUtils.js');
+    if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
     const roundedTotal = data.rounded_total || Math.round(data.grand_total || 0);
 
@@ -1930,8 +1597,7 @@ router.post('/docx', async (req, res) => {
 
     if (isQuotation) {
       // 1. Header Company Info Block (Clean borderless header table)
-      const logoBuf = getImageBuffer(path.join(__dirname, '../uploads/interext-logo.png')) ||
-                      getImageBuffer(path.join(__dirname, '../../client/public/interext-logo.png'));
+      const logoBuf = getImageBuffer('/uploads/interext-logo.png') || readBrandLogo();
 
       const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
       const noBordersObj = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder, insideHorizontal: noBorder, insideVertical: noBorder };
@@ -2096,7 +1762,7 @@ router.post('/docx', async (req, res) => {
       if (docxIsCombined) {
         // --- MULTI-OPTION COMBINED STACKED TABLES FOR WORD (REQUIRED FORMAT) ---
         data.options.forEach((opt, optIdx) => {
-          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items });
+          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items }, getQuotationLineItems);
 
           const optTableRows = [
             // Option Peach Banner (#FAD4C0)
@@ -2151,19 +1817,17 @@ router.post('/docx', async (req, res) => {
                   new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pUnits, bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
                   new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: String(pQty), bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
                   new TableCell({ width: { size: 1000, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pRate.toLocaleString(), bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] }),
-                  new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pAmt.toLocaleString()}.00`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+                  new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
                 ]
               })
             );
           });
 
           // Option Totals
-          const optSubtotal = optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-          const optIsTax = opt.include_tax !== undefined ? Boolean(opt.include_tax) : (data.include_tax !== false && !data.hide_tax);
-          const optTransportAmt = getTransportationCharges(opt);
-          const optTaxable = Math.max(0, optSubtotal - optTransportAmt);
-          const optGstAmount = optIsTax ? Math.round(optTaxable * 0.18) : 0;
-          const optTotalTax = optSubtotal + optGstAmount;
+          const {
+            subtotal: optSubtotal, isTaxEnabled: optIsTax, gstPercent: optGstPercent,
+            gstAmount: optGstAmount, total: optTotalTax
+          } = getQuotationTotals(opt, optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
           const optWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalTax);
 
           // Subtotal Row
@@ -2171,7 +1835,7 @@ router.post('/docx', async (req, res) => {
             new TableRow({
               children: [
                 new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 60, bottom: 60, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'TOTAL AMOUNT', bold: true, color: '0F172A', size: 18, noProof: true })], spaceAfter: 0 })] }),
-                new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optSubtotal.toLocaleString()}.00`, bold: true, color: '0F172A', size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+                new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 60, bottom: 60, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: '0F172A', size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
               ]
             })
           );
@@ -2181,8 +1845,8 @@ router.post('/docx', async (req, res) => {
             optTableRows.push(
               new TableRow({
                 children: [
-                  new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'ADD 18% GST', bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })] }),
-                  new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optGstAmount.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+                  new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: `ADD ${optGstPercent}% GST`, bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
                 ]
               })
             );
@@ -2193,7 +1857,7 @@ router.post('/docx', async (req, res) => {
             new TableRow({
               children: [
                 new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: '6B21A8' }, margins: { top: 80, bottom: 80, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: 'TOTAL AMOUNT (INCLUDING TAX)', bold: true, color: 'FFFFFF', size: 19, noProof: true })], spaceAfter: 0 })] }),
-                new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: '6B21A8' }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optTotalTax.toLocaleString()}.00`, bold: true, color: 'FFFFFF', size: 19, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+                new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: '6B21A8' }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optTotalTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: 'FFFFFF', size: 19, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
               ]
             })
           );
@@ -2244,7 +1908,7 @@ router.post('/docx', async (req, res) => {
         })
       ];
 
-      const docxExportProducts = getExportProductList(data);
+      const docxExportProducts = getExportProductList(data, getQuotationLineItems);
 
       docxExportProducts.forEach((p, pIdx) => {
         const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
@@ -2274,7 +1938,7 @@ router.post('/docx', async (req, res) => {
               new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pUnits, bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
               new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: String(pQty), bold: true, size: 18, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })] }),
               new TableCell({ width: { size: 1000, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: pRate.toLocaleString(), bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] }),
-              new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pAmt.toLocaleString()}.00`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
+              new TableCell({ width: { size: 1400, type: WidthType.DXA }, margins: { top: 80, bottom: 80, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `${pAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
             ]
           })
         );
@@ -2289,31 +1953,16 @@ router.post('/docx', async (req, res) => {
       );
 
       // Calculate Subtotal, GST, and Total With GST
-      const docxSubtotal = docxExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-
-      const docxIsTaxEnabled = data.include_tax !== false && data.tax_enabled !== false && !data.hide_tax && (data.gst_percent !== 0 && data.gst_percent !== '0');
-      const docxTransportTotal = getTransportationCharges(data);
-      const docxTaxableSubtotal = Math.max(0, docxSubtotal - docxTransportTotal);
-      const docxGstPercent = data.gst_percent !== undefined ? parseFloat(data.gst_percent) : 18;
-      const docxGstAmount = !docxIsTaxEnabled
-        ? 0
-        : (data.gst_amount !== undefined && data._customGstAmount
-            ? parseFloat(data.gst_amount)
-            : Math.round(docxTaxableSubtotal * (docxGstPercent / 100)));
+      const {
+        subtotal: docxSubtotal, isTaxEnabled: docxIsTaxEnabled, gstPercent: docxGstPercent,
+        gstAmount: docxGstAmount, adjustments: docxAdjustments, total: docxTotalWithGst
+      } = getQuotationTotals(data, docxExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
 
       const docxTaxPrefix = data.tax_prefix || 'ADD';
       const docxTaxLabel = data.tax_label || 'GST';
       const docxShowSubtotal = data.show_subtotal !== false;
       const docxSubtotalLabel = data.subtotal_label || 'TOTAL AMOUNT';
       const docxGrandTotalLabel = data.grand_total_label || (docxIsTaxEnabled ? 'TOTAL AMOUNT (INCLUDING GST)' : 'TOTAL AMOUNT');
-
-      const docxAdjustments = Array.isArray(data.custom_adjustments) ? data.custom_adjustments : [];
-      const docxAdjustmentsTotal = docxAdjustments.reduce((sum, adj) => {
-        const amt = parseFloat(adj.amount) || 0;
-        return adj.type === 'subtract' ? sum - amt : sum + amt;
-      }, 0);
-
-      const docxTotalWithGst = docxSubtotal + docxGstAmount + docxAdjustmentsTotal;
 
       const docxTotalsRows = [];
 
@@ -2334,7 +1983,7 @@ router.post('/docx', async (req, res) => {
                 shading: { fill: 'F1F5F9' },
                 margins: { top: 60, bottom: 60, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
-                children: [new Paragraph({ children: [new TextRun({ text: `₹${docxSubtotal.toLocaleString()}.00`, bold: true, color: '0F172A', size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: `₹${docxSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: '0F172A', size: 18, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
               })
             ]
           })
@@ -2358,7 +2007,7 @@ router.post('/docx', async (req, res) => {
                 shading: { fill: 'F8FAFC' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
-                children: [new Paragraph({ children: [new TextRun({ text: `₹${docxGstAmount.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: `₹${docxGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
               })
             ]
           })
@@ -2384,7 +2033,7 @@ router.post('/docx', async (req, res) => {
                 shading: { fill: adj.type === 'add' ? 'ECFDF5' : 'FDF2F8' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
-                children: [new Paragraph({ children: [new TextRun({ text: `${sign}₹${amt.toLocaleString()}.00`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: `${sign}₹${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
               })
             ]
           })
@@ -2407,7 +2056,7 @@ router.post('/docx', async (req, res) => {
               shading: { fill: '6B21A8' },
               margins: { top: 80, bottom: 80, left: 100, right: 100 },
               borders: { top: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.NONE }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
-              children: [new Paragraph({ children: [new TextRun({ text: `₹${docxTotalWithGst.toLocaleString()}.00`, bold: true, color: 'FFFFFF', size: 20, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
+              children: [new Paragraph({ children: [new TextRun({ text: `₹${docxTotalWithGst.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: 'FFFFFF', size: 20, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })]
             })
           ]
         })
@@ -2717,7 +2366,7 @@ router.post('/docx', async (req, res) => {
                   margins: { top: 80, bottom: 80, left: 140, right: 140 },
                   borders: { top: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.SINGLE, size: 4, color: '000000' } },
                   children: [
-                    new Paragraph({ children: [createRun('Date : ', { bold: true, size: 18 }), createRun(data.quote_date || (data.created_at ? data.created_at.split('T')[0] : new Date().toISOString().split('T')[0]), { size: 18 })] }),
+                    new Paragraph({ children: [createRun('Date : ', { bold: true, size: 18 }), createRun(data.quote_date || (data.created_at instanceof Date ? data.created_at.toISOString().split('T')[0] : data.created_at ? String(data.created_at).split('T')[0] : new Date().toISOString().split('T')[0]), { size: 18 })] }),
                     new Paragraph({ children: [createRun('Designer : ', { bold: true, size: 18 }), createRun(data.designer_name || activeProd?.designer_name || '-', { size: 18 })] }),
                     new Paragraph({ children: [createRun('Estimator : ', { bold: true, size: 18 }), createRun(data.estimator_name || activeProd?.estimator_name || '-', { size: 18 })] })
                   ]

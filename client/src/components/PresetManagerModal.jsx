@@ -182,7 +182,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
     }
 
     if (field === 'unit') {
-      const prevUnit = prev.material_items[index]?.unit || 'Sq.Ft';
+      const prevUnit = editingPreset.material_items[idx]?.unit || 'Sq.Ft';
       currentItem.rate = convertSheetRateOnUnitChange(currentItem.name, currentItem.rate, prevUnit, val, materialsList);
       currentItem.dim_unit = getDefaultDimUnit(val);
     }

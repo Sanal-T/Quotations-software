@@ -2,6 +2,14 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 
+const deletedQuotes = new Map();
+const restoreWindowMs = 30 * 60 * 1000;
+
+const optionSettings = ['include_tax', 'gst_percent', 'gst_amount', 'gst_basis', '_customGstAmount', 'custom_amount_override', 'amount_in_words', 'amount_in_words_label', 'show_subtotal', 'subtotal_label', 'grand_total_label', 'tax_prefix', 'tax_label', 'optionsViewMode'];
+const getOptionSettings = data => Object.fromEntries(optionSettings
+  .filter(key => data[key] !== undefined)
+  .map(key => [key, data[key]]));
+
 // Helper to extract category prefix code
 function getCategoryCode(cat = '') {
   const c = (cat || '').toString().trim().toLowerCase();
@@ -220,7 +228,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
         expenses: expenses,
         expenses_total: parseFloat(row.expenses_total) || 0,
         subtotal: parseFloat(row.subtotal) || 0,
-        profit_percent: parseFloat(row.profit_percent) || 40,
+        profit_percent: parseFloat(row.profit_percent ?? 40),
         profit_amount: parseFloat(row.profit_amount) || 0,
         pre_tax_total: parseFloat(row.pre_tax_total) || 0,
         frame_items: frame_items,
@@ -330,7 +338,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     contact_number: row.contact_number || '',
     place: row.place || '',
     site_address: row.site_address || '',
-    quote_date: row.quote_date || (row.created_at ? row.created_at.split(' ')[0] : new Date().toISOString().split('T')[0]),
+    quote_date: row.quote_date || (row.created_at instanceof Date ? row.created_at.toISOString().split('T')[0] : row.created_at ? String(row.created_at).split(/[T ]/)[0] : new Date().toISOString().split('T')[0]),
     designer_name: row.designer_name || '',
     estimator_name: row.estimator_name || '',
     mockup_image: row.mockup_image || (images && images.signage) || '',
@@ -339,6 +347,9 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     options,
     active_option_index,
     activeOptionIndex: active_option_index,
+    ...getOptionSettings(activeOpt),
+    activeProductIndex: activeOpt.activeProductIndex ?? 0,
+    saved_to_vault: Boolean(row.saved_to_vault),
     custom_adjustments: Array.isArray(activeOpt.custom_adjustments) ? activeOpt.custom_adjustments : [],
     custom_rounded_total: activeOpt.custom_rounded_total !== undefined ? activeOpt.custom_rounded_total : undefined,
     material_items,
@@ -346,10 +357,10 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     expenses,
     expenses_total: parseFloat(row.expenses_total) || 0,
     subtotal: parseFloat(row.subtotal) || 0,
-    profit_percent: parseFloat(row.profit_percent) || 40,
+    profit_percent: parseFloat(row.profit_percent ?? 40),
     profit_amount: parseFloat(row.profit_amount) || 0,
     pre_tax_total: parseFloat(row.pre_tax_total) || 0,
-    tax_percent: parseFloat(row.tax_percent) || 18,
+    tax_percent: parseFloat(row.tax_percent ?? 18),
     tax_amount: parseFloat(row.tax_amount) || 0,
     frame_items,
     frame_images,
@@ -419,7 +430,7 @@ router.get('/next-id', (req, res) => {
 // POST /api/quotes/create-draft - Atomically reserves next quotation number & creates draft record
 router.post('/create-draft', (req, res) => {
   const payload = req.body || {};
-  const userObj = payload.currentUser || { name: 'Staff' };
+  const userObj = req.staff;
   const designer_name = payload.designer_name || (userObj.department === 'Designers' ? userObj.name : '');
   const estimator_name = payload.estimator_name || (userObj.department === 'Cost Managers' || userObj.department === 'Admin' ? userObj.name : '');
   const client_name = payload.client_name || '';
@@ -427,7 +438,9 @@ router.post('/create-draft', (req, res) => {
   const quote_date = payload.quote_date || new Date().toISOString().split('T')[0];
   const category = payload.category || 'Signage (BS)';
 
-  db.serialize(() => {
+  let attempts = 0;
+  const allocateDraft = () => {
+    attempts += 1;
     db.all("SELECT quote_id FROM quotations", [], (err, rows) => {
       if (err) {
         console.error('Error allocating next quote ID:', err);
@@ -528,6 +541,7 @@ router.post('/create-draft', (req, res) => {
         defaultOptionsJson,
         0
       ], function(insErr) {
+        if (insErr?.code === '23505' && attempts < 10) return allocateDraft();
         if (insErr) {
           console.error('Error inserting draft quotation:', insErr);
           return res.status(500).json({ error: 'Failed to create quotation draft: ' + insErr.message });
@@ -544,7 +558,7 @@ router.post('/create-draft', (req, res) => {
         );
 
         // Fetch newly created record with category reference numbers
-        db.all("SELECT * FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
+        db.all("SELECT *, xmin::text AS row_revision FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
           if (fetchErr || !allRows) {
             return res.status(201).json({ id: newId, quote_id: nextQuoteId, quote_number: nextQuoteId, status: 'Designer Part' });
           }
@@ -554,15 +568,13 @@ router.post('/create-draft', (req, res) => {
         });
       });
     });
-  });
+  };
+  allocateDraft();
 });
 
 // GET /api/quotes or /api/saved-quotes - List all quotations with full details & category ref numbers
 router.get('/', (req, res) => {
-  const isVault = req.baseUrl && req.baseUrl.includes('saved-quotes');
-  const query = isVault
-    ? `SELECT * FROM quotations WHERE saved_to_vault = 1 ORDER BY updated_at DESC, id DESC`
-    : `SELECT * FROM quotations ORDER BY updated_at DESC, id DESC`;
+  const query = `SELECT *, xmin::text AS row_revision FROM quotations ORDER BY NULLIF(REGEXP_REPLACE(COALESCE(quote_id, ''), '[^0-9]', '', 'g'), '')::BIGINT DESC NULLS LAST, id DESC`;
   db.all(
     query,
     [],
@@ -580,7 +592,7 @@ router.get('/', (req, res) => {
 // GET /api/quotes/:id or /api/saved-quotes/:id - Fetch single quotation with full details
 router.get('/:id', (req, res) => {
   const { id } = req.params;
-  db.all(`SELECT * FROM quotations ORDER BY id ASC`, [], (err, rows) => {
+  db.all(`SELECT *, xmin::text AS row_revision FROM quotations ORDER BY id ASC`, [], (err, rows) => {
     if (err) {
       console.error('Error fetching quotation:', err);
       return res.status(500).json({ error: 'Database query error' });
@@ -600,12 +612,23 @@ router.get('/:id', (req, res) => {
 });
 
 // POST /api/quotes or /api/saved-quotes - Save or update quotation
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
   const payload = req.body || {};
   // If payload has nested quote_data, merge it with payload so all properties are available
-  const qData = payload.quote_data && typeof payload.quote_data === 'object' && Object.keys(payload.quote_data).length > 0
+  let qData = payload.quote_data && typeof payload.quote_data === 'object' && Object.keys(payload.quote_data).length > 0
     ? { ...payload.quote_data, ...payload }
     : payload;
+
+  const hasProductEstimate = Array.isArray(qData.products) && qData.products.some(product =>
+    Array.isArray(product?.material_items) || Array.isArray(product?.frame_items) || product?.expenses != null);
+  if (hasProductEstimate) {
+    try {
+      const { recalculateQuoteTotals } = await import('../../client/src/utils/productUtils.js');
+      qData = recalculateQuoteTotals(qData);
+    } catch {
+      return res.status(400).json({ error: 'Unable to calculate the submitted quotation.' });
+    }
+  }
 
   const quote_id = qData.quote_id || qData.quote_number || `Q-${Date.now().toString().slice(-6)}`;
   const project_name = qData.project_name || 'Project Estimate';
@@ -625,11 +648,12 @@ router.post('/', (req, res) => {
   const expenses = qData.expenses || {};
   const expenses_total = parseFloat(qData.expenses_total) || 0;
   const subtotal = parseFloat(qData.subtotal) || 0;
-  const profit_percent = parseFloat(qData.profit_percent) || 40;
+  const indexedProduct = qData.products?.[qData.activeProductIndex ?? 0];
+  const profit_percent = parseFloat(indexedProduct?.profit_percent ?? qData.profit_percent ?? 40);
   const profit_amount = parseFloat(qData.profit_amount) || 0;
   const pre_tax_total = parseFloat(qData.pre_tax_total) || 0;
-  const tax_percent = parseFloat(qData.tax_percent) || 18;
-  const tax_amount = parseFloat(qData.tax_amount) || 0;
+  const tax_percent = parseFloat(qData.gst_percent ?? qData.tax_percent ?? 18);
+  const tax_amount = parseFloat(qData.gst_amount ?? qData.tax_amount) || 0;
   const frame_items = Array.isArray(qData.frame_items) ? qData.frame_items : [];
   const frame_total = parseFloat(qData.frame_total) || 0;
   let grand_total = parseFloat(qData.grand_total) || 0;
@@ -664,15 +688,15 @@ router.post('/', (req, res) => {
     };
   });
 
-  if (rounded_total === 0 && products.length > 0) {
+  if (!hasProductEstimate && rounded_total === 0 && products.length > 0) {
     rounded_total = products.reduce((acc, p) => {
       return acc + (parseFloat(p.amount) || parseFloat(p.rounded_total) || Math.round(parseFloat(p.grand_total) || 0));
     }, 0);
   }
-  if (rounded_total === 0) {
+  if (!hasProductEstimate && rounded_total === 0) {
     rounded_total = Math.round(pre_tax_total || subtotal || 0);
   }
-  if (grand_total === 0) {
+  if (!hasProductEstimate && grand_total === 0) {
     grand_total = rounded_total > 0 ? rounded_total : (pre_tax_total || 0);
   }
 
@@ -698,6 +722,7 @@ router.post('/', (req, res) => {
     if (active_option_index >= 0 && active_option_index < options.length) {
       options[active_option_index] = {
         ...options[active_option_index],
+        ...getOptionSettings(qData),
         products: products,
         rounded_total: rounded_total,
         grand_total: grand_total,
@@ -726,10 +751,8 @@ router.post('/', (req, res) => {
   const optionsJson = JSON.stringify(options);
 
   // Check if quote exists by quote_id or numeric row id
-  const lookupQuery = qData.id
-    ? "SELECT id, is_locked, locked_by, approval_status, approved_by, approved_at, approval_notes FROM quotations WHERE id = ? OR quote_id = ?"
-    : "SELECT id, is_locked, locked_by, approval_status, approved_by, approved_at, approval_notes FROM quotations WHERE quote_id = ?";
-  const lookupParams = qData.id ? [qData.id, quote_id] : [quote_id];
+  const lookupQuery = 'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?';
+  const lookupParams = [quote_id];
 
   db.get(lookupQuery, lookupParams, (err, existingRow) => {
     if (err) {
@@ -738,6 +761,9 @@ router.post('/', (req, res) => {
     }
 
     if (existingRow) {
+      if (qData.row_revision && String(qData.row_revision) !== existingRow.row_revision) {
+        return res.status(409).json({ error: 'A newer revision exists. Reload this quotation before saving.' });
+      }
       // Guard against updating locked quotations
       if (existingRow.is_locked) {
         return res.status(403).json({
@@ -791,28 +817,17 @@ router.post('/', (req, res) => {
           approval_notes = COALESCE(?, approval_notes),
           ms_rate_mode = ?,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
+        WHERE id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0
       `;
 
-      // IMMUTABLE APPROVAL PROTECTION:
-      // Once approved by management (Manoj P M, Shinod N T, Anish Kumar M K, Manu Mahesh),
-      // routine edits, client background autosaves, or stale client caches must NEVER downgrade
-      // approval_status back to 'pending'.
-      // It can only be returned to 'Estimator Part' / 'rejected' via explicit POST /api/quotes/:id/reject,
-      // or if an Estimator explicitly clicks "Forward to FO/Coordinator Part" to submit a new revision.
-      let finalApprovalStatus = approval_status;
-      let finalApprovedBy = approved_by;
-      let finalApprovedAt = approved_at;
-      let finalApprovalNotes = approval_notes;
-
       const isExplicitReForward = qData.is_estimator_forward === true;
-
       if (existingRow.approval_status === 'approved' && !isExplicitReForward) {
-        finalApprovalStatus = 'approved';
-        finalApprovedBy = existingRow.approved_by || approved_by;
-        finalApprovedAt = existingRow.approved_at || approved_at;
-        finalApprovalNotes = existingRow.approval_notes || approval_notes;
+        return res.status(409).json({ error: 'Request a revision before editing an approved quotation.' });
       }
+      const finalApprovalStatus = isExplicitReForward ? 'pending' : existingRow.approval_status;
+      const finalApprovedBy = existingRow.approved_by;
+      const finalApprovedAt = existingRow.approved_at;
+      const finalApprovalNotes = existingRow.approval_notes;
 
       db.run(updateQuery, [
         project_name,
@@ -857,15 +872,17 @@ router.post('/', (req, res) => {
         finalApprovedAt,
         finalApprovalNotes,
         ms_rate_mode,
-        existingRow.id
+        existingRow.id, existingRow.row_revision
       ], function(uErr) {
         if (uErr) {
           console.error('Error updating quotation:', uErr);
           return res.status(500).json({ error: uErr.message });
         }
 
+        if (!this.changes) return res.status(409).json({ error: 'Quotation changed while saving. Reload before retrying.' });
+
         // Record audit activity log for update (skip logging on continuous background autosaves unless status changed)
-        const userObj = qData.currentUser || { name: 'Staff' };
+        const userObj = req.staff;
         let actSummary = `Updated estimate details`;
         let actType = 'EDITED';
         if (status && status !== existingRow.status) {
@@ -891,7 +908,7 @@ router.post('/', (req, res) => {
         autoPersistCustomMaterialsFromQuote(material_items, frame_items, products);
 
         // Return updated quote with full details and category ref number
-        db.all("SELECT * FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
+        db.all("SELECT *, xmin::text AS row_revision FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
           if (fetchErr || !allRows) {
             return res.json({ id: existingRow.id, quote_id, quote_number: quote_id });
           }
@@ -949,10 +966,10 @@ router.post('/', (req, res) => {
         quotationLineItemsJson,
         optionsJson,
         active_option_index,
-        approval_status || 'pending',
-        approved_by,
-        approved_at,
-        approval_notes,
+        'pending',
+        null,
+        null,
+        null,
         ms_rate_mode,
         req.body.saved_to_vault ? 1 : 0,
         req.body.quote_version || 0,
@@ -965,7 +982,7 @@ router.post('/', (req, res) => {
         const newId = this.lastID;
 
         // Record audit activity log for creation
-        const userObj = qData.currentUser || { name: 'Staff' };
+        const userObj = req.staff;
         logQuotationActivity(
           quote_id,
           userObj,
@@ -978,7 +995,7 @@ router.post('/', (req, res) => {
         autoPersistCustomMaterialsFromQuote(material_items, frame_items, products);
 
         // Return newly inserted quote with full details and category ref number
-        db.all("SELECT * FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
+        db.all("SELECT *, xmin::text AS row_revision FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
           if (fetchErr || !allRows) {
             return res.status(201).json({ id: newId, quote_id, quote_number: quote_id });
           }
@@ -994,9 +1011,9 @@ router.post('/', (req, res) => {
 // POST /api/quotes/:id/lock - Lock quotation to prevent any edits once finalized (Restricted to Manoj P M)
 router.post('/:id/lock', (req, res) => {
   const quoteId = req.params.id;
-  const user = req.body.currentUser || {};
-  const userName = (user.name || req.body.locked_by || '').toString().toLowerCase();
-  const userDes = (user.designation || req.body.user_designation || '').toString().toLowerCase();
+  const user = req.staff;
+  const userName = (user.name || '').toString().toLowerCase();
+  const userDes = (user.designation || '').toString().toLowerCase();
 
   // Strict check: Only Manoj P M (Managing Director & System Head) can lock quotations
   if (!userName.includes('manoj') && !userDes.includes('managing director') && !userDes.includes('system head')) {
@@ -1009,8 +1026,8 @@ router.post('/:id/lock', (req, res) => {
   db.run(
     `UPDATE quotations 
      SET is_locked = 1, locked_by = ?, locked_at = CURRENT_TIMESTAMP, lock_reason = ? 
-     WHERE id = ? OR quote_id = ?`,
-    [locked_by, lock_reason, quoteId, quoteId],
+     WHERE quote_id = ?`,
+    [locked_by, lock_reason, quoteId],
     function(err) {
       if (err) {
         console.error('Error locking quotation:', err);
@@ -1024,7 +1041,7 @@ router.post('/:id/lock', (req, res) => {
       const userObj = { name: 'Manoj P M', designation: 'Managing Director & System Head', department: 'Admin' };
       logQuotationActivity(quoteId, userObj, 'LOCKED', `Quotation #${quoteId} was locked as finalized. Reason: ${lock_reason}`);
 
-      db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
+      db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?", [quoteId], (fErr, row) => {
         if (fErr || !row) return res.json({ success: true, is_locked: 1, locked_by });
         res.json(formatFullQuotationRow(row));
       });
@@ -1035,9 +1052,9 @@ router.post('/:id/lock', (req, res) => {
 // POST /api/quotes/:id/unlock - Unlock quotation to allow edits (Restricted to Manoj P M)
 router.post('/:id/unlock', (req, res) => {
   const quoteId = req.params.id;
-  const user = req.body.currentUser || {};
-  const userName = (user.name || req.body.unlocked_by || '').toString().toLowerCase();
-  const userDes = (user.designation || req.body.user_designation || '').toString().toLowerCase();
+  const user = req.staff;
+  const userName = (user.name || '').toString().toLowerCase();
+  const userDes = (user.designation || '').toString().toLowerCase();
 
   // Strict check: Only Manoj P M (Managing Director & System Head) can unlock quotations
   if (!userName.includes('manoj') && !userDes.includes('managing director') && !userDes.includes('system head')) {
@@ -1049,8 +1066,8 @@ router.post('/:id/unlock', (req, res) => {
   db.run(
     `UPDATE quotations 
      SET is_locked = 0, locked_by = NULL, locked_at = NULL, lock_reason = NULL 
-     WHERE id = ? OR quote_id = ?`,
-    [quoteId, quoteId],
+     WHERE quote_id = ?`,
+    [quoteId],
     function(err) {
       if (err) {
         console.error('Error unlocking quotation:', err);
@@ -1064,7 +1081,7 @@ router.post('/:id/unlock', (req, res) => {
       const userObj = { name: 'Manoj P M', designation: 'Managing Director & System Head', department: 'Admin' };
       logQuotationActivity(quoteId, userObj, 'UNLOCKED', `Quotation #${quoteId} was unlocked for modifications.`);
 
-      db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
+      db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?", [quoteId], (fErr, row) => {
         if (fErr || !row) return res.json({ success: true, is_locked: 0 });
         res.json(formatFullQuotationRow(row));
       });
@@ -1091,14 +1108,29 @@ function isAuthorizedApprover(user) {
 }
 
 // POST /api/quotes/:id/approve - Approve quotation from Estimator Part (Manoj P M, Shinod N T, Anish Kumar M K, Manu Mahesh)
-router.post('/:id/approve', (req, res) => {
+router.post('/:id/approve', async (req, res) => {
   const quoteId = req.params.id;
-  const user = req.body.currentUser || {};
+  const user = req.staff;
 
   if (!isAuthorizedApprover(user)) {
     return res.status(403).json({
       error: 'Access Restricted: Approval is required from Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh.'
     });
+  }
+
+  const revision = req.body.row_revision;
+  if (!revision) return res.status(409).json({ error: 'Reload and review the saved revision before approving.' });
+  try {
+    const { rows: [row] } = await db.pool.query(
+      'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = $1',
+      [quoteId]
+    );
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    if (String(revision) !== row.row_revision) {
+      return res.status(409).json({ error: 'The quotation changed. Reload and review it before approving.' });
+    }
+  } catch {
+    return res.status(503).json({ error: 'Unable to verify the saved quotation.' });
   }
 
   const approved_by = user.name || req.body.approved_by || 'Management';
@@ -1111,15 +1143,15 @@ router.post('/:id/approve', (req, res) => {
          approved_at = CURRENT_TIMESTAMP,
          approval_notes = ?,
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? OR quote_id = ?`,
-    [approved_by, notes, quoteId, quoteId],
+     WHERE quote_id = ? AND xmin::text = ?`,
+    [approved_by, notes, quoteId, String(revision)],
     function(err) {
       if (err) {
         console.error('Error approving quotation:', err);
         return res.status(500).json({ error: err.message });
       }
       if (this.changes === 0) {
-        return res.status(404).json({ error: 'Quotation not found.' });
+        return res.status(409).json({ error: 'The quotation changed while approving. Reload and try again.' });
       }
 
       logQuotationActivity(
@@ -1129,7 +1161,7 @@ router.post('/:id/approve', (req, res) => {
         `Quotation #${quoteId} was authorized & approved by ${approved_by}. Client Quotation is now released. Note: ${notes}`
       );
 
-      db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
+      db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?", [quoteId], (fErr, row) => {
         if (fErr || !row) return res.json({ success: true, approval_status: 'approved', approved_by });
         res.json(formatFullQuotationRow(row));
       });
@@ -1140,7 +1172,7 @@ router.post('/:id/approve', (req, res) => {
 // POST /api/quotes/:id/reject - Request revision / send back to Estimator Part
 router.post('/:id/reject', (req, res) => {
   const quoteId = req.params.id;
-  const user = req.body.currentUser || {};
+  const user = req.staff;
 
   if (!isAuthorizedApprover(user)) {
     return res.status(403).json({
@@ -1159,8 +1191,8 @@ router.post('/:id/reject', (req, res) => {
          approval_notes = ?,
          status = 'Estimator Part',
          updated_at = CURRENT_TIMESTAMP
-     WHERE id = ? OR quote_id = ?`,
-    [notes, quoteId, quoteId],
+     WHERE quote_id = ?`,
+    [notes, quoteId],
     function(err) {
       if (err) {
         console.error('Error rejecting quotation:', err);
@@ -1177,7 +1209,7 @@ router.post('/:id/reject', (req, res) => {
         `Quotation #${quoteId} revision requested by ${reviewerName}: ${notes}`
       );
 
-      db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [quoteId, quoteId], (fErr, row) => {
+      db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?", [quoteId], (fErr, row) => {
         if (fErr || !row) return res.json({ success: true, approval_status: 'rejected' });
         res.json(formatFullQuotationRow(row));
       });
@@ -1307,24 +1339,31 @@ router.get('/:id/history', (req, res) => {
 router.delete('/:id', (req, res) => {
   const { id } = req.params;
 
-  db.get("SELECT * FROM quotations WHERE id = ? OR quote_id = ?", [id, id], (chkErr, row) => {
+  db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE id::text = ? OR quote_id = ? ORDER BY (id::text = ?) DESC LIMIT 1", [id, id, id], (chkErr, row) => {
     if (chkErr) {
       console.error('Error checking lock status before delete:', chkErr);
       return res.status(500).json({ error: chkErr.message });
     }
-    if (row && row.is_locked) {
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    if (row.is_locked) {
       return res.status(403).json({
         error: `Cannot delete locked quotation #${row.quote_id || id} (Locked by ${row.locked_by || 'System Head'}). Please unlock it first.`
       });
     }
 
-    db.run("DELETE FROM quotations WHERE id = ? OR quote_id = ?", [id, id], function(err) {
+    db.run("DELETE FROM quotations WHERE id = ? AND COALESCE(is_locked, 0) = 0", [row.id], function(err) {
       if (err) {
         console.error('Error deleting quotation:', err);
         return res.status(500).json({ error: err.message });
       }
+      if (!this.changes) return res.status(409).json({ error: 'Quotation changed while deleting.' });
+      const now = Date.now();
+      for (const [key, entry] of deletedQuotes) {
+        if (entry.expires <= now) deletedQuotes.delete(key);
+      }
+      deletedQuotes.set(row.id, { row, staffId: req.staff.id, expires: now + restoreWindowMs });
       // Also cleanup saved_quotations table if present
-      db.run("DELETE FROM saved_quotations WHERE id = ? OR quote_number = ?", [id, id], () => {});
+      db.run("DELETE FROM saved_quotations WHERE id = ? OR quote_number = ?", [row.id, row.quote_id], () => {});
       res.json({
         success: true,
         message: `Quotation ${id} deleted successfully.`,
@@ -1336,10 +1375,12 @@ router.delete('/:id', (req, res) => {
 
 // POST /api/quotes/restore - Restore a previously deleted quotation (for Undo)
 router.post('/restore', (req, res) => {
-  const { quote } = req.body;
-  if (!quote || typeof quote !== 'object') {
-    return res.status(400).json({ error: 'Missing quotation data to restore.' });
+  const restoreId = Number(req.body.quote?.id);
+  const deleted = deletedQuotes.get(restoreId);
+  if (!deleted || deleted.expires <= Date.now() || deleted.staffId !== req.staff.id) {
+    return res.status(404).json({ error: 'No recent deletion to restore for this account.' });
   }
+  const quote = deleted.row;
 
   db.all("PRAGMA table_info(quotations)", (err, columns) => {
     if (err || !columns) {
@@ -1353,14 +1394,18 @@ router.post('/restore', (req, res) => {
 
     const colNames = entries.map(([k]) => k);
     const placeholders = entries.map(() => '?').join(', ');
-    const values = entries.map(([, v]) => v);
+    const values = entries.map(([, v]) =>
+      v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v
+    );
 
-    const sql = `INSERT OR REPLACE INTO quotations (${colNames.join(', ')}) VALUES (${placeholders})`;
+    const sql = `INSERT INTO quotations (${colNames.join(', ')}) VALUES (${placeholders})`;
     db.run(sql, values, function(insertErr) {
       if (insertErr) {
+        if (insertErr.code === '23505') return res.status(409).json({ error: 'A quotation already uses that identifier.' });
         console.error('Error restoring quotation:', insertErr);
         return res.status(500).json({ error: insertErr.message });
       }
+      deletedQuotes.delete(restoreId);
       res.json({
         success: true,
         message: `Quotation #${quote.quote_id || quote.id} restored successfully.`,
@@ -1370,4 +1415,5 @@ router.post('/restore', (req, res) => {
   });
 });
 
+router.formatFullQuotationRow = formatFullQuotationRow;
 module.exports = router;

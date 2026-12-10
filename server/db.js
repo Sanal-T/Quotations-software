@@ -1,4 +1,5 @@
 const path = require('path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const { Pool } = require('pg');
 
@@ -10,11 +11,19 @@ const pool = new Pool({
   database: process.env.PGDATABASE || 'quotations_software',
   max: 20,
   idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 5000,
+  statement_timeout: 30000,
 });
 
 pool.on('error', (err) => {
   console.error('Unexpected PostgreSQL pool error:', err);
 });
+
+const CONFLICT_KEY_BY_TABLE = {
+  custom_materials: 'name',
+  app_settings: 'key',
+  users: 'username',
+};
 
 function replacePlaceholders(sql) {
   let idx = 0;
@@ -63,11 +72,17 @@ function convertSql(rawSql) {
     sql = sql.replace(/^INSERT\s+OR\s+REPLACE\s+INTO\s+/i, 'INSERT INTO ');
     const colsMatch = sql.match(/^INSERT\s+INTO\s+["'`]?(\w+)["'`]?\s*\(([^)]+)\)/i);
     if (colsMatch && !/ON\s+CONFLICT/i.test(sql)) {
+      const tableName = colsMatch[1].toLowerCase();
       const cols = colsMatch[2].split(',').map((c) => c.trim().replace(/["'`]/g, ''));
-      const updateCols = cols.filter((c) => c !== 'id');
-      if (updateCols.length > 0 && cols.includes('id')) {
+      const conflictCol = cols.includes('id')
+        ? 'id'
+        : CONFLICT_KEY_BY_TABLE[tableName] && cols.includes(CONFLICT_KEY_BY_TABLE[tableName])
+          ? CONFLICT_KEY_BY_TABLE[tableName]
+          : null;
+      const updateCols = conflictCol ? cols.filter((c) => c !== conflictCol) : [];
+      if (conflictCol && updateCols.length > 0) {
         const setClause = updateCols.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
-        sql = sql.replace(/;?\s*$/, ` ON CONFLICT (id) DO UPDATE SET ${setClause}`);
+        sql = sql.replace(/;?\s*$/, ` ON CONFLICT ("${conflictCol}") DO UPDATE SET ${setClause}`);
       } else {
         sql = sql.replace(/;?\s*$/, ' ON CONFLICT DO NOTHING');
       }
@@ -82,28 +97,104 @@ function convertSql(rawSql) {
   return replacePlaceholders(sql);
 }
 
-function normalizeArgs(params, cb) {
-  if (typeof params === 'function') {
-    return { args: [], callback: params };
+/**
+ * Normalizes sqlite3-style arguments:
+ *   (cb)
+ *   (paramsArray, cb)
+ *   (p1, p2, ..., cb)
+ */
+function normalizeArgs(...rawArgs) {
+  let callback = null;
+  const items = [...rawArgs];
+  if (items.length > 0 && typeof items[items.length - 1] === 'function') {
+    callback = items.pop();
   }
-  if (params === undefined || params === null) {
-    return { args: [], callback: cb };
+  if (items.length === 0) {
+    return { args: [], callback };
   }
-  return { args: Array.isArray(params) ? params : [params], callback: cb };
+  if (items.length === 1) {
+    const p = items[0];
+    if (p === undefined || p === null) return { args: [], callback };
+    return { args: Array.isArray(p) ? p : [p], callback };
+  }
+  return { args: items, callback };
+}
+
+// Serialized FIFO queue + dedicated transaction client so BEGIN/COMMIT/ROLLBACK and db.serialize() behave identically to sqlite3
+let execQueue = Promise.resolve();
+const transactionScope = new AsyncLocalStorage();
+
+function enqueue(fn) {
+  const runPromise = execQueue.then(fn);
+  // Keep queue advancing even if one task throws
+  execQueue = runPromise.catch(() => {});
+  return runPromise;
+}
+
+async function runOnExecutor(sql, args) {
+  const trimmed = sql.trim();
+  const scope = transactionScope.getStore();
+
+  if (/^BEGIN(\s+TRANSACTION)?\s*;?$/i.test(trimmed)) {
+    if (!scope || scope.client) throw new Error('BEGIN requires a fresh database scope');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      scope.client = client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+    return { rows: [], rowCount: 0 };
+  }
+
+  if (/^(COMMIT|END)(\s+TRANSACTION)?\s*;?$/i.test(trimmed)) {
+    if (scope?.client) {
+      const client = scope.client;
+      scope.client = null;
+      try {
+        if (scope.error) {
+          await client.query('ROLLBACK');
+          throw scope.error;
+        }
+        const result = await client.query('COMMIT');
+        if (result.command !== 'COMMIT') throw new Error('Database transaction rolled back');
+        return result;
+      } finally {
+        client.release();
+      }
+    }
+    return { rows: [], rowCount: 0 };
+  }
+
+  if (/^ROLLBACK(\s+TRANSACTION)?\s*;?$/i.test(trimmed)) {
+    if (scope?.client) {
+      const client = scope.client;
+      scope.client = null;
+      try {
+        return await client.query('ROLLBACK');
+      } finally {
+        client.release();
+      }
+    }
+    return { rows: [], rowCount: 0 };
+  }
+
+  const executor = scope?.client || pool;
+  return executor.query(sql, args);
 }
 
 const db = {
   pool,
 
   serialize(fn) {
-    if (typeof fn === 'function') fn();
+    if (typeof fn === 'function') transactionScope.run({ client: null }, fn);
   },
 
-  get(sql, params, cb) {
-    const { args, callback } = normalizeArgs(params, cb);
+  get(sql, ...rawArgs) {
+    const { args, callback } = normalizeArgs(...rawArgs);
     const pgSql = convertSql(sql);
-    pool
-      .query(pgSql, args)
+    return enqueue(() => runOnExecutor(pgSql, args))
       .then((res) => {
         if (callback) callback(null, res.rows[0]);
       })
@@ -112,11 +203,10 @@ const db = {
       });
   },
 
-  all(sql, params, cb) {
-    const { args, callback } = normalizeArgs(params, cb);
+  all(sql, ...rawArgs) {
+    const { args, callback } = normalizeArgs(...rawArgs);
     const pgSql = convertSql(sql);
-    pool
-      .query(pgSql, args)
+    return enqueue(() => runOnExecutor(pgSql, args))
       .then((res) => {
         if (callback) callback(null, res.rows);
       })
@@ -125,34 +215,45 @@ const db = {
       });
   },
 
-  run(sql, params, cb) {
-    const { args, callback } = normalizeArgs(params, cb);
-    let pgSql = convertSql(sql);
+  run(sql, ...rawArgs) {
+    const { args, callback } = normalizeArgs(...rawArgs);
+    const pgSql = convertSql(sql);
     const isInsert = /^\s*INSERT\s+INTO\s+/i.test(pgSql);
     const hasReturning = /\bRETURNING\b/i.test(pgSql);
 
-    const execQuery = async () => {
-      if (isInsert && !hasReturning) {
-        try {
-          const res = await pool.query(`${pgSql.replace(/;?\s*$/, '')} RETURNING id`, args);
-          return { lastID: res.rows[0]?.id ?? null, changes: res.rowCount ?? 0 };
-        } catch (err) {
-          // If table has no 'id' column, retry without RETURNING id
-          if (err && err.code === '42703') {
-            const res = await pool.query(pgSql, args);
-            return { lastID: null, changes: res.rowCount ?? 0 };
+    const execQuery = () =>
+      enqueue(async () => {
+        const txClient = transactionScope.getStore()?.client;
+        if (isInsert && !hasReturning) {
+          const executor = txClient || pool;
+          try {
+            if (txClient) await txClient.query('SAVEPOINT sp_returning_id');
+            const res = await executor.query(`${pgSql.replace(/;?\s*$/, '')} RETURNING id`, args);
+            if (txClient) await txClient.query('RELEASE SAVEPOINT sp_returning_id');
+            return { lastID: res.rows[0]?.id ?? null, changes: res.rowCount ?? 0 };
+          } catch (err) {
+            if (txClient) {
+              try {
+                await txClient.query('ROLLBACK TO SAVEPOINT sp_returning_id');
+              } catch (_) {}
+            }
+            // If table has no 'id' column, retry without RETURNING id
+            if (err && err.code === '42703') {
+              const res = await executor.query(pgSql, args);
+              return { lastID: null, changes: res.rowCount ?? 0 };
+            }
+            throw err;
           }
-          throw err;
+        } else {
+          const res = await runOnExecutor(pgSql, args);
+          return { lastID: res.rows?.[0]?.id ?? null, changes: res.rowCount ?? 0 };
         }
-      } else {
-        const res = await pool.query(pgSql, args);
-        return { lastID: res.rows?.[0]?.id ?? null, changes: res.rowCount ?? 0 };
-      }
-    };
+      });
 
-    execQuery()
+    return execQuery()
       .then((ctx) => {
         if (typeof callback === 'function') callback.call(ctx, null);
+        return null;
       })
       .catch((err) => {
         if (typeof callback === 'function') {
@@ -160,28 +261,36 @@ const db = {
         } else {
           console.error('[DB_RUN_ERROR]', err?.message || err);
         }
+        const scope = transactionScope.getStore();
+        if (scope?.client) scope.error ||= err;
+        return err;
       });
   },
 
   prepare(sql) {
+    const pending = [];
     return {
-      run(params, cb) {
-        db.run(sql, params, cb);
+      run(...rawArgs) {
+        const p = db.run(sql, ...rawArgs);
+        pending.push(p);
+        return p;
       },
       finalize(cb) {
-        if (typeof cb === 'function') cb(null);
+        Promise.allSettled(pending).then(results => {
+          const failure = results.find(result => result.status === 'rejected' || result.value instanceof Error);
+          if (typeof cb === 'function') cb(failure?.reason || failure?.value || null);
+        });
       },
     };
   },
 
   exec(sql, cb) {
-    pool
-      .query(convertSql(sql))
+    return enqueue(() => runOnExecutor(convertSql(sql), []))
       .then(() => {
-        if (cb) cb(null);
+        if (typeof cb === 'function') cb(null);
       })
       .catch((err) => {
-        if (cb) cb(err);
+        if (typeof cb === 'function') cb(err);
       });
   },
 };

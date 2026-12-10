@@ -85,6 +85,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
   const [editingCustomName, setEditingCustomName] = useState(null);
   const [customEditRate, setCustomEditRate] = useState('');
   const [editingCustomUnitName, setEditingCustomUnitName] = useState(null);
+  const [editingCustomRowName, setEditingCustomRowName] = useState(null);
+  const [customRowEditForm, setCustomRowEditForm] = useState({ name: '', unit: 'SQFT', rate: '' });
+  const [editMasterForm, setEditMasterForm] = useState({ name: '', unit: 'SQFT', rate: '' });
   const [customEditUnitValue, setCustomEditUnitValue] = useState('SQFT');
   const [customSelectedUnit, setCustomSelectedUnit] = useState('ALL');
   const [customSearchQuery, setCustomSearchQuery] = useState('');
@@ -897,6 +900,48 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     }
   };
 
+  const handleStartEditCustomRow = (item) => {
+    setEditingCustomRowName(item.name);
+    setEditingCustomName(null);
+    setEditingCustomUnitName(null);
+    setCustomRowEditForm({
+      name: item.name || '',
+      unit: normalizeUnit(item.unit),
+      rate: item.rate !== undefined && item.rate !== null ? String(item.rate) : '0'
+    });
+  };
+
+  const handleSaveCustomRow = async (oldName) => {
+    const trimmedName = (customRowEditForm.name || '').trim();
+    const parsedRate = parseFloat(customRowEditForm.rate);
+    if (!trimmedName) {
+      showToast('Material name cannot be empty.', 'error');
+      return;
+    }
+    if (isNaN(parsedRate) || parsedRate < 0) {
+      showToast('Please enter a valid rate.', 'error');
+      return;
+    }
+
+    try {
+      const res = await axios.put('/api/materials/custom', {
+        oldName,
+        newName: trimmedName,
+        unit: customRowEditForm.unit,
+        rate: parsedRate
+      });
+      showToast(res.data?.message || `Updated "${trimmedName}".`, 'success');
+      setCustomActionMsg(res.data?.message || `Updated "${trimmedName}".`);
+      setEditingCustomRowName(null);
+      await fetchCustomMaterials();
+      fetchRateHistory();
+      setTimeout(() => setCustomActionMsg(''), 5000);
+    } catch (err) {
+      console.error('Update custom material error:', err);
+      showToast(err.response?.data?.error || 'Failed to update custom material.', 'error');
+    }
+  };
+
   const handleAddToMaster = async (item) => {
     try {
       const res = await axios.post('/api/materials/custom/add-to-master', {
@@ -1189,14 +1234,105 @@ export default function MaterialsPage({ onUpdateUndoState }) {
       ];
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvString = [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `custom_materials_export_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const exportToXlsx = async ({ sheetName, fileName, headers, rows }) => {
+    try {
+      const res = await axios.post(
+        '/api/materials/export-xlsx',
+        { sheetName, fileName, headers, rows },
+        { responseType: 'blob' }
+      );
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', fileName);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('XLSX export failed:', err);
+      showToast('Failed to export .xlsx file.', 'error');
+    }
+  };
+
+  const handleExportMasterXLSX = () => {
+    if (filteredMaterials.length === 0) {
+      showToast('No master materials to export.', 'info');
+      return;
+    }
+    const headers = ['SL', 'Material Name / Specification', 'Category', 'Unit', 'Default Rate (INR)'];
+    const rows = filteredMaterials.map((m, idx) => [
+      idx + 1,
+      m.name || '',
+      m.category || 'General',
+      normalizeUnit(m.unit),
+      parseFloat(m.default_rate) || 0
+    ]);
+    exportToXlsx({
+      sheetName: 'Master Materials',
+      fileName: `master_materials_export_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers,
+      rows
+    });
+  };
+
+  const handleExportStructureXLSX = () => {
+    if (structureMaterials.length === 0) {
+      showToast('No structure materials to export.', 'info');
+      return;
+    }
+    const headers = ['Sl. No', 'Item', 'Unit / Gauge', 'KG (Weight)', 'Rate (INR)'];
+    const rows = structureMaterials.map((m) => [
+      m.sl_no ?? '',
+      m.item || '',
+      m.unit || '',
+      m.kg !== null && m.kg !== undefined ? Number(m.kg) : '',
+      parseFloat(m.rate) || 0
+    ]);
+    exportToXlsx({
+      sheetName: 'Structure Materials',
+      fileName: `Structure_and_Frame_Materials_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers,
+      rows
+    });
+  };
+
+  const handleExportCustomXLSX = () => {
+    if (filteredCustomMaterials.length === 0) {
+      showToast('No custom materials to export.', 'info');
+      return;
+    }
+    const headers = ['#', 'Material Name', 'Unit', 'Preset Rate (INR)', 'Used In Presets Count', 'Master Catalog Status', 'Preset Templates'];
+    const rows = filteredCustomMaterials.map((m, idx) => [
+      idx + 1,
+      m.name || '',
+      normalizeUnit(m.unit),
+      parseFloat(m.rate) || 0,
+      m.preset_count || 0,
+      m.is_in_master ? 'In Master Catalog' : 'Preset Only',
+      (m.presets || []).map(p => `#${p.id} ${p.title}`).join('; ')
+    ]);
+    exportToXlsx({
+      sheetName: 'Custom Materials',
+      fileName: `custom_materials_export_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      headers,
+      rows
+    });
   };
 
   const handleStartEditStructure = (item) => {
@@ -1300,7 +1436,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
+    if (file.name.toLowerCase().endsWith('.xlsx')) {
       try {
         const formData = new FormData();
         formData.append('tallyFile', file);
@@ -1648,39 +1784,48 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     }
   };
 
+  const handleStartEditMaster = (item) => {
+    setEditingId(item.id);
+    setEditRate(String(item.default_rate ?? 0));
+    setEditMasterForm({
+      name: item.name || '',
+      unit: normalizeUnit(item.unit),
+      rate: item.default_rate !== undefined && item.default_rate !== null ? String(item.default_rate) : '0'
+    });
+  };
+
   const handleSaveRate = async (item) => {
-    if (!editRate && editRate !== 0 && editRate !== '0') return;
+    const nextName = (editMasterForm.name || '').trim();
+    const nextUnit = editMasterForm.unit || normalizeUnit(item.unit);
+    const newRateVal = parseFloat(editMasterForm.rate);
+    if (!nextName) {
+      showToast('Material name cannot be empty.', 'error');
+      return;
+    }
+    if (isNaN(newRateVal) || newRateVal < 0) {
+      showToast('Please enter a valid rate.', 'error');
+      return;
+    }
+
     const oldRate = item.default_rate !== undefined ? item.default_rate : item.rate;
-    const newRateVal = parseFloat(editRate);
-    if (isNaN(newRateVal)) return;
 
     try {
-      try {
-        await axios.put(`/api/materials/${item.id}`, {
-          name: item.name,
-          unit: item.unit,
-          category: item.category,
-          default_rate: newRateVal
-        });
-      } catch (putErr) {
-        // Fallback for live server compatibility
-        await axios.post('/api/materials/custom/add-to-master', {
-          name: item.name,
-          unit: item.unit,
-          default_rate: newRateVal,
-          category: item.category || 'General'
-        });
-      }
+      await axios.put(`/api/materials/${item.id}`, {
+        name: nextName,
+        unit: nextUnit,
+        category: item.category,
+        default_rate: newRateVal
+      });
 
       setPast(prev => [...prev, { type: 'EDIT_RATE', item, oldRate, newRate: newRateVal }]);
       setFuture([]);
       setEditingId(null);
-      showToast(`Updated rate for "${item.name}" to ₹${newRateVal}.`, 'success');
+      showToast(`Updated "${nextName}" (${nextUnit}, ₹${newRateVal}).`, 'success');
       fetchMaterials();
       fetchRateHistory();
     } catch (err) {
-      console.error('Update rate error:', err);
-      showToast(err.response?.data?.error || 'Failed to update rate.', 'error');
+      console.error('Update material error:', err);
+      showToast(err.response?.data?.error || 'Failed to update material.', 'error');
     }
   };
 
@@ -2185,6 +2330,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   {cat}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={handleExportMasterXLSX}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition whitespace-nowrap flex items-center gap-1.5 shadow cursor-pointer"
+                title="Export filtered master materials to .xlsx"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Export XLSX</span>
+              </button>
             </div>
           </div>
 
@@ -2214,39 +2368,63 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     filteredMaterials.map((item, idx) => (
                       <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
                         <td className="p-3.5 font-mono text-slate-400">{idx + 1}</td>
-                        <td className="p-3.5 font-bold text-slate-900 dark:text-white">{item.name}</td>
+                        <td className="p-3.5 font-bold text-slate-900 dark:text-white">
+                          {editingId === item.id ? (
+                            <input
+                              type="text"
+                              value={editMasterForm.name}
+                              onChange={(e) => setEditMasterForm(prev => ({ ...prev, name: e.target.value }))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveRate(item);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setEditingId(null);
+                                }
+                              }}
+                              className="w-full px-2.5 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-400 font-bold text-xs outline-none"
+                              autoFocus
+                            />
+                          ) : (
+                            item.name
+                          )}
+                        </td>
                         <td className="p-3.5 text-center">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px]">
-                            {item.unit}
-                          </span>
+                          {editingId === item.id ? (
+                            <select
+                              value={editMasterForm.unit}
+                              onChange={(e) => setEditMasterForm(prev => ({ ...prev, unit: e.target.value }))}
+                              className="px-2 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-400 font-mono text-[11px] font-bold outline-none"
+                            >
+                              {STANDARD_UNITS.map(u => (
+                                <option key={u} value={u}>{u}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px]">
+                              {item.unit}
+                            </span>
+                          )}
                         </td>
                         <td className="p-3.5 text-right">
                           {editingId === item.id ? (
-                            <div className="flex items-center justify-end gap-1">
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={editRate}
-                                onChange={(e) => setEditRate(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    handleSaveRate(item);
-                                  } else if (e.key === 'Escape') {
-                                    e.preventDefault();
-                                    setEditingId(null);
-                                  }
-                                }}
-                                className="w-24 px-2 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-400 font-mono font-bold text-right text-xs outline-none"
-                                autoFocus
-                              />
-                              <button
-                                onClick={() => handleSaveRate(item)}
-                                className="p-1 rounded text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/50"
-                              >
-                                <Check className="w-4 h-4" />
-                              </button>
-                            </div>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editMasterForm.rate}
+                              onChange={(e) => setEditMasterForm(prev => ({ ...prev, rate: e.target.value }))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveRate(item);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setEditingId(null);
+                                }
+                              }}
+                              className="w-24 px-2 py-1 rounded bg-amber-50 dark:bg-slate-900 border border-amber-400 font-mono font-bold text-right text-xs outline-none"
+                            />
                           ) : (
                             <div className="flex flex-col">
                               <span className="font-mono font-extrabold text-amber-600 dark:text-amber-400 text-sm">
@@ -2262,20 +2440,41 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                         </td>
                         <td className="p-3.5 text-center">
                           <div className="flex items-center justify-center gap-2">
-                            <button
-                              onClick={() => { setEditingId(item.id); setEditRate(item.default_rate); }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 transition"
-                              title="Edit Rate"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDelete(item)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition"
-                              title="Delete Material"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {editingId === item.id ? (
+                              <>
+                                <button
+                                  onClick={() => handleSaveRate(item)}
+                                  className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                                  title="Save Changes (Enter)"
+                                >
+                                  <Check className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => setEditingId(null)}
+                                  className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                                  title="Cancel (Esc)"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  onClick={() => handleStartEditMaster(item)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 transition cursor-pointer"
+                                  title="Edit Material (Name, Unit, Rate)"
+                                >
+                                  <Edit3 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleDelete(item)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                                  title="Delete Material"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2312,12 +2511,12 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
               <button
-                onClick={handleExportStructureCSV}
-                className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-                title="Export Structure Materials to CSV/Excel"
+                onClick={handleExportStructureXLSX}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                title="Export Structure Materials to .xlsx"
               >
-                <FileSpreadsheet className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                <span>Export CSV</span>
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Export XLSX</span>
               </button>
 
               <button
@@ -2515,6 +2714,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   {g.label}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={handleExportMasterXLSX}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition whitespace-nowrap flex items-center gap-1.5 shadow cursor-pointer"
+                title="Export filtered master materials to .xlsx"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Export XLSX</span>
+              </button>
             </div>
           </div>
 
@@ -2564,7 +2772,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 value={structureEditForm.sl_no}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, sl_no: e.target.value })}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructureEdit(item.id); }
                                   else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
                                 }}
                                 className="w-12 px-1.5 py-1 text-center font-mono rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
@@ -2576,7 +2784,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 value={structureEditForm.item}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, item: e.target.value })}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructureEdit(item.id); }
                                   else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
                                 }}
                                 className="w-full px-2 py-1 font-bold rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none"
@@ -2587,7 +2795,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 value={structureEditForm.unit}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, unit: e.target.value })}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructureEdit(item.id); }
                                   else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
                                 }}
                                 className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none font-bold"
@@ -2608,7 +2816,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 value={structureEditForm.kg}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, kg: e.target.value })}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructureEdit(item.id); }
                                   else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
                                 }}
                                 placeholder="KG"
@@ -2622,7 +2830,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                                 value={structureEditForm.rate}
                                 onChange={(e) => setStructureEditForm({ ...structureEditForm, rate: e.target.value })}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructure(item.id); }
+                                  if (e.key === 'Enter') { e.preventDefault(); handleSaveStructureEdit(item.id); }
                                   else if (e.key === 'Escape') { e.preventDefault(); setEditingStructureId(null); }
                                 }}
                                 placeholder="Rate"
@@ -2950,15 +3158,15 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                   </select>
                 </div>
 
-                {/* Export CSV Button */}
+                {/* Export XLSX Button */}
                 <button
                   type="button"
-                  onClick={handleExportCustomCSV}
-                  className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-                  title="Export filtered custom materials to CSV"
+                  onClick={handleExportCustomXLSX}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                  title="Export filtered custom materials to .xlsx"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Export CSV</span>
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Export XLSX</span>
                 </button>
               </div>
             </div>
@@ -3061,6 +3269,7 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                     </tr>
                   ) : (
                     paginatedCustomMaterials.map((item, idx) => {
+                      const isEditingRow = editingCustomRowName === item.name;
                       const isEditingRate = editingCustomName === item.name;
                       const isEditingUnit = editingCustomUnitName === item.name;
                       const isExpanded = expandedPresetsName === item.name;
@@ -3090,25 +3299,56 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
                           {/* Material Name */}
                           <td className="p-3.5">
-                            <div className="font-bold text-slate-900 dark:text-white text-sm">
-                              {item.name}
-                            </div>
-                            <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                              {item.preset_count > 0 ? (
-                                <span className={`inline-flex items-center gap-1 font-semibold ${item.preset_count >= 10 ? 'text-purple-600 dark:text-purple-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
-                                  Configured across {item.preset_count} preset template{item.preset_count > 1 ? 's' : ''}
-                                </span>
-                              ) : (
-                                <span className="text-amber-600 dark:text-amber-400 font-semibold inline-flex items-center gap-1">
-                                  <Sparkles className="w-3 h-3" /> Direct Custom Material
-                                </span>
-                              )}
-                            </div>
+                            {isEditingRow ? (
+                              <input
+                                type="text"
+                                value={customRowEditForm.name}
+                                onChange={(e) => setCustomRowEditForm(prev => ({ ...prev, name: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveCustomRow(item.name);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingCustomRowName(null);
+                                  }
+                                }}
+                                className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-amber-500 rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none shadow-xs"
+                                autoFocus
+                              />
+                            ) : (
+                              <>
+                                <div className="font-bold text-slate-900 dark:text-white text-sm">
+                                  {item.name}
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                  {item.preset_count > 0 ? (
+                                    <span className={`inline-flex items-center gap-1 font-semibold ${item.preset_count >= 10 ? 'text-purple-600 dark:text-purple-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
+                                      Configured across {item.preset_count} preset template{item.preset_count > 1 ? 's' : ''}
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-600 dark:text-amber-400 font-semibold inline-flex items-center gap-1">
+                                      <Sparkles className="w-3 h-3" /> Direct Custom Material
+                                    </span>
+                                  )}
+                                </div>
+                              </>
+                            )}
                           </td>
 
                           {/* Unit (Clickable Inline Selector) */}
                           <td className="p-3.5">
-                            {isEditingUnit ? (
+                            {isEditingRow ? (
+                              <select
+                                value={customRowEditForm.unit}
+                                onChange={(e) => setCustomRowEditForm(prev => ({ ...prev, unit: e.target.value }))}
+                                className="px-2 py-1.5 bg-white dark:bg-slate-900 border border-amber-500 rounded-lg text-xs font-mono font-bold text-amber-600 dark:text-amber-400 outline-none"
+                              >
+                                {STANDARD_UNITS.map(u => (
+                                  <option key={u} value={u}>{u}</option>
+                                ))}
+                              </select>
+                            ) : isEditingUnit ? (
                               <div className="flex items-center gap-1">
                                 <select
                                   value={customEditUnitValue}
@@ -3157,7 +3397,24 @@ export default function MaterialsPage({ onUpdateUndoState }) {
 
                           {/* Preset Rate (₹) */}
                           <td className="p-3.5 text-right font-mono font-bold">
-                            {isEditingRate ? (
+                            {isEditingRow ? (
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={customRowEditForm.rate}
+                                onChange={(e) => setCustomRowEditForm(prev => ({ ...prev, rate: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveCustomRow(item.name);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingCustomRowName(null);
+                                  }
+                                }}
+                                className="w-24 px-2 py-1.5 bg-white dark:bg-slate-900 border border-amber-500 rounded-lg text-xs font-mono font-bold text-amber-600 dark:text-amber-400 outline-none shadow-xs text-right"
+                              />
+                            ) : isEditingRate ? (
                               <div className="flex items-center justify-end gap-1">
                                 <input
                                   type="number"
@@ -3265,21 +3522,41 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                             )}
                           </td>
 
-                          {/* Actions (Edit Rate, To Master, and DELETE BUTTON ON EVERY ROW) */}
+                          {/* Actions (Edit, To Master, and DELETE BUTTON ON EVERY ROW) */}
                           <td className="p-3.5 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingCustomName(item.name);
-                                  setCustomEditRate(item.rate);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-[10px] transition flex items-center gap-1 cursor-pointer"
-                                title="Edit rate across all presets"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                                <span>Edit Rate</span>
-                              </button>
+                              {isEditingRow ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveCustomRow(item.name)}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] shadow-sm transition flex items-center gap-1 cursor-pointer"
+                                    title="Save changes (Enter)"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    <span>Save</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCustomRowName(null)}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-[10px] transition flex items-center gap-1 cursor-pointer"
+                                    title="Cancel (Esc)"
+                                  >
+                                    <X className="w-3 h-3" />
+                                    <span>Cancel</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditCustomRow(item)}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 font-bold text-[10px] transition flex items-center gap-1 cursor-pointer"
+                                    title="Edit name, unit, and rate across all presets"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
 
                               {!item.is_in_master ? (
                                 <button
@@ -3312,6 +3589,8 @@ export default function MaterialsPage({ onUpdateUndoState }) {
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>

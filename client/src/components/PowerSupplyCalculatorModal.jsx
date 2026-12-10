@@ -15,7 +15,7 @@ export default function PowerSupplyCalculatorModal({
   materialItems = [],
   onApplyPowerSupplies
 }) {
-  const [selectedBrand, setSelectedBrand] = useState('Impex');
+  const [selectedBrand, setSelectedBrand] = useState('LED Power Supply');
   const [customWatts, setCustomWatts] = useState('');
   const [customMeters, setCustomMeters] = useState('');
   const [safetyFactor, setSafetyFactor] = useState(2);
@@ -252,7 +252,25 @@ export default function PowerSupplyCalculatorModal({
             <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase mb-1.5">
               Select Power Supply Warranty & Brand:
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedBrand('LED Power Supply')}
+                className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                  selectedBrand === 'LED Power Supply'
+                    ? 'border-amber-500 bg-amber-500/10 shadow-sm'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800 dark:text-slate-200">LED Power Supply</span>
+                  {selectedBrand === 'LED Power Supply' && <Check className="w-4 h-4 text-amber-600" />}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  60W (12V 5A), 100W, 150W, 200W, 250W, 300W, 400W, 500W, 600W, 700W, 800W
+                </p>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSelectedBrand('Impex')}

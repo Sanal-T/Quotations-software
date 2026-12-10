@@ -499,7 +499,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
     }
 
     if (field === 'unit') {
-      const prevUnit = editingPreset.material_items[index]?.unit || 'Sq.Ft';
+      const prevUnit = formData.material_items[idx]?.unit || 'Sq.Ft';
       currentItem.rate = convertSheetRateOnUnitChange(currentItem.name, currentItem.rate, prevUnit, val, materialsList);
       currentItem.dim_unit = getDefaultDimUnit(val);
     }
