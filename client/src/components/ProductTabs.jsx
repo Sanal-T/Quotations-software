@@ -67,8 +67,15 @@ export default function ProductTabs({
       return;
     }
     const updated = [...products];
-    updated[idx] = { ...updated[idx], title: editTitle.trim() };
-    updateQuoteData({ products: updated });
+    const product = updated[idx];
+    const title = editTitle.trim();
+    updated[idx] = { ...product, title };
+    const quotationLines = quoteData.quotation_line_items?.map(line => {
+      const productId = line.original_product_id ?? line.id;
+      if (product.id == null || productId !== product.id || line.is_frame_product || line.is_manual || line.is_custom_item) return line;
+      return { ...line, title, follows_product_title: true };
+    });
+    updateQuoteData({ products: updated, ...(quotationLines && { quotation_line_items: quotationLines }) });
     setEditingIndex(null);
   };
 

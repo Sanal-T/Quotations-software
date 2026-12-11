@@ -334,7 +334,7 @@ async function requireApprovedClientExport(req, res, next) {
 router.post('/excel', requireApprovedClientExport, async (req, res) => {
   try {
     const data = req.body;
-    const { getQuotationLineItems, getQuotationTotals } = await import('../../client/src/utils/productUtils.js');
+    const { getQuotationLineItems, getQuotationTotals, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
     const roundedTotal = data.rounded_total || Math.round(data.grand_total || 0);
@@ -861,21 +861,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
         };
       });
 
-      const defaultTerms = [
-        "The above mentioned rate is inclusive of all taxes.",
-        "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
-        "Purchase Order/ Work Order to be issued before the commencement of the works.",
-        "80% of the BOQ value as advance, to be released along with the Purchase Order/ Work Order. Balance 20% to be released immediately after the site erection.",
-        "Payments to be transferred to:- Account # 125003970057 , IFSC Code- CNRB0000722, Canara Bank Thodupuzha.",
-        "Unloading Charges for trade union persons needs to be settled directly by Client."
-      ];
-
-      const termsList = Array.isArray(data.terms) && data.terms.length > 0
-        ? data.terms
-        : (typeof data.terms_conditions === 'string' && data.terms_conditions.startsWith('[')
-            ? (() => { try { return JSON.parse(data.terms_conditions); } catch(e) { return defaultTerms; } })()
-            : defaultTerms);
-
+      const termsList = getQuotationTerms(data);
       termsList.forEach((term, idx) => {
         const tRow = sheet.addRow([idx + 1, term, '', '', '', '']);
         const approxLines = Math.max(1, Math.ceil(term.length / 85));
@@ -1588,7 +1574,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 router.post('/docx', requireApprovedClientExport, async (req, res) => {
   try {
     const data = req.body;
-    const { getQuotationLineItems, getQuotationTotals } = await import('../../client/src/utils/productUtils.js');
+    const { getQuotationLineItems, getQuotationTotals, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
     const roundedTotal = data.rounded_total || Math.round(data.grand_total || 0);
@@ -2104,15 +2090,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
       }
 
       // 6. LIGHT BLUE TERMS & CONDITIONS (#93C5FD)
-      const defaultTerms = [
-        "The above mentioned rate is exclusive of all taxes.",
-        "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
-        "Purchase Order/ Work Order to be issued before the commencement of the works.",
-        "80% of the BOQ value as advance, to be released along with the Purchase Order/ Work Order. Balance 20% to be released immediately after the site erection.",
-        "Payments to be transferred to:- Account # 125003970057 , IFSC Code- CNRB0000722, Canara Bank Thodupuzha.",
-        "Unloading Charges for trade union persons needs to be settled directly by Client."
-      ];
-
+      const termsList = getQuotationTerms(data);
       const termsTableRows = [
         new TableRow({
           children: [
@@ -2128,20 +2106,20 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
         })
       ];
 
-      defaultTerms.forEach((term, idx) => {
+      termsList.forEach((term, idx) => {
         termsTableRows.push(
           new TableRow({
             children: [
               new TableCell({
                 width: { size: 500, type: WidthType.DXA },
                 margins: { top: 40, bottom: 40, left: 60, right: 60 },
-                borders: { left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: idx === defaultTerms.length - 1 ? { style: BorderStyle.SINGLE, size: 4, color: '000000' } : { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' } },
+                borders: { left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: idx === termsList.length - 1 ? { style: BorderStyle.SINGLE, size: 4, color: '000000' } : { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' } },
                 children: [new Paragraph({ children: [new TextRun({ text: String(idx + 1), bold: true, size: 16, noProof: true })], alignment: AlignmentType.CENTER, spaceAfter: 0 })]
               }),
               new TableCell({
                 width: { size: 9500, type: WidthType.DXA },
                 margins: { top: 40, bottom: 40, left: 60, right: 60 },
-                borders: { right: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: idx === defaultTerms.length - 1 ? { style: BorderStyle.SINGLE, size: 4, color: '000000' } : { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' } },
+                borders: { right: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, bottom: idx === termsList.length - 1 ? { style: BorderStyle.SINGLE, size: 4, color: '000000' } : { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' } },
                 children: [new Paragraph({ children: [new TextRun({ text: term, size: 16, color: '000000', noProof: true })], spaceAfter: 0 })]
               })
             ]

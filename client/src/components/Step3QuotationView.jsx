@@ -46,7 +46,7 @@ import ProductionEstimateDocument from './ProductionEstimateDocument';
 import OptionTabs from './OptionTabs';
 import OptionComparisonView from './OptionComparisonView';
 import ExportButtons from './ExportButtons';
-import { getQuotationLineItems, getTransportationCharges, getFrameItemWeight } from '../utils/productUtils';
+import { getFrameItemWeight } from '../utils/productUtils';
 import { canUnlockQuote, canLockQuote, canApproveQuote, DESIGNATED_APPROVERS } from '../utils/authUtils';
 import { useDialog } from '../context/DialogContext';
 import { formatIndianDateTime } from '../utils/dateUtils';
@@ -355,49 +355,6 @@ export default function Step3QuotationView({
     } finally {
       setExporting(false);
     }
-  };
-
-  const handleSetMsRateMode = (mode) => {
-    if (!updateQuoteData) return;
-    const updatedQuote = {
-      ...quoteData,
-      ms_rate_mode: mode,
-      quotation_line_items: null
-    };
-
-    if (Array.isArray(quoteData.options) && quoteData.options.length > 0) {
-      updatedQuote.options = quoteData.options.map(opt => ({
-        ...opt,
-        ms_rate_mode: mode,
-        quotation_line_items: null
-      }));
-    }
-
-    const freshLineItems = getQuotationLineItems(updatedQuote);
-    const newSubtotal = freshLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const isTax = quoteData.include_tax !== undefined
-      ? Boolean(quoteData.include_tax)
-      : (quoteData.tax_enabled !== undefined ? Boolean(quoteData.tax_enabled) : (quoteData.hide_tax ? false : (quoteData.gst_percent !== 0)));
-    const gstPct = quoteData.gst_percent !== undefined ? parseFloat(quoteData.gst_percent) : 18;
-    const transportAmt = getTransportationCharges(updatedQuote);
-    const taxableSubtotal = Math.max(0, newSubtotal - transportAmt);
-    const newGst = isTax ? Math.round(taxableSubtotal * (gstPct / 100)) : 0;
-    const adjustments = Array.isArray(quoteData.custom_adjustments) ? quoteData.custom_adjustments : [];
-    const adjTotal = adjustments.reduce((sum, adj) => {
-      const amt = parseFloat(adj.amount) || 0;
-      return adj.type === 'subtract' ? sum - amt : sum + amt;
-    }, 0);
-    const newGrandTotal = newSubtotal + newGst + adjTotal;
-
-    updateQuoteData({
-      ...updatedQuote,
-      quotation_line_items: freshLineItems,
-      rounded_total: newSubtotal,
-      custom_rounded_total: newSubtotal,
-      gst_amount: newGst,
-      grand_total: newGrandTotal,
-      grand_total_with_tax: newGrandTotal
-    });
   };
 
   const [printing, setPrinting] = useState(false);

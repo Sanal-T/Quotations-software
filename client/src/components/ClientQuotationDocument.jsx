@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { isAcpWorkCategory } from '../utils/presetUtils';
 import { Plus, Trash2, Eye, EyeOff, RotateCcw, Layers, FileText } from 'lucide-react';
-import { numberToIndianRupeesWords, getQuotationLineItems, getQuotationTotals, getTransportationCharges } from '../utils/productUtils';
+import { numberToIndianRupeesWords, getQuotationLineItems, getQuotationTotals, getQuotationTerms, getTransportationCharges } from '../utils/productUtils';
 import { formatIndianDate } from '../utils/dateUtils';
 import { useDialog } from '../context/DialogContext';
 import ImagePreviewModal from './ImagePreviewModal';
@@ -374,20 +374,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     }
   };
 
-  const defaultTerms = [
-    "The above mentioned rate is exclusive of all taxes.",
-    "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
-    "Purchase Order/ Work Order to be issued before the commencement of the works.",
-    "80% of the BOQ value as advance, to be released along with the Purchase Order/ Work Order. Balance 20% to be released immediately after the site erection.",
-    "Payments to be transferred to:- Account # 125003970057 , IFSC Code- CNRB0000722, Canara Bank Thodupuzha.",
-    "Unloading Charges for trade union persons needs to be settled directly by Client."
-  ];
-
-  const terms = Array.isArray(quoteData.terms) && quoteData.terms.length > 0
-    ? quoteData.terms
-    : (typeof quoteData.terms_conditions === 'string' && quoteData.terms_conditions.startsWith('[')
-        ? (() => { try { return JSON.parse(quoteData.terms_conditions); } catch(e) { return defaultTerms; } })()
-        : defaultTerms);
+  const terms = getQuotationTerms(quoteData);
 
   const syncWithActiveOption = (updates) => {
     if (!rawOptions) return updates;
@@ -955,35 +942,11 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
 
   const handleSetMsRateMode = (mode) => {
     if (!updateQuoteData) return;
-    const updatedQuote = {
-      ...quoteData,
-      ms_rate_mode: mode,
-      quotation_line_items: null
-    };
-
-    if (Array.isArray(quoteData.options) && quoteData.options.length > 0) {
-      updatedQuote.options = quoteData.options.map(opt => ({
-        ...opt,
-        ms_rate_mode: mode,
-        quotation_line_items: null
-      }));
-    }
-
-    const freshLineItems = getQuotationLineItems(updatedQuote);
-    const newSubtotal = freshLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const transportAmt = getTransportationCharges(updatedQuote);
-    const taxableVal = Math.max(0, newSubtotal - transportAmt);
-    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
-    const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
-
     updateQuoteData({
-      ...updatedQuote,
-      quotation_line_items: freshLineItems,
-      rounded_total: newSubtotal,
-      custom_rounded_total: newSubtotal,
-      gst_amount: newGst,
-      grand_total: newGrandTotal,
-      grand_total_with_tax: newGrandTotal
+      ms_rate_mode: mode,
+      ...(Array.isArray(quoteData.options) && {
+        options: quoteData.options.map(option => ({ ...option, ms_rate_mode: mode }))
+      })
     });
   };
 

@@ -191,6 +191,31 @@ export function normalizeFrameItem(item) {
   return copy;
 }
 
+export function getQuotationTerms(data = {}) {
+  if (Array.isArray(data.terms) && data.terms.length) return data.terms;
+  if (typeof data.terms_conditions === 'string' && data.terms_conditions.trim()) {
+    try {
+      const saved = JSON.parse(data.terms_conditions);
+      if (Array.isArray(saved)) return saved;
+    } catch {
+      // Older records can contain plain text instead of a terms list.
+    }
+  }
+  const options = data.optionsViewMode !== 'single' && data.options?.length > 1 ? data.options : [data];
+  const taxed = options.map(option => getQuotationTotals({ ...data, ...option }, 0).isTaxEnabled);
+  let taxTerm = 'The quoted rates exclude taxes.';
+  if (taxed.every(Boolean)) taxTerm = 'The final quoted amount includes all taxes.';
+  else if (taxed.some(Boolean)) taxTerm = 'Each option shows its applicable taxes and final quoted amount.';
+  return [
+    taxTerm,
+    "Any additional work, change in the specification, area, scope etc. shall be mutually discussed and agreed.",
+    "Purchase Order/ Work Order to be issued before the commencement of the works.",
+    "80% of the BOQ value as advance, to be released along with the Purchase Order/ Work Order. Balance 20% to be released immediately after the site erection.",
+    "Payments to be transferred to:- Account # 125003970057 , IFSC Code- CNRB0000722, Canara Bank Thodupuzha.",
+    "Unloading Charges for trade union persons needs to be settled directly by Client."
+  ];
+}
+
 export function getQuotationTotals(source, lineSubtotal) {
   const subtotal = getQuotationSubtotal(source, lineSubtotal);
   const gstPercent = parseFloat(source.gst_percent ?? 18);
@@ -1000,12 +1025,19 @@ export function getQuotationLineItems(quoteData = {}) {
         matchedRows.add(match);
         const quantity = item.quantity === undefined ? match.quantity : (parseFloat(item.quantity) || 0);
         const amount = item.manual_price || isManual ? (parseFloat(item.amount) || 0) : match.amount;
-        const resolvedSpec = isManual
-          ? (item.specification ?? match.specification ?? '')
-          : enrichSpecificationWithMaterials(item.specification ?? match.specification ?? '', match.material_items);
+        const followsProductTitle = !isFrameLine(match) && !isManual && (
+          item.follows_product_title ?? (!item.title || item.title === match.title || /\s+\(copy\)$/i.test(item.title))
+        );
+        // Product edits are saved on the linked product. A cached display row may
+        // still describe the materials from before a preset or material change.
+        const product = rawProducts.find((p, index) => String(p.id || `prod_${index + 1}`) === String(match.id));
+        const useProductSpec = !isManual && !isFrameLine(match) && product?.specification?.trim();
+        const resolvedSpec = useProductSpec ? match.specification : (item.specification ?? match.specification ?? '');
         result.push({
           ...match,
           ...item,
+          title: followsProductTitle ? match.title : item.title || match.title,
+          follows_product_title: followsProductTitle,
           specification: resolvedSpec,
           id: match.id,
           original_index: match.original_index,
@@ -1178,5 +1210,5 @@ export function getQuotationLineItems(quoteData = {}) {
     }
   });
 
-  return lineItems;
+  return lineItems.map(row => ({ ...row, follows_product_title: !isFrameLine(row) }));
 }

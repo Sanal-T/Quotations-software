@@ -2,6 +2,23 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cloneOptionWithSpecs, getQuotationLineItems, getQuotationSubtotal, getQuotationTotals, recalculateProductTotals, recalculateQuoteTotals } from './productUtils.js';
 
+test('refreshes a stale copied title by product ID and preserves a custom label', () => {
+  const quote = {
+    products: [
+      { id: 'renamed', title: 'Stainless steel', amount: 120 },
+      { id: 'other', title: 'Aluminium', amount: 90 }
+    ],
+    quotation_line_items: [
+      { id: 'renamed', title: 'Acrylic (Copy)', amount: 120 },
+      { id: 'other', title: 'Custom client label', amount: 90 }
+    ]
+  };
+  const lines = getQuotationLineItems(quote);
+  assert.deepEqual(lines.map(row => [row.title, row.amount]), [['Stainless steel', 120], ['Custom client label', 90]]);
+  quote.products[0].title = 'Polished steel';
+  assert.equal(getQuotationLineItems({ ...quote, quotation_line_items: lines })[0].title, 'Polished steel');
+});
+
 const first = { id: 'first', title: 'Signage', profit_percent: 0, material_items: [{ total: 100 }] };
 const second = { ...first, id: 'second', material_items: [{ total: 42 }] };
 
@@ -105,4 +122,25 @@ test('copied options clear manual totals and calculate GST on their own lines', 
   assert.equal(copied.amount_in_words, undefined);
   assert.equal(getQuotationTotals({ ...copied, include_tax: false }, 129672).total, 129672);
   assert.equal(getQuotationTotals({ ...copied, gst_percent: 5, custom_adjustments: [{ type: 'subtract', amount: 100 }] }, 129672).total, 135936);
+});
+
+test('linked specifications follow the BOQ through separate, combined and separate MS work', () => {
+  const quote = {
+    products: [{
+      id: 'sign', title: 'Letters', specification: 'stainless, LED strip',
+      material_items: [{ name: 'SS brush gold', qty: 1 }, { name: 'led strip warm', qty: 1 }],
+      rounded_total: 300, total_frame_section: 50, include_frame: true
+    }],
+    quotation_line_items: [
+      { id: 'sign', specification: 'trim channel, led strip white' },
+      { id: 'extra', is_manual: true, specification: 'Customer supplied', amount: 15 }
+    ]
+  };
+  for (const mode of ['separate', 'combined', 'separate']) {
+    quote.quotation_line_items = getQuotationLineItems({ ...quote, ms_rate_mode: mode });
+    assert.equal(quote.quotation_line_items.find(row => row.id === 'sign').specification, 'SS brush gold, led strip warm');
+    assert.equal(quote.quotation_line_items.find(row => row.id === 'extra').specification, 'Customer supplied');
+    assert.equal(quote.quotation_line_items.filter(row => row.is_frame_product).length, mode === 'separate' ? 1 : 0);
+    assert.equal(quote.quotation_line_items.reduce((total, row) => total + row.amount, 0), 315);
+  }
 });
