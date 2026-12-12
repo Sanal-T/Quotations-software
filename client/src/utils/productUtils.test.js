@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cloneOptionWithSpecs, getQuotationLineItems, getQuotationSubtotal, getQuotationTotals, recalculateProductTotals, recalculateQuoteTotals } from './productUtils.js';
+import { getClientQuotationPricing, cloneOptionWithSpecs, getQuotationLineItems, getQuotationSubtotal, getQuotationTotals, recalculateProductTotals, recalculateQuoteTotals } from './productUtils.js';
 
 test('refreshes a stale copied title by product ID and preserves a custom label', () => {
   const quote = {
@@ -143,4 +143,29 @@ test('linked specifications follow the BOQ through separate, combined and separa
     assert.equal(quote.quotation_line_items.filter(row => row.is_frame_product).length, mode === 'separate' ? 1 : 0);
     assert.equal(quote.quotation_line_items.reduce((total, row) => total + row.amount, 0), 315);
   }
+});
+
+
+test('option round-off adjusts one selling line while preserving the existing GST basis', () => {
+  const lines = [
+    { id: 'primary', quantity: 1, amount: 65402 },
+    { id: 'secondary', quantity: 1, amount: 64077 }
+  ];
+  const option = {
+    round_client_total: true,
+    include_tax: true,
+    gst_percent: 18,
+    expenses: { transportation_charges: { amount: 12000 } }
+  };
+  const pricing = getClientQuotationPricing(option, lines);
+  assert.equal(pricing.subtotal, 129542.37);
+  assert.equal(pricing.gstAmount, 21157.63);
+  assert.equal(pricing.total, 150700);
+  assert.equal(pricing.roundOff, 63.37);
+  assert.deepEqual(pricing.lines.map(line => line.amount), [65465.37, 64077]);
+  assert.deepEqual(lines.map(line => line.amount), [65402, 64077]);
+  assert.equal(getClientQuotationPricing({ ...option, round_client_total: false }, lines).total, 150625);
+  assert.equal(getClientQuotationPricing({ round_client_total: true, include_tax: false }, [
+    { id: 'whole', quantity: 1, amount: 1500 }
+  ]).roundOff, 0);
 });

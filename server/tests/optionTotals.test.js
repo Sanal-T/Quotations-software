@@ -119,3 +119,36 @@ test('quotation save recalculates duplicate charges before writing totals', asyn
   await save(req, { status() { return this; }, json() {} });
   assert.equal(recordedTotal, 118);
 });
+
+
+test('round-off eligibility comes from quotation creation and survives saves', async t => {
+  const product = { id: 'p', title: 'Signage', profit_percent: 0, material_items: [{ total: 100 }] };
+  const save = quoteRoutes.stack.find(layer => layer.route?.path === '/' && layer.route.methods.post).route.stack[0].handle;
+  let existingRow;
+  let savedOptions;
+  t.mock.method(db, 'get', (sql, args, callback) => callback(null, existingRow));
+  t.mock.method(db, 'run', (sql, args, callback) => {
+    const options = args.filter(value => typeof value === 'string' && value.startsWith('[') && value.includes('"round_client_total"'))
+      .map(value => JSON.parse(value)).find(value => value[0]?.products);
+    if (options) savedOptions = options;
+    callback.call({ changes: 0 }, null);
+  });
+  t.mock.method(db, 'all', (sql, args, callback) => callback(null, []));
+  const response = { status() { return this; }, json() {} };
+  const submit = roundClientTotal => save({
+    body: { quote_id: 'Fixture', products: [product], round_client_total: roundClientTotal }
+  }, response);
+
+  existingRow = { id: 1, approval_status: 'rejected', options: '[]' };
+  await submit(true);
+  assert.equal(savedOptions[0].round_client_total, false);
+
+  existingRow.options = JSON.stringify([{ round_client_total: true }]);
+  await submit(false);
+  assert.equal(savedOptions[0].round_client_total, true);
+
+  existingRow = undefined;
+  savedOptions = undefined;
+  await submit(false);
+  assert.equal(savedOptions[0].round_client_total, true);
+});

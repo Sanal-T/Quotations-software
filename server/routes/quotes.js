@@ -5,7 +5,7 @@ const db = require('../db');
 const deletedQuotes = new Map();
 const restoreWindowMs = 30 * 60 * 1000;
 
-const optionSettings = ['include_tax', 'gst_percent', 'gst_amount', 'gst_basis', '_customGstAmount', 'custom_amount_override', 'amount_in_words', 'amount_in_words_label', 'show_subtotal', 'subtotal_label', 'grand_total_label', 'tax_prefix', 'tax_label', 'optionsViewMode'];
+const optionSettings = ['include_tax', 'gst_percent', 'gst_amount', 'gst_basis', '_customGstAmount', 'custom_amount_override', 'amount_in_words', 'amount_in_words_label', 'show_subtotal', 'subtotal_label', 'grand_total_label', 'tax_prefix', 'tax_label', 'optionsViewMode', 'round_client_total'];
 const getOptionSettings = data => Object.fromEntries(optionSettings
   .filter(key => data[key] !== undefined)
   .map(key => [key, data[key]]));
@@ -114,6 +114,15 @@ function autoPersistCustomMaterialsFromQuote(material_items, frame_items, produc
   }
 }
 
+function readStoredOptions(value) {
+  try {
+    const options = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(options) ? options : [];
+  } catch {
+    return [];
+  }
+}
+
 // Format and normalize a quotation row with parsed JSON fields
 function formatFullQuotationRow(row, categoryRefNo = null) {
   if (!row) return null;
@@ -200,16 +209,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     quotation_line_items = [];
   }
 
-  let options = [];
-  try {
-    if (typeof row.options === 'string') {
-      options = JSON.parse(row.options || '[]');
-    } else if (Array.isArray(row.options)) {
-      options = row.options;
-    }
-  } catch (e) {
-    options = [];
-  }
+  let options = readStoredOptions(row.options);
 
   let active_option_index = parseInt(row.active_option_index, 10);
   if (isNaN(active_option_index) || active_option_index < 0) {
@@ -322,7 +322,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
     active_option_index = 0;
   }
 
-  const activeOpt = (options && options[active_option_index]) || {};
+  const activeOpt = options[active_option_index] || {};
 
   const fullQuoteObj = {
     ...row,
@@ -390,7 +390,7 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
 }
 
 // Assign sequential category reference numbers (BS-001, IS-001, ES-001) ordered by ID ascending
-function attachCategoryRefNumbers(rows) {
+function attachCategoryRefNumbers(rows, format = formatFullQuotationRow) {
   const sorted = [...(rows || [])].sort((a, b) => (a.id || 0) - (b.id || 0));
   const categoryCounters = { BS: 0, IS: 0, ES: 0, AW: 0 };
   const refMap = new Map();
@@ -404,7 +404,7 @@ function attachCategoryRefNumbers(rows) {
 
   return (rows || []).map(row => {
     const refNo = refMap.get(row.id) || `${getCategoryCode(row.category)}-001`;
-    return formatFullQuotationRow(row, refNo);
+    return format(row, refNo);
   });
 }
 
@@ -494,7 +494,7 @@ router.post('/create-draft', (req, res) => {
               grand_total: 0
             }
           ];
-      const defaultOptionsJson = JSON.stringify(rawOptions);
+      const defaultOptionsJson = JSON.stringify(rawOptions.map(option => ({ ...option, round_client_total: true })));
 
       const insertQuery = `
         INSERT INTO quotations (
@@ -573,8 +573,24 @@ router.post('/create-draft', (req, res) => {
 });
 
 // GET /api/quotes or /api/saved-quotes - List all quotations with full details & category ref numbers
+const listFields = ['id', 'quote_id', 'quote_number', 'category', 'category_ref_no', 'client_name',
+  'project_name', 'place', 'quote_date', 'designer_name', 'rounded_total', 'grand_total', 'status',
+  'approval_status', 'is_locked', 'locked_by', 'saved_to_vault', 'created_at', 'updated_at', 'row_revision'];
+
+function formatQuoteSummary(row, refNo) {
+  const quote = formatFullQuotationRow(row, refNo);
+  return Object.fromEntries(listFields.map(key => [key, quote[key]]));
+}
+
 router.get('/', (req, res) => {
-  const query = `SELECT *, xmin::text AS row_revision FROM quotations ORDER BY NULLIF(REGEXP_REPLACE(COALESCE(quote_id, ''), '[^0-9]', '', 'g'), '')::BIGINT DESC NULLS LAST, id DESC`;
+  const summary = req.query?.view === 'summary';
+  const columns = summary
+    ? `id, quote_id, category, category_ref_no, client_name, project_name, place, quote_date,
+       designer_name, rounded_total, grand_total, pre_tax_total, subtotal, status, approval_status,
+       is_locked, locked_by, saved_to_vault, created_at, updated_at,
+       CASE WHEN COALESCE(rounded_total, 0) = 0 THEN products END AS products`
+    : '*';
+  const query = `SELECT ${columns}, xmin::text AS row_revision FROM quotations ORDER BY NULLIF(REGEXP_REPLACE(COALESCE(quote_id, ''), '[^0-9]', '', 'g'), '')::BIGINT DESC NULLS LAST, id DESC`;
   db.all(
     query,
     [],
@@ -583,7 +599,7 @@ router.get('/', (req, res) => {
         console.error('Error fetching quotations:', err);
         return res.status(500).json({ error: 'Database query error' });
       }
-      const formatted = attachCategoryRefNumbers(rows || []);
+      const formatted = attachCategoryRefNumbers(rows || [], summary ? formatQuoteSummary : formatFullQuotationRow);
       res.json(formatted);
     }
   );
@@ -592,22 +608,16 @@ router.get('/', (req, res) => {
 // GET /api/quotes/:id or /api/saved-quotes/:id - Fetch single quotation with full details
 router.get('/:id', (req, res) => {
   const { id } = req.params;
-  db.all(`SELECT *, xmin::text AS row_revision FROM quotations ORDER BY id ASC`, [], (err, rows) => {
-    if (err) {
-      console.error('Error fetching quotation:', err);
-      return res.status(500).json({ error: 'Database query error' });
-    }
-    const withRefs = attachCategoryRefNumbers(rows || []);
-    const match = withRefs.find(q =>
-      String(q.id) === String(id) ||
-      String(q.quote_id) === String(id) ||
-      String(q.quote_number) === String(id) ||
-      String(q.category_ref_no) === String(id)
-    );
-    if (!match) {
-      return res.status(404).json({ error: 'Quotation not found' });
-    }
-    res.json(match);
+  db.all('SELECT id, quote_id, category, category_ref_no FROM quotations ORDER BY id ASC', [], (err, rows) => {
+    if (err) return res.status(500).json({ error: 'Database query error' });
+    const refs = attachCategoryRefNumbers(rows, (row, category_ref_no) => ({ ...row, category_ref_no }));
+    const match = refs.find(row => [row.id, row.quote_id || `Q-${row.id}`, row.category_ref_no].some(key => String(key) === id));
+    if (!match) return res.status(404).json({ error: 'Quotation not found' });
+    db.get('SELECT *, xmin::text AS row_revision FROM quotations WHERE id = ?', [match.id], (error, row) => {
+      if (error) return res.status(500).json({ error: 'Database query error' });
+      if (!row) return res.status(404).json({ error: 'Quotation not found' });
+      res.json(formatFullQuotationRow(row, match.category_ref_no));
+    });
   });
 });
 
@@ -748,7 +758,6 @@ router.post('/', async (req, res) => {
       }
     ];
   }
-  const optionsJson = JSON.stringify(options);
 
   // Check if quote exists by quote_id or numeric row id
   const lookupQuery = 'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?';
@@ -761,6 +770,8 @@ router.post('/', async (req, res) => {
     }
 
     if (existingRow) {
+      const roundClientTotal = readStoredOptions(existingRow.options).some(option => option?.round_client_total === true);
+      const optionsJson = JSON.stringify(options.map(option => ({ ...option, round_client_total: roundClientTotal })));
       if (qData.row_revision && String(qData.row_revision) !== existingRow.row_revision) {
         return res.status(409).json({ error: 'A newer revision exists. Reload this quotation before saving.' });
       }
@@ -919,6 +930,7 @@ router.post('/', async (req, res) => {
       });
     } else {
       // Insert new quote
+      const optionsJson = JSON.stringify(options.map(option => ({ ...option, round_client_total: true })));
       const insertQuery = `
         INSERT INTO quotations (
           quote_id, project_name, specification, work_description, client_name, contact_number, place, site_address, quote_date,

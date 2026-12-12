@@ -1,3 +1,4 @@
+import { useQuoteList } from '../utils/useQuoteList';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -40,8 +41,7 @@ export default function DashboardPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const [quotes, setQuotes] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { quotes: quotes, setQuotes: setQuotes, loading, refresh: fetchQuotes } = useQuoteList('quotes');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
@@ -97,45 +97,7 @@ export default function DashboardPage({
     }
   }, [undoPast, undoFuture]);
 
-  const fetchQuotes = async (isSilent = false) => {
-    try {
-      if (!isSilent) setLoading(true);
-      const res = await axios.get('/api/quotes');
-      const fresh = [...(res.data || [])].sort((a, b) => {
-        const numA = parseInt(String(a.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
-        const numB = parseInt(String(b.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
-        if (numB !== numA) return numB - numA;
-        return (b.id || 0) - (a.id || 0);
-      });
-      setQuotes(prev => {
-        // Fast signature comparison to avoid unnecessary re-renders while updating live
-        const prevSign = prev.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}_${q.rounded_total || ''}`).join('|');
-        const freshSign = fresh.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}_${q.rounded_total || ''}`).join('|');
-        return prevSign === freshSign ? prev : fresh;
-      });
-    } catch (err) {
-      if (!isSilent) console.error('Fetch quotes error:', err);
-    } finally {
-      if (!isSilent) setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    fetchQuotes(false);
-
-    // Silent background auto-refresh every 2.5s for seamless multi-user live collaboration
-    const interval = setInterval(() => {
-      fetchQuotes(true);
-    }, 2500);
-
-    const handleFocus = () => fetchQuotes(true);
-    window.addEventListener('focus', handleFocus);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', handleFocus);
-    };
-  }, []);
 
   const handleDeleteQuote = async (id) => {
     try {

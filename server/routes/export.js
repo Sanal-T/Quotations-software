@@ -239,8 +239,8 @@ function formatIndianDate(dateStr) {
 }
 
 // Helper to expand products into quotation line items (including separate MS Work product line)
-function getExportProductList(data, getQuotationLineItems) {
-  return getQuotationLineItems(data).map(item => ({
+function getExportProductList(lines) {
+  return lines.map(item => ({
     ...item,
     title: String(item.title || 'Product').toUpperCase()
   }));
@@ -333,11 +333,19 @@ async function requireApprovedClientExport(req, res, next) {
 // Excel Export Endpoint (.xlsx)
 router.post('/excel', requireApprovedClientExport, async (req, res) => {
   try {
-    const data = req.body;
-    const { getQuotationLineItems, getQuotationTotals, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
+    let data = req.body;
+    const { getClientQuotationPricing, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
-    const roundedTotal = data.rounded_total || Math.round(data.grand_total || 0);
+    const pricing = getClientQuotationPricing(data);
+    const estimateProduct = data.products?.[data.estimateProductIndex ?? data.activeProductIndex ?? 0];
+    const roundOff = pricing.roundOffProductId === estimateProduct?.id ? pricing.roundOff : 0;
+    const roundedTotal = data.documentFormat === 'estimate' && estimateProduct
+      ? Number(estimateProduct.rounded_total || 0) + roundOff
+      : data.rounded_total || Math.round(data.grand_total || 0);
+    if (data.documentFormat === 'estimate' && estimateProduct) {
+      data = { ...data, ...estimateProduct, project_name: estimateProduct.title || data.project_name };
+    }
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'INTEREXT PVT. LTD.';
@@ -522,7 +530,8 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
           thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
 
           // C. Option Line Items
-          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items }, getQuotationLineItems);
+          const optPricing = getClientQuotationPricing(opt);
+          const optExportProducts = getExportProductList(optPricing.lines);
 
           optExportProducts.forEach((p, pIdx) => {
             const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
@@ -582,7 +591,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
           const {
             subtotal: optSubtotal, isTaxEnabled: optIsTax, gstPercent: optGstPercent,
             gstAmount: optGstAmount, total: optTotalTax
-          } = getQuotationTotals(opt, optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
+          } = optPricing;
           const subtotalRow = sheet.addRow(['TOTAL AMOUNT', '', '', '', '', `₹${optSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
           subtotalRow.height = 24;
           const subtotalRowNum = subtotalRow.number;
@@ -618,6 +627,13 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
             gstBadgeCell.border = { bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
           }
 
+          for (const adjustment of optPricing.adjustments) {
+            const amount = `${adjustment.type === 'subtract' ? '-' : '+'}₹${(Number(adjustment.amount) || 0).toFixed(2)}`;
+            const row = sheet.addRow([adjustment.label || 'Price Adjustment', '', '', '', '', amount]);
+            sheet.mergeCells(`A${row.number}:E${row.number}`);
+            row.getCell(6).alignment = { horizontal: 'right' };
+          }
+
           // F. Option Total (including Tax) (#6B21A8 Dark Purple)
           const gtRow = sheet.addRow(['TOTAL AMOUNT (INCLUDING TAX)', '', '', '', '', `₹${optTotalTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
           gtRow.height = 26;
@@ -636,7 +652,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
           gtValCell.border = { top: { style: 'thin', color: { argb: 'FF000000' } }, bottom: { style: 'thin', color: { argb: 'FF000000' } }, right: { style: 'thin', color: { argb: 'FF000000' } } };
 
           // G. Option Total Amount in Words
-          const optWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalTax);
+          const optWords = (!optPricing.roundOff && opt.amount_in_words) || numberToIndianRupeesWords(optTotalTax);
           const wordsRow = sheet.addRow([`TOTAL AMOUNT IN WORDS:  ${optWords}`, '', '', '', '', '']);
           wordsRow.height = 24;
           const wordsRowNum = wordsRow.number;
@@ -673,7 +689,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
         thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
 
         // Multi-Product Specifications List
-        const exportProducts = getExportProductList(data, getQuotationLineItems);
+        const exportProducts = getExportProductList(pricing.lines);
 
         exportProducts.forEach((p, pIdx) => {
           const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
@@ -733,7 +749,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
         const {
           subtotal: subtotalAmount, isTaxEnabled, gstPercent, gstAmount,
           adjustments: customAdjustments, total: totalWithGst
-        } = getQuotationTotals(data, exportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
+        } = pricing;
 
         const taxPrefix = data.tax_prefix || 'ADD';
         const taxLabel = data.tax_label || 'GST';
@@ -821,7 +837,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 
         // 5D. TOTAL AMOUNT IN WORDS
         const wordsLabel = data.amount_in_words_label || 'TOTAL AMOUNT IN WORDS:';
-        const amountInWords = data.amount_in_words || numberToIndianRupeesWords(totalWithGst);
+        const amountInWords = (!pricing.roundOff && data.amount_in_words) || numberToIndianRupeesWords(totalWithGst);
         const wordsRow = sheet.addRow([`${wordsLabel}  ${amountInWords}`, '', '', '', '', '']);
         wordsRow.height = 24;
         const wordsRowNum = wordsRow.number;
@@ -1513,6 +1529,16 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
         currRow++;
       }
 
+      if (roundOff > 0) {
+        sheet.mergeCells(`A${currRow}:F${currRow}`);
+        const label = sheet.getCell(`A${currRow}`);
+        label.value = 'Round-off Amount';
+        label.alignment = { horizontal: 'right' };
+        const amount = sheet.getCell(`G${currRow}`);
+        amount.value = roundOff;
+        amount.numFmt = '+0.00';
+        currRow++;
+      }
       const yellowRow = sheet.getRow(currRow);
       yellowRow.height = 26;
       sheet.mergeCells(`A${currRow}:F${currRow}`);
@@ -1573,11 +1599,19 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 // Word Export Endpoint (.docx)
 router.post('/docx', requireApprovedClientExport, async (req, res) => {
   try {
-    const data = req.body;
-    const { getQuotationLineItems, getQuotationTotals, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
+    let data = req.body;
+    const { getClientQuotationPricing, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
-    const roundedTotal = data.rounded_total || Math.round(data.grand_total || 0);
+    const pricing = getClientQuotationPricing(data);
+    const estimateProduct = data.products?.[data.estimateProductIndex ?? data.activeProductIndex ?? 0];
+    const roundOff = pricing.roundOffProductId === estimateProduct?.id ? pricing.roundOff : 0;
+    const roundedTotal = data.documentFormat === 'estimate' && estimateProduct
+      ? Number(estimateProduct.rounded_total || 0) + roundOff
+      : data.rounded_total || Math.round(data.grand_total || 0);
+    if (data.documentFormat === 'estimate' && estimateProduct) {
+      data = { ...data, ...estimateProduct, project_name: estimateProduct.title || data.project_name };
+    }
 
     const docChildren = [];
 
@@ -1748,7 +1782,8 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
       if (docxIsCombined) {
         // --- MULTI-OPTION COMBINED STACKED TABLES FOR WORD (REQUIRED FORMAT) ---
         data.options.forEach((opt, optIdx) => {
-          const optExportProducts = getExportProductList({ ...data, ...opt, products: opt.products, quotation_line_items: opt.quotation_line_items }, getQuotationLineItems);
+          const optPricing = getClientQuotationPricing(opt);
+          const optExportProducts = getExportProductList(optPricing.lines);
 
           const optTableRows = [
             // Option Peach Banner (#FAD4C0)
@@ -1813,8 +1848,8 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
           const {
             subtotal: optSubtotal, isTaxEnabled: optIsTax, gstPercent: optGstPercent,
             gstAmount: optGstAmount, total: optTotalTax
-          } = getQuotationTotals(opt, optExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
-          const optWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalTax);
+          } = optPricing;
+          const optWords = (!optPricing.roundOff && opt.amount_in_words) || numberToIndianRupeesWords(optTotalTax);
 
           // Subtotal Row
           optTableRows.push(
@@ -1836,6 +1871,16 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
                 ]
               })
             );
+          }
+
+          for (const adjustment of optPricing.adjustments) {
+            const amount = `${adjustment.type === 'subtract' ? '-' : '+'}₹${(Number(adjustment.amount) || 0).toFixed(2)}`;
+            optTableRows.push(new TableRow({
+              children: [
+                new TableCell({ columnSpan: 4, children: [new Paragraph({ text: adjustment.label || 'Price Adjustment' })] }),
+                new TableCell({ columnSpan: 2, children: [new Paragraph({ text: amount, alignment: AlignmentType.RIGHT })] })
+              ]
+            }));
           }
 
           // Total (Including Tax) Row (#6B21A8)
@@ -1894,7 +1939,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
         })
       ];
 
-      const docxExportProducts = getExportProductList(data, getQuotationLineItems);
+      const docxExportProducts = getExportProductList(pricing.lines);
 
       docxExportProducts.forEach((p, pIdx) => {
         const pTitle = (p.title || `Product ${pIdx + 1}`).toUpperCase();
@@ -1942,7 +1987,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
       const {
         subtotal: docxSubtotal, isTaxEnabled: docxIsTaxEnabled, gstPercent: docxGstPercent,
         gstAmount: docxGstAmount, adjustments: docxAdjustments, total: docxTotalWithGst
-      } = getQuotationTotals(data, docxExportProducts.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0));
+      } = pricing;
 
       const docxTaxPrefix = data.tax_prefix || 'ADD';
       const docxTaxLabel = data.tax_label || 'GST';
@@ -2068,7 +2113,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
                 new Paragraph({
                   children: [
                     new TextRun({ text: docxWordsLabel.endsWith(' ') ? docxWordsLabel : `${docxWordsLabel} `, bold: true, size: 18, color: '3B0764', noProof: true }),
-                    new TextRun({ text: data.amount_in_words || numberToIndianRupeesWords(docxTotalWithGst), italics: true, bold: true, size: 18, color: '1E293B', noProof: true })
+                    new TextRun({ text: (!pricing.roundOff && data.amount_in_words) || numberToIndianRupeesWords(docxTotalWithGst), italics: true, bold: true, size: 18, color: '1E293B', noProof: true })
                   ],
                   spaceAfter: 0
                 })
@@ -2580,6 +2625,15 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
             ]
           })
         );
+      }
+
+      if (roundOff > 0) {
+        leftTableRows.push(new TableRow({
+          children: [
+            new TableCell({ columnSpan: 6, children: [new Paragraph({ text: 'Round-off Amount', alignment: AlignmentType.RIGHT })] }),
+            new TableCell({ children: [new Paragraph({ text: `+${roundOff.toFixed(2)}`, alignment: AlignmentType.RIGHT })] })
+          ]
+        }));
       }
 
       // FINAL ROUNDED QUOTED AMOUNT Row (#FFFF00 Bright Yellow)
