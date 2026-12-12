@@ -1009,15 +1009,7 @@ function MainAppContent() {
     try {
       // Fetch fresh, full quotation detail from API to ensure complete data consistency across network
       const quoteIdOrNo = quoteRecord.quote_id || quoteRecord.quote_number || quoteRecord.id;
-      let record = quoteRecord;
-      try {
-        const res = await axios.get(`/api/quotes/${quoteIdOrNo}`);
-        if (res.data) {
-          record = res.data;
-        }
-      } catch (fetchErr) {
-        console.warn('Network quote fetch fallback to cached record:', fetchErr);
-      }
+      const { data: record } = await axios.get(`/api/quotes/${quoteIdOrNo}`);
 
       const dataToLoad = record.quote_data && typeof record.quote_data === 'object' && Object.keys(record.quote_data).length > 0 && Array.isArray(record.quote_data.material_items)
         ? record.quote_data
@@ -1054,15 +1046,11 @@ function MainAppContent() {
 
   const handleDuplicateQuoteFromVault = async (quoteRecord) => {
     if (!quoteRecord) return;
-    const dataToLoad = quoteRecord.quote_data && typeof quoteRecord.quote_data === 'object' && Object.keys(quoteRecord.quote_data).length > 0
-      ? quoteRecord.quote_data
-      : quoteRecord;
-
-    const activeDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : (quoteRecord.designer_name || dataToLoad.designer_name || '');
-    const activeEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : (quoteRecord.estimator_name || dataToLoad.estimator_name || '');
-
     try {
       setSaving(true);
+      const { data: dataToLoad } = await axios.get(`/api/quotes/${quoteRecord.quote_id || quoteRecord.id}`);
+      const activeDesigner = currentUser && currentUser.department === 'Designers' ? currentUser.name : (quoteRecord.designer_name || dataToLoad.designer_name || '');
+      const activeEstimator = currentUser && (currentUser.department === 'Cost Managers' || currentUser.department === 'Admin') ? currentUser.name : (quoteRecord.estimator_name || dataToLoad.estimator_name || '');
       const draftPayload = {
         ...dataToLoad,
         id: undefined,

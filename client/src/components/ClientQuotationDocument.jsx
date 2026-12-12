@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { isAcpWorkCategory } from '../utils/presetUtils';
 import { Plus, Trash2, Eye, EyeOff, RotateCcw, Layers, FileText } from 'lucide-react';
-import { numberToIndianRupeesWords, getQuotationLineItems, getQuotationTotals, getQuotationTerms, getTransportationCharges } from '../utils/productUtils';
+import { numberToIndianRupeesWords, getQuotationLineItems, getClientQuotationPricing, getQuotationTerms, getTransportationCharges } from '../utils/productUtils';
 import { formatIndianDate } from '../utils/dateUtils';
 import { useDialog } from '../context/DialogContext';
 import ImagePreviewModal from './ImagePreviewModal';
@@ -33,24 +33,18 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     return getQuotationLineItems(quoteData);
   }, [quoteData]);
 
-  // Overall sums across all quotation line items
-  const tableItemsSubtotal = useMemo(() => {
-    return displayLineItems.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
-  }, [displayLineItems]);
-
+  const pricing = getClientQuotationPricing(editMode ? { ...quoteData, round_client_total: false } : quoteData, displayLineItems);
   const {
     subtotal: overallRoundedTotal, isTaxEnabled, gstPercent, gstAmount,
     adjustments: customAdjustments, adjustmentsTotal, total: totalWithGst
-  } = getQuotationTotals(quoteData, displayLineItems.length > 0
-    ? tableItemsSubtotal
-    : (parseFloat(quoteData.rounded_total) || Math.round(parseFloat(quoteData.grand_total) || 0)));
+  } = pricing;
 
   const showSubtotal = quoteData.show_subtotal !== false;
   const taxPrefix = quoteData.tax_prefix !== undefined ? quoteData.tax_prefix : 'ADD';
   const taxLabel = quoteData.tax_label !== undefined ? quoteData.tax_label : 'GST';
 
   const autoAmountInWords = numberToIndianRupeesWords(totalWithGst);
-  const displayAmountInWords = quoteData.amount_in_words || autoAmountInWords;
+  const displayAmountInWords = (pricing.roundOff ? null : quoteData.amount_in_words) || autoAmountInWords;
 
   // Pre-calculate full data for all options when in Combined Mode
   const combinedOptionsData = useMemo(() => {
@@ -69,12 +63,12 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         quotation_line_items: (isCurrentActive ? quoteData.quotation_line_items : opt.quotation_line_items) || null
       });
 
-      const rawSubtotal = optLineItems.reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0);
+      const optionPricing = getClientQuotationPricing({ ...opt, round_client_total: !editMode && (opt.round_client_total ?? quoteData.round_client_total) }, optLineItems);
       const {
         subtotal: effectiveSubtotal, isTaxEnabled: optIsTaxEnabled, gstPercent: optGstPercent,
         gstAmount: optGstAmount, total: optTotalWithGst
-      } = getQuotationTotals(opt, optLineItems.length > 0 ? rawSubtotal : (parseFloat(opt.rounded_total) || 0));
-      const optAmountInWords = opt.amount_in_words || numberToIndianRupeesWords(optTotalWithGst);
+      } = optionPricing;
+      const optAmountInWords = (optionPricing.roundOff ? null : opt.amount_in_words) || numberToIndianRupeesWords(optTotalWithGst);
 
       // Mockup image for visual proofs
       const primaryProd = optProducts.find(p => !isAcpWorkCategory(p.category || quoteData.category) && (p.images?.signage || p.mockup_image));
@@ -88,17 +82,19 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         title: (opt.title || `Option ${optIdx + 1}`).toUpperCase(),
         products: optProducts,
         lineItems: optLineItems,
+        pricedLines: optionPricing.lines,
         subtotal: effectiveSubtotal,
         isTaxEnabled: optIsTaxEnabled,
         gstPercent: optGstPercent,
         gstAmount: optGstAmount,
         totalWithGst: optTotalWithGst,
+        adjustments: optionPricing.adjustments,
         amountInWords: optAmountInWords,
         mockupImage: mockupImg,
         proofLabel
       };
     });
-  }, [rawOptions, quoteData, activeIndex]);
+  }, [editMode, rawOptions, quoteData, activeIndex]);
 
   // Combined mode line item update handler
   const handleCombinedLineItemChange = (optIdx, itemIdx, field, value) => {
@@ -1246,7 +1242,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black text-black font-normal">
-                    {optItem.lineItems.map((prod, idx) => {
+                    {(editMode ? optItem.lineItems : optItem.pricedLines).map((prod, idx) => {
                       const qty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
                       const rate = parseFloat(prod.rate !== undefined ? prod.rate : 0) || 0;
                       const amount = parseFloat(prod.amount !== undefined ? prod.amount : (qty * rate)) || 0;
@@ -1456,6 +1452,18 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                       </tr>
                     )}
 
+                    {optItem.adjustments.map((adjustment, idx) => (
+                      <tr key={idx} className="border-t border-black bg-[#F8FAFC]">
+                        <td colSpan={5} className="p-1.5 text-left text-[10px] border-r border-black">
+                          {adjustment.label || 'Price Adjustment'}
+                        </td>
+                        <td className="p-1.5 text-right font-mono text-[10.5px]">
+                          {adjustment.type === 'subtract' ? '-' : '+'}₹{(Number(adjustment.amount) || 0).toFixed(2)}
+                        </td>
+                        {editMode && <td className="p-0 no-print" />}
+                      </tr>
+                    ))}
+
                     {/* TOTAL AMOUNT (INCLUDING TAX) PURPLE BAR */}
                     <tr className="bg-[#6B21A8] text-white font-bold border-t border-black">
                       <td colSpan={5} className="p-1.5 text-left text-white text-[10.5px] border-r border-black uppercase tracking-wider font-extrabold">
@@ -1501,7 +1509,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
               </tr>
             </thead>
             <tbody className="divide-y divide-black text-black font-normal">
-              {displayLineItems.map((prod, idx) => {
+              {(editMode ? displayLineItems : pricing.lines).map((prod, idx) => {
                 const qty = parseFloat(prod.quantity !== undefined ? prod.quantity : 1) || 1;
                 const rate = parseFloat(prod.rate !== undefined ? prod.rate : 0) || 0;
                 const amount = parseFloat(prod.amount !== undefined ? prod.amount : (qty * rate)) || 0;

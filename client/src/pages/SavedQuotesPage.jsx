@@ -1,3 +1,4 @@
+import { useQuoteList } from '../utils/useQuoteList';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   FolderArchive,
@@ -46,8 +47,7 @@ export default function SavedQuotesPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const [savedQuotes, setSavedQuotes] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { quotes: savedQuotes, setQuotes: setSavedQuotes, loading, refresh: fetchSavedQuotes } = useQuoteList('saved-quotes');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [deleteSuccessMsg, setDeleteSuccessMsg] = useState('');
@@ -106,44 +106,7 @@ export default function SavedQuotesPage({
   }, [undoPast, undoFuture]);
 
   // Fetch saved quotations from backend API (with silent background live refresh)
-  const fetchSavedQuotes = async (isSilent = false) => {
-    try {
-      if (!isSilent) setLoading(true);
-      const res = await axios.get('/api/saved-quotes');
-      const fresh = (res.data || []).filter(quote => quote.saved_to_vault).sort((a, b) => {
-        const numA = parseInt(String(a.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
-        const numB = parseInt(String(b.quote_id || '').replace(/[^0-9]/g, ''), 10) || 0;
-        if (numB !== numA) return numB - numA;
-        return (b.id || 0) - (a.id || 0);
-      });
-      setSavedQuotes(prev => {
-        const prevSign = prev.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}`).join('|');
-        const freshSign = fresh.map(q => `${q.id || q.quote_id}_${q.status}_${q.updated_at || ''}`).join('|');
-        return prevSign === freshSign ? prev : fresh;
-      });
-    } catch (err) {
-      if (!isSilent) console.error('Failed to load saved quotations:', err);
-    } finally {
-      if (!isSilent) setLoading(false);
-    }
-  };
 
-  useEffect(() => {
-    fetchSavedQuotes(false);
-
-    // Silent background live sync every 2.5 seconds
-    const interval = setInterval(() => {
-      fetchSavedQuotes(true);
-    }, 2500);
-
-    const handleFocus = () => fetchSavedQuotes(true);
-    window.addEventListener('focus', handleFocus);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('focus', handleFocus);
-    };
-  }, []);
 
   // Filter options
   const categoryOptions = useMemo(() => [

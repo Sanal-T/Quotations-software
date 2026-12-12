@@ -234,6 +234,47 @@ export function getQuotationTotals(source, lineSubtotal) {
   return { subtotal, gstPercent, isTaxEnabled, gstAmount, adjustments, adjustmentsTotal, total: subtotal + gstAmount + adjustmentsTotal };
 }
 
+// Document pricing is derived from the saved estimate. Never store the
+// adjusted line items as source estimates or apply the adjustment twice.
+export function getClientQuotationPricing(source, lines = getQuotationLineItems(source)) {
+  const lineSubtotal = lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0);
+  const totals = getQuotationTotals(source, lines.length ? lineSubtotal : source.rounded_total);
+  const result = { ...totals, lines, roundOff: 0, roundOffProductId: null };
+  const option = source.options?.[source.activeOptionIndex ?? source.active_option_index ?? 0];
+  const enabled = source.round_client_total ?? option?.round_client_total;
+  const product = lines.find(line => !line.is_frame_product && !line.is_manual &&
+    !line.is_custom_item && Number(line.quantity) === 1 && Number(line.amount) > 0);
+  if (!enabled || !product || totals.total <= 0 || Math.abs(totals.subtotal - lineSubtotal) >= 0.005) return result;
+
+  const cents = value => Math.round(value * 100);
+  const subtotal = cents(totals.subtotal);
+  const originalTotal = cents(totals.total);
+  const target = Math.ceil(originalTotal / 10000) * 10000;
+  if (target === originalTotal) return result;
+
+  const exempt = source.gst_basis === 'full_quote' ? 0 : cents(getTransportationCharges(source));
+  const rate = totals.isTaxEnabled && !source._customGstAmount ? totals.gstPercent / 100 : 0;
+  const fixedTax = rate === 0 ? cents(totals.gstAmount) : 0;
+  const adjustment = cents(totals.adjustmentsTotal);
+  const balance = target - adjustment - fixedTax;
+  const proposed = balance > exempt ? Math.round((balance + exempt * rate) / (1 + rate)) : balance;
+  // At some rates, a one-paise increase can increase GST by one paise too.
+  // Keep the exact hundred by showing the residual paise in GST rounding.
+  if (!Number.isSafeInteger(proposed) || proposed < subtotal) return result;
+  const tax = balance - proposed + fixedTax;
+  const roundOff = (proposed - subtotal) / 100;
+  const amount = (cents(Number(product.amount)) + proposed - subtotal) / 100;
+  return {
+    ...result,
+    subtotal: proposed / 100,
+    gstAmount: tax / 100,
+    total: target / 100,
+    roundOff,
+    roundOffProductId: product.id,
+    lines: lines.map(line => line === product ? { ...line, amount, rate: amount, rounded_total: amount } : line)
+  };
+}
+
 /**
  * Recalculate financial totals for an individual product estimate
  */

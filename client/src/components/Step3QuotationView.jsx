@@ -46,7 +46,7 @@ import ProductionEstimateDocument from './ProductionEstimateDocument';
 import OptionTabs from './OptionTabs';
 import OptionComparisonView from './OptionComparisonView';
 import ExportButtons from './ExportButtons';
-import { getFrameItemWeight } from '../utils/productUtils';
+import { getClientQuotationPricing, getFrameItemWeight } from '../utils/productUtils';
 import { canUnlockQuote, canLockQuote, canApproveQuote, DESIGNATED_APPROVERS } from '../utils/authUtils';
 import { useDialog } from '../context/DialogContext';
 import { formatIndianDateTime } from '../utils/dateUtils';
@@ -125,6 +125,7 @@ export default function Step3QuotationView({
       const approvedAt = new Date().toISOString();
       updateQuoteData({
         row_revision: saved.row_revision,
+        round_client_total: saved.round_client_total,
         approval_status: 'approved',
         approved_by: currentUser?.name || 'Management',
         approved_at: approvedAt,
@@ -236,6 +237,10 @@ export default function Step3QuotationView({
   const currentProd = (typeof selectedEstimateProductIdx === 'number'
     ? (products[selectedEstimateProductIdx] || products[0])
     : products[0]) || {};
+
+  const clientPricing = getClientQuotationPricing(quoteData);
+  const roundOffAmount = String(clientPricing.roundOffProductId) === String(currentProd.id)
+    ? clientPricing.roundOff : 0;
 
   // Safely parse materials
   let currentMaterials = [];
@@ -1209,7 +1214,7 @@ export default function Step3QuotationView({
 
           {/* Export & Print */}
           <div className="flex items-center gap-1.5">
-            <ExportButtons quoteData={quoteData} customRef={printRef} documentFormat={documentFormat} />
+            <ExportButtons quoteData={{ ...quoteData, estimateProductIndex: selectedEstimateProductIdx }} customRef={printRef} documentFormat={documentFormat} />
 
             <button
               onClick={handlePrint}
@@ -1312,13 +1317,13 @@ export default function Step3QuotationView({
                   <div>
                     <span className="text-[10px] text-slate-500 uppercase block font-semibold">Before GST</span>
                     <span className="font-mono font-bold text-xs text-slate-700 dark:text-slate-300">
-                      ₹{(quoteData.rounded_total || 0).toLocaleString()}
+                      ₹{clientPricing.subtotal.toLocaleString()}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 uppercase block font-semibold">Final total</span>
                     <span className="font-mono font-black text-base text-amber-700 dark:text-amber-300">
-                      ₹{(quoteData.grand_total ?? quoteData.rounded_total ?? 0).toLocaleString()}
+                      ₹{clientPricing.total.toLocaleString()}
                     </span>
                   </div>
                 </div>
@@ -2219,6 +2224,13 @@ export default function Step3QuotationView({
                       </tr>
                     )}
 
+                    {roundOffAmount > 0 && (
+                      <tr className="bg-slate-100 text-slate-950">
+                        <td colSpan={6} className="border border-slate-400 p-1.5 text-right text-xs font-bold">Round-off Amount</td>
+                        <td className="border border-slate-400 p-1.5 text-right font-mono text-xs">+{roundOffAmount.toFixed(2)}</td>
+                        {editMode && <td className="no-print"></td>}
+                      </tr>
+                    )}
                     {/* SMALL GAP SEPARATING TOTAL AMOUNT AND FINAL ROUNDED QUOTED AMOUNT */}
                     <tr className="h-1.5 bg-white">
                       <td colSpan={editMode ? 8 : 7} className="h-1.5 p-0 bg-white" style={{ borderLeft: 'hidden', borderRight: 'hidden', borderTop: 'none', borderBottom: 'none' }}></td>
@@ -2246,7 +2258,7 @@ export default function Step3QuotationView({
                             className="w-28 text-right px-1 py-0.5 font-black text-xl text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
                           />
                         ) : (
-                          (currentProd.custom_rounded_total !== undefined ? currentProd.custom_rounded_total : (roundedTotal || 0)).toLocaleString()
+                          (Number(currentProd.custom_rounded_total ?? roundedTotal ?? 0) + roundOffAmount).toLocaleString()
                         )}
                       </td>
                       {editMode && <td className="no-print"></td>}
