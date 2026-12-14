@@ -611,7 +611,8 @@ router.get('/:id', (req, res) => {
   db.all('SELECT id, quote_id, category, category_ref_no FROM quotations ORDER BY id ASC', [], (err, rows) => {
     if (err) return res.status(500).json({ error: 'Database query error' });
     const refs = attachCategoryRefNumbers(rows, (row, category_ref_no) => ({ ...row, category_ref_no }));
-    const match = refs.find(row => [row.id, row.quote_id || `Q-${row.id}`, row.category_ref_no].some(key => String(key) === id));
+    const match = refs.find(row => String(row.quote_id || `Q-${row.id}`) === id)
+      || refs.find(row => row.category_ref_no === id || String(row.id) === id);
     if (!match) return res.status(404).json({ error: 'Quotation not found' });
     db.get('SELECT *, xmin::text AS row_revision FROM quotations WHERE id = ?', [match.id], (error, row) => {
       if (error) return res.status(500).json({ error: 'Database query error' });
@@ -770,6 +771,9 @@ router.post('/', async (req, res) => {
     }
 
     if (existingRow) {
+      if (qData.id != null && String(qData.id) !== String(existingRow.id)) {
+        return res.status(409).json({ error: 'The quote ID belongs to a different quotation. Reload before saving.' });
+      }
       const roundClientTotal = readStoredOptions(existingRow.options).some(option => option?.round_client_total === true);
       const optionsJson = JSON.stringify(options.map(option => ({ ...option, round_client_total: roundClientTotal })));
       if (qData.row_revision && String(qData.row_revision) !== existingRow.row_revision) {
@@ -781,6 +785,25 @@ router.post('/', async (req, res) => {
           error: `Quotation #${quote_id} is locked by ${existingRow.locked_by || 'System Head'}. Unlock the quotation to make edits.`
         });
       }
+
+      // Filing an approved document may only change its vault membership.
+      if (qData.vault_only === true && existingRow.approval_status === 'approved') {
+        if (!qData.row_revision) return res.status(409).json({ error: 'Reload the approved quotation before saving.' });
+        if (existingRow.saved_to_vault) return res.json(formatFullQuotationRow(existingRow));
+        return db.get(
+          `UPDATE quotations SET saved_to_vault = 1
+           WHERE id = ? AND xmin::text = ? AND approval_status = 'approved'
+           RETURNING *, xmin::text AS row_revision`,
+          [existingRow.id, existingRow.row_revision],
+          (error, saved) => {
+            if (error) return res.status(500).json({ error: 'Unable to add quotation to Saved Quotes.' });
+            if (!saved) return res.status(409).json({ error: 'Quotation changed. Reload before saving.' });
+            logQuotationActivity(quote_id, req.staff, 'SAVED', 'Added approved quotation to Saved Quotes.');
+            return res.json(formatFullQuotationRow(saved));
+          }
+        );
+      }
+      if (qData.vault_only) return res.status(409).json({ error: 'Approval status changed. Reload before saving.' });
 
       // Update existing quote
       const updateQuery = `
@@ -829,6 +852,7 @@ router.post('/', async (req, res) => {
           ms_rate_mode = ?,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0
+        RETURNING *, xmin::text AS row_revision
       `;
 
       const isExplicitReForward = qData.is_estimator_forward === true;
@@ -918,17 +942,14 @@ router.post('/', async (req, res) => {
         // Auto-persist any custom materials used in the quotation
         autoPersistCustomMaterialsFromQuote(material_items, frame_items, products);
 
-        // Return updated quote with full details and category ref number
-        db.all("SELECT *, xmin::text AS row_revision FROM quotations ORDER BY id ASC", [], (fetchErr, allRows) => {
-          if (fetchErr || !allRows) {
-            return res.json({ id: existingRow.id, quote_id, quote_number: quote_id });
-          }
-          const withRefs = attachCategoryRefNumbers(allRows);
-          const updated = withRefs.find(q => q.id === existingRow.id);
-          res.json(updated || { id: existingRow.id, quote_id, quote_number: quote_id });
-        });
+        // Return the exact version committed by this write, even if a second
+        // editor saves immediately afterwards.
+        res.json(formatFullQuotationRow(this.row));
       });
     } else {
+      if (qData.row_revision || qData.vault_only) {
+        return res.status(409).json({ error: 'The original quotation could not be found. Reload the quotation list.' });
+      }
       // Insert new quote
       const optionsJson = JSON.stringify(options.map(option => ({ ...option, round_client_total: true })));
       const insertQuery = `

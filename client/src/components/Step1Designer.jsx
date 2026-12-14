@@ -1,4 +1,3 @@
-import { saveQuotation } from '../utils/saveQuotation';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { handleEnterKeyNavigation } from '../utils/keyboardNavigation';
@@ -54,6 +53,7 @@ export default function Step1Designer({
   updateQuoteData,
   materialsList = [],
   onRefreshMaterials,
+  persistQuote,
   onNextStep,
   canUndo,
   canRedo,
@@ -539,16 +539,7 @@ export default function Step1Designer({
         project_name: projectName,
         status: 'Estimator Part'
       };
-      updateQuoteData({
-        quote_id: updatedQuote.quote_id,
-        client_name: clientName,
-        project_name: projectName,
-        status: 'Estimator Part'
-      });
-      await saveQuotation({
-        ...updatedQuote,
-        currentUser
-      });
+      await persistQuote(quoteData, updatedQuote);
       if (currentUser?.department === 'Designers') {
         await alert({
           title: 'Quotation Forwarded',

@@ -112,6 +112,7 @@ function MainAppContent() {
     error: null
   });
   const autosaveTimerRef = React.useRef(null);
+  const latestSave = React.useRef(null);
 
   // Restore working quotation from localStorage on page refresh so project is never lost
   const [quoteData, setQuoteData] = useState(() => {
@@ -163,77 +164,80 @@ function MainAppContent() {
     }
   }, [quoteData]);
 
-  // 2. Debounced Continuous Server Auto-Save Engine (Saves to database seamlessly in background)
-  useEffect(() => {
-    if (!currentUser || !quoteData || !quoteData.quote_id || quoteData === loadedQuote.current) return;
-
-    // Do not attempt to autosave locked quotations
-    if (quoteData.is_locked || quoteData.approval_status === 'approved') {
-      return;
-    }
-
-    // Mark status as 'unsaved' during active editing
-    setAutosaveStatus(prev => ({
-      ...prev,
-      status: 'unsaved',
-      error: null
-    }));
-
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current);
-    }
-
-    autosaveTimerRef.current = setTimeout(async () => {
-      try {
-        setAutosaveStatus(prev => ({ ...prev, status: 'saving' }));
-        await saveQuotation({
-          ...quoteData,
-          currentUser,
-          is_autosave: true
-        });
-        setAutosaveStatus({
-          status: 'saved',
-          lastSaved: new Date(),
-          error: null
-        });
-      } catch (err) {
-        console.warn('Background server autosave encountered issue, safely retained in browser cache:', err);
-        setAutosaveStatus(prev => ({
-          status: 'offline',
-          lastSaved: prev.lastSaved,
-          error: err.response?.data?.error || err.message
+  // All writes share the same queue. Only acknowledge the snapshot that
+  // actually finished, so an older response cannot mark newer edits saved.
+  const persistQuote = async (snapshot, fields = {}) => {
+    clearTimeout(autosaveTimerRef.current);
+    const attempt = { snapshot };
+    latestSave.current = attempt;
+    setAutosaveStatus(previous => ({ ...previous, status: 'saving', error: null }));
+    try {
+      const payload = fields.vault_only
+        ? { quote_id: snapshot.quote_id, id: snapshot.id, row_revision: snapshot.row_revision }
+        : snapshot;
+      const { data } = await saveQuotation({ ...payload, ...fields, currentUser });
+      if (!data?.row_revision || String(data.quote_id) !== String(fields.quote_id ?? snapshot.quote_id)) {
+        throw new Error('The server did not confirm the saved revision. Reload the quotation to verify it.');
+      }
+      if (quoteDataRef.current === snapshot && latestSave.current === attempt) {
+        const confirmed = {
+          ...snapshot,
+          ...(fields.status ? {
+            status: data.status,
+            quote_id: data.quote_id,
+            client_name: data.client_name,
+            project_name: data.project_name,
+            quote_no: data.quote_no,
+            quote_version: data.quote_version
+          } : {}),
+          row_revision: data.row_revision,
+          saved_to_vault: Boolean(data.saved_to_vault)
+        };
+        loadedQuote.current = confirmed;
+        setQuoteData(previous => previous === snapshot ? confirmed : previous);
+        setAutosaveStatus({ status: 'saved', lastSaved: new Date(), error: null });
+      }
+      if (fields.status && quoteDataRef.current !== snapshot) {
+        throw new Error('The quotation changed during forwarding. Review the latest edits before leaving.');
+      }
+      return data;
+    } catch (error) {
+      if (quoteDataRef.current === snapshot && latestSave.current === attempt) {
+        setAutosaveStatus(previous => ({
+          ...previous,
+          status: error.response?.status < 500 ? 'error' : 'offline',
+          error: error.response?.data?.error || error.message
         }));
       }
-    }, 1500);
+      throw error;
+    }
+  };
 
-    return () => {
-      if (autosaveTimerRef.current) {
-        clearTimeout(autosaveTimerRef.current);
-      }
-    };
-  }, [quoteData, currentUser]);
-
-  // 3. Heartbeat Retry: sync every 25s if connection was interrupted
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (autosaveStatus.status === 'offline' || autosaveStatus.status === 'unsaved') {
-        if (currentUser && quoteData && quoteData !== loadedQuote.current && quoteData.quote_id && !quoteData.is_locked && quoteData.approval_status !== 'approved') {
-          saveQuotation({
-            ...quoteData,
-            currentUser,
-            is_autosave: true
-          }).then(() => {
-            setAutosaveStatus({
-              status: 'saved',
-              lastSaved: new Date(),
-              error: null
-            });
-          }).catch(() => {});
+    if (!currentUser || !quoteData?.quote_id || quoteData === loadedQuote.current ||
+        quoteData.is_locked || quoteData.approval_status === 'approved') return;
+    setAutosaveStatus(previous => ({ ...previous, status: 'unsaved', error: null }));
+    const autosave = async () => {
+      try {
+        await persistQuote(quoteData, { is_autosave: true });
+      } catch (error) {
+        if (quoteDataRef.current === quoteData && (!error.response || error.response.status >= 500)) {
+          autosaveTimerRef.current = setTimeout(autosave, 25000);
         }
       }
-    }, 25000);
-    return () => clearInterval(interval);
-  }, [autosaveStatus.status, quoteData, currentUser]);
+    };
+    autosaveTimerRef.current = setTimeout(autosave, 1500);
+    return () => clearTimeout(autosaveTimerRef.current);
+  }, [quoteData, currentUser]);
+
+  const saveBeforeApproval = async () => {
+    if (quoteData === loadedQuote.current) return quoteData.row_revision;
+    const saved = await persistQuote(quoteData, { is_autosave: true });
+    if (quoteDataRef.current !== quoteData && quoteDataRef.current.row_revision !== saved.row_revision) {
+      throw new Error('The estimate changed during saving. Review the latest changes before approving.');
+    }
+    return saved.row_revision;
+  };
 
   // Keep track of active step so navigating between tabs or refreshing returns to same step
   useEffect(() => {
@@ -251,24 +255,38 @@ function MainAppContent() {
   const loadedQueryIdRef = React.useRef(null);
 
   const handleLoadQuote = async (quoteId) => {
-    if (!quoteId) return;
+    if (!quoteId) return false;
+    if (quoteDataRef.current !== loadedQuote.current && quoteDataRef.current?.quote_id &&
+        !quoteDataRef.current.is_locked && quoteDataRef.current.approval_status !== 'approved') {
+      try {
+        await persistQuote(quoteDataRef.current, { is_autosave: true });
+      } catch (error) {
+        window.alert(error.response?.data?.error || 'Save failed. Your current quotation is still open.');
+        return false;
+      }
+    }
     loadedQueryIdRef.current = String(quoteId);
     try {
-      const res = await axios.get(`/api/quotes/${quoteId}`);
+      const res = await axios.get(`/api/quotes/${encodeURIComponent(quoteId)}`);
       if (res.data) {
         const loaded = recalculateQuoteTotals(res.data);
+        if (loadedQueryIdRef.current !== String(quoteId)) return;
         loadedQueryIdRef.current = String(loaded.quote_id || quoteId);
         loadedQuote.current = loaded;
+        setPast([]);
+        setFuture([]);
+        setAutosaveStatus({ status: 'saved', lastSaved: null, error: null });
         setQuoteData(loaded);
         try {
           localStorage.setItem('interext_active_quote', JSON.stringify(loaded));
           localStorage.setItem('interext_active_quote_id', String(loaded.quote_id || quoteId));
         } catch (e) {}
-        showToast(`Loaded quotation ${loaded.quote_id || quoteId}`);
+        return true;
       }
     } catch (err) {
       console.error('Load quote error:', err);
-      showToast('Failed to load quotation details.', 'error');
+      window.alert(err.response?.data?.error || 'Failed to load quotation details.');
+      return false;
     }
   };
 
@@ -280,7 +298,6 @@ function MainAppContent() {
       queryId &&
       queryId !== loadedQueryIdRef.current
     ) {
-      loadedQueryIdRef.current = String(queryId);
       handleLoadQuote(queryId);
     }
   }, [location.search, quoteData?.quote_id, quoteData?.id]);
@@ -293,10 +310,11 @@ function MainAppContent() {
     const activeId = quoteData?.quote_id;
     if (!activeId || !location.pathname.startsWith('/quote/')) return;
 
+    let cancelled = false;
     const syncLiveQuoteStatus = async () => {
       try {
         const res = await axios.get(`/api/quotes/${activeId}`);
-        if (res.data) {
+        if (res.data && !cancelled && quoteDataRef.current === loadedQuote.current) {
           // If approval status, locked status, or workflow status changed on server, sync live into client state
           if (
             res.data.approval_status !== quoteData.approval_status ||
@@ -304,17 +322,9 @@ function MainAppContent() {
             res.data.status !== quoteData.status ||
             Boolean(res.data.is_locked) !== Boolean(quoteData.is_locked)
           ) {
-            setQuoteData(prev => ({
-              ...prev,
-              approval_status: res.data.approval_status,
-              approved_by: res.data.approved_by,
-              approved_at: res.data.approved_at,
-              approval_notes: res.data.approval_notes,
-              status: res.data.status,
-              is_locked: res.data.is_locked,
-              locked_by: res.data.locked_by,
-              locked_at: res.data.locked_at
-            }));
+            const refreshed = recalculateQuoteTotals(res.data);
+            loadedQuote.current = refreshed;
+            setQuoteData(refreshed);
           }
         }
       } catch (e) {}
@@ -325,17 +335,18 @@ function MainAppContent() {
     window.addEventListener('focus', handleFocus);
 
     return () => {
+      cancelled = true;
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [quoteData?.quote_id, quoteData?.approval_status, quoteData?.approved_by, quoteData?.status, quoteData?.is_locked, location.pathname]);
+  }, [quoteData?.quote_id, quoteData?.row_revision, quoteData?.approval_status, quoteData?.approved_by, quoteData?.status, quoteData?.is_locked, location.pathname]);
 
   // Keep active quote ID in URL query parameter when in estimate workflow
   useEffect(() => {
     if (location.pathname.startsWith('/quote/') && quoteData?.quote_id) {
       const params = new URLSearchParams(location.search);
       const currentParamId = params.get('id');
-      if (currentParamId !== String(quoteData.quote_id) && currentParamId !== String(quoteData.id)) {
+      if (!currentParamId) {
         params.set('id', String(quoteData.quote_id));
         loadedQueryIdRef.current = String(quoteData.quote_id);
         navigate(`${location.pathname}?${params.toString()}`, { replace: true });
@@ -802,6 +813,8 @@ function MainAppContent() {
       const res = await axios.post('/api/quotes/create-draft', draftPayload);
       if (res.data && (res.data.quote_id || res.data.id)) {
         const freshQuote = recalculateQuoteTotals(res.data);
+        loadedQuote.current = freshQuote;
+        loadedQueryIdRef.current = String(freshQuote.quote_id);
         setQuoteData(freshQuote);
         try {
           localStorage.setItem('interext_active_quote', JSON.stringify(freshQuote));
@@ -928,29 +941,22 @@ function MainAppContent() {
       return;
     }
 
-    if (!quoteData.quote_id || !quoteData.project_name || !quoteData.client_name) {
-      showToast('Quote ID, Project Name, and Client Name are required!', 'error');
+    if (!quoteData.quote_id || (quoteData.approval_status !== 'approved' && (!quoteData.project_name || !quoteData.client_name))) {
+      window.alert('Quote ID, Project Name, and Client Name are required.');
       navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`);
       return;
     }
 
     try {
       setSaving(true);
-      await saveQuotation({
-        ...quoteData,
+      const saved = await persistQuote(quoteData, {
         saved_to_vault: 1,
-        currentUser
+        vault_only: quoteData.approval_status === 'approved'
       });
-      try {
-        localStorage.setItem('interext_active_quote', JSON.stringify(quoteData));
-        if (quoteData.quote_id) {
-          localStorage.setItem('interext_active_quote_id', String(quoteData.quote_id));
-        }
-      } catch (e) {}
-      showToast(`Quotation ${quoteData.quote_id} saved successfully!`);
+      if (!saved.saved_to_vault) throw new Error('The server did not confirm saving to Saved Quotes.');
+      window.alert(`Quotation #${saved.quote_id} saved to Saved Quotes.`);
     } catch (err) {
-      console.error('Save quote error:', err);
-      showToast('Failed to save quotation.', 'error');
+      window.alert(err.response?.data?.error || err.message || 'Failed to save quotation.');
     } finally {
       setSaving(false);
     }
@@ -1040,7 +1046,8 @@ function MainAppContent() {
       navigate(`/quote/step${stepToNavigate}?id=${recalculated.quote_id}`);
     } catch (err) {
       console.error('Error in handleLoadQuoteFromVault:', err);
-      showToast('Failed to load quotation details.', 'error');
+      window.alert(err.response?.data?.error || 'Failed to load quotation details.');
+      return false;
     }
   };
 
@@ -1230,6 +1237,7 @@ function MainAppContent() {
                     updateQuoteData={updateQuoteData}
                     materialsList={materialsList}
                     onRefreshMaterials={fetchMasterMaterials}
+                    persistQuote={persistQuote}
                     onNextStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     canUndo={past.length > 0}
                     canRedo={future.length > 0}
@@ -1262,6 +1270,7 @@ function MainAppContent() {
                     updateQuoteData={updateQuoteData}
                     materialsList={materialsList}
                     onRefreshMaterials={fetchMasterMaterials}
+                    persistQuote={persistQuote}
                     onNextStep={() => navigate(`/quote/step3${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     onPrevStep={() => navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     canUndo={past.length > 0}
@@ -1291,6 +1300,7 @@ function MainAppContent() {
                     currentUser={currentUser}
                     quoteData={quoteData}
                     updateQuoteData={updateQuoteData}
+                    saveBeforeApproval={saveBeforeApproval}
                     onSaveQuote={handleSaveQuote}
                     onPrevStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     saving={saving}
