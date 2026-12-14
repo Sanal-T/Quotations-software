@@ -152,3 +152,28 @@ test('round-off eligibility comes from quotation creation and survives saves', a
   await submit(false);
   assert.equal(savedOptions[0].round_client_total, true);
 });
+
+
+test('filing an approved quotation updates only vault membership and rejects stale revisions', async t => {
+  const approved = { id: 11, quote_id: 'Approved', row_revision: '10', approval_status: 'approved', grand_total: 118 };
+  const save = quoteRoutes.stack.find(layer => layer.route?.path === '/' && layer.route.methods.post).route.stack[0].handle;
+  let writes = 0;
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    if (sql.startsWith('SELECT')) return callback(null, approved);
+    assert.match(sql, /SET saved_to_vault = 1\s+WHERE id = \? AND xmin::text = \?/);
+    assert.deepEqual(args, [11, '10']);
+    writes++;
+    callback(null, { ...approved, saved_to_vault: 1, row_revision: '11' });
+  });
+  t.mock.method(db, 'all', (sql, args, callback) => callback(null, []));
+  t.mock.method(db, 'run', () => {});
+  const req = { staff: { name: 'Test' }, body: { ...approved, vault_only: true, grand_total: 999 } };
+  const res = { status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+  await save(req, res);
+  assert.equal(res.data.saved_to_vault, true);
+  assert.equal(res.data.grand_total, 118);
+  req.body.row_revision = '9';
+  await save(req, res);
+  assert.equal(res.code, 409);
+  assert.equal(writes, 1);
+});

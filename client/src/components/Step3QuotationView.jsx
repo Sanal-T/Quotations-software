@@ -56,6 +56,7 @@ export default function Step3QuotationView({
   quoteData,
   updateQuoteData,
   onSaveQuote,
+  saveBeforeApproval,
   onPrevStep,
   saving,
   canUndo,
@@ -119,7 +120,7 @@ export default function Step3QuotationView({
       const quoteId = quoteData.quote_id || quoteData.id;
       const { data: saved } = await axios.post(`/api/quotes/${quoteId}/approve`, {
         currentUser,
-        row_revision: quoteData.row_revision,
+        row_revision: await saveBeforeApproval(),
         notes: approvalNotes || 'Approved for Client Quotation release'
       });
       const approvedAt = new Date().toISOString();

@@ -127,7 +127,7 @@ export default function DashboardPage({
   };
 
   const handleOpenQuote = async (quoteId, customStep = null, quoteStatus = null) => {
-    await onLoadQuote(quoteId);
+    if (await onLoadQuote(quoteId) === false) return;
     if (customStep) {
       navigate(customStep);
     } else {

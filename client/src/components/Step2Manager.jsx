@@ -1,4 +1,3 @@
-import { saveQuotation } from '../utils/saveQuotation';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { handleEnterKeyNavigation } from '../utils/keyboardNavigation';
@@ -166,6 +165,7 @@ export default function Step2Manager({
   quoteData,
   updateQuoteData,
   materialsList = [],
+  persistQuote,
   onNextStep,
   onPrevStep,
   canUndo,
@@ -1976,15 +1976,7 @@ export default function Step2Manager({
         quote_no: nextQuoteNo,
         status: 'Forwarded to Front Office'
       };
-      updateQuoteData({
-        quote_version: nextVersion,
-        quote_no: nextQuoteNo,
-        status: 'Forwarded to Front Office'
-      });
-      await saveQuotation({
-        ...updatedQuote,
-        currentUser
-      });
+      await persistQuote(quoteData, updatedQuote);
       if (onNextStep) {
         onNextStep();
       } else {

@@ -151,7 +151,7 @@ export default function Navbar({
                   ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
                   : autosaveStatus.status === 'saving'
                   ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 animate-pulse'
-                  : autosaveStatus.status === 'offline'
+                  : ['offline', 'error'].includes(autosaveStatus.status)
                   ? 'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/30'
                   : autosaveStatus.status === 'unsaved'
                   ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
@@ -160,8 +160,8 @@ export default function Navbar({
               title={
                 isLocked
                   ? 'Quotation is locked as finalized (Read Only)'
-                  : autosaveStatus.status === 'offline'
-                  ? 'Offline: Changes are safely secured in your PC local storage. Will sync to database automatically.'
+                  : ['offline', 'error'].includes(autosaveStatus.status)
+                  ? autosaveStatus.error || 'Save failed'
                   : autosaveStatus.lastSaved
                   ? `Autosaved to database at ${new Date(autosaveStatus.lastSaved).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
                   : 'Live autosave & power protection active'
@@ -177,10 +177,10 @@ export default function Navbar({
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-500" />
                   <span className="text-[10px]">Autosaving...</span>
                 </>
-              ) : autosaveStatus.status === 'offline' ? (
+              ) : ['offline', 'error'].includes(autosaveStatus.status) ? (
                 <>
                   <CloudOff className="w-3.5 h-3.5 text-orange-500" />
-                  <span className="text-[10px]">Saved (Local)</span>
+                  <span className="text-[10px]">{autosaveStatus.status === 'error' ? 'Save failed' : 'Retrying save'}</span>
                 </>
               ) : autosaveStatus.status === 'unsaved' ? (
                 <>

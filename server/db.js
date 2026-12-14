@@ -246,7 +246,7 @@ const db = {
           }
         } else {
           const res = await runOnExecutor(pgSql, args);
-          return { lastID: res.rows?.[0]?.id ?? null, changes: res.rowCount ?? 0 };
+          return { lastID: res.rows?.[0]?.id ?? null, changes: res.rowCount ?? 0, row: res.rows?.[0] };
         }
       });
 
