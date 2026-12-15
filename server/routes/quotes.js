@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+router.use((req, res, next) => {
+  const { id, name } = req.staff;
+  db.quoteActor.run({ id, name, autosave: req.body?.is_autosave === true }, next);
+});
 
 const deletedQuotes = new Map();
 const restoreWindowMs = 30 * 60 * 1000;
@@ -774,8 +778,6 @@ router.post('/', async (req, res) => {
       if (qData.id != null && String(qData.id) !== String(existingRow.id)) {
         return res.status(409).json({ error: 'The quote ID belongs to a different quotation. Reload before saving.' });
       }
-      const roundClientTotal = readStoredOptions(existingRow.options).some(option => option?.round_client_total === true);
-      const optionsJson = JSON.stringify(options.map(option => ({ ...option, round_client_total: roundClientTotal })));
       if (qData.row_revision && String(qData.row_revision) !== existingRow.row_revision) {
         return res.status(409).json({ error: 'A newer revision exists. Reload this quotation before saving.' });
       }
@@ -804,6 +806,34 @@ router.post('/', async (req, res) => {
         );
       }
       if (qData.vault_only) return res.status(409).json({ error: 'Approval status changed. Reload before saving.' });
+
+      if (existingRow.approval_status === 'approved') {
+        return res.status(409).json({ error: 'Request a revision before editing an approved quotation.' });
+      }
+
+      const storedOptions = readStoredOptions(existingRow.options);
+      const roundClientTotal = storedOptions.some(option => option?.round_client_total === true);
+      const scoped = Boolean(existingRow.revision_option_id);
+      const isExplicitReForward = qData.is_estimator_forward === true;
+      if (scoped) {
+        if (!qData.row_revision) {
+          return res.status(409).json({ error: 'Reload the quotation before saving this option revision.' });
+        }
+        const savedOptions = storedOptions.length ? storedOptions : formatFullQuotationRow(existingRow).options;
+        const optionIds = savedOptions.map((option, index) => String(option.id || `opt_${index + 1}`));
+        const revisionIndex = optionIds.indexOf(existingRow.revision_option_id);
+        if (revisionIndex < 0 || active_option_index !== revisionIndex) {
+          return res.status(403).json({ error: 'Only the option requested for revision can be edited.' });
+        }
+        if (options.length !== optionIds.length || options.some((option, index) => String(option?.id) !== optionIds[index])) {
+          return res.status(403).json({ error: 'Options cannot be added, removed, or reordered during an option revision.' });
+        }
+        // Keep locked options exactly as stored. Whole-quote recalculation can also change derived fields on those options.
+        options = savedOptions.map((option, index) => index === revisionIndex ? options[index] : option);
+      }
+      const optionsJson = JSON.stringify(options.map((option, index) =>
+        !scoped || index === active_option_index ? { ...option, round_client_total: roundClientTotal } : option
+      ));
 
       // Update existing quote
       const updateQuery = `
@@ -855,26 +885,22 @@ router.post('/', async (req, res) => {
         RETURNING *, xmin::text AS row_revision
       `;
 
-      const isExplicitReForward = qData.is_estimator_forward === true;
-      if (existingRow.approval_status === 'approved' && !isExplicitReForward) {
-        return res.status(409).json({ error: 'Request a revision before editing an approved quotation.' });
-      }
       const finalApprovalStatus = isExplicitReForward ? 'pending' : existingRow.approval_status;
       const finalApprovedBy = existingRow.approved_by;
       const finalApprovedAt = existingRow.approved_at;
       const finalApprovalNotes = existingRow.approval_notes;
 
       db.run(updateQuery, [
-        project_name,
-        specification,
-        work_description,
-        client_name,
-        contact_number,
-        place,
-        site_address,
-        quote_date,
-        designer_name,
-        estimator_name,
+        scoped ? existingRow.project_name : project_name,
+        scoped ? existingRow.specification : specification,
+        scoped ? existingRow.work_description : work_description,
+        scoped ? existingRow.client_name : client_name,
+        scoped ? existingRow.contact_number : contact_number,
+        scoped ? existingRow.place : place,
+        scoped ? existingRow.site_address : site_address,
+        scoped ? existingRow.quote_date : quote_date,
+        scoped ? existingRow.designer_name : designer_name,
+        scoped ? existingRow.estimator_name : estimator_name,
         mockup_image,
         imgJson,
         prodJson,
@@ -892,15 +918,15 @@ router.post('/', async (req, res) => {
         frame_total,
         grand_total,
         rounded_total,
-        terms_conditions,
+        scoped ? existingRow.terms_conditions : terms_conditions,
         status,
-        category,
-        category_ref_no,
+        scoped ? existingRow.category : category,
+        scoped ? null : category_ref_no,
         quotationLineItemsJson,
         optionsJson,
         active_option_index,
-        req.body.quote_version !== undefined ? req.body.quote_version : null,
-        req.body.quote_no !== undefined ? req.body.quote_no : null,
+        scoped ? null : (req.body.quote_version ?? null),
+        scoped ? null : (req.body.quote_no ?? null),
         req.body.saved_to_vault ? 1 : 0,
         finalApprovalStatus,
         finalApprovedBy,
@@ -1162,6 +1188,9 @@ router.post('/:id/approve', async (req, res) => {
     if (String(revision) !== row.row_revision) {
       return res.status(409).json({ error: 'The quotation changed. Reload and review it before approving.' });
     }
+    if (row.revision_option_id && row.approval_status !== 'pending') {
+      return res.status(409).json({ error: 'Forward the revised option for approval first.' });
+    }
   } catch {
     return res.status(503).json({ error: 'Unable to verify the saved quotation.' });
   }
@@ -1172,6 +1201,7 @@ router.post('/:id/approve', async (req, res) => {
   db.run(
     `UPDATE quotations 
      SET approval_status = 'approved',
+         revision_option_id = NULL,
          approved_by = ?,
          approved_at = CURRENT_TIMESTAMP,
          approval_notes = ?,
@@ -1203,7 +1233,7 @@ router.post('/:id/approve', async (req, res) => {
 });
 
 // POST /api/quotes/:id/reject - Request revision / send back to Estimator Part
-router.post('/:id/reject', (req, res) => {
+router.post('/:id/reject', async (req, res) => {
   const quoteId = req.params.id;
   const user = req.staff;
 
@@ -1213,42 +1243,57 @@ router.post('/:id/reject', (req, res) => {
     });
   }
 
-  const reviewerName = user.name || 'Management';
-  const notes = req.body.notes || 'Revision requested. Returned to Estimator Part.';
+  const { option_id: optionId, row_revision: revision } = req.body;
+  if (typeof optionId !== 'string' || !optionId) {
+    return res.status(400).json({ error: 'Select an option to revise.' });
+  }
+  if (!revision) return res.status(409).json({ error: 'Reload the quotation before requesting a revision.' });
 
-  db.run(
-    `UPDATE quotations 
-     SET approval_status = 'rejected',
-         approved_by = NULL,
-         approved_at = NULL,
-         approval_notes = ?,
-         status = 'Estimator Part',
-         updated_at = CURRENT_TIMESTAMP
-     WHERE quote_id = ?`,
-    [notes, quoteId],
-    function(err) {
-      if (err) {
-        console.error('Error rejecting quotation:', err);
-        return res.status(500).json({ error: err.message });
-      }
-      if (this.changes === 0) {
-        return res.status(404).json({ error: 'Quotation not found.' });
-      }
-
-      logQuotationActivity(
-        quoteId,
-        user,
-        'REVISION_REQUESTED',
-        `Quotation #${quoteId} revision requested by ${reviewerName}: ${notes}`
-      );
-
-      db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?", [quoteId], (fErr, row) => {
-        if (fErr || !row) return res.json({ success: true, approval_status: 'rejected' });
-        res.json(formatFullQuotationRow(row));
-      });
+  try {
+    const { rows: [row] } = await db.pool.query(
+      'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = $1', [quoteId]
+    );
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    if (row.row_revision !== String(revision)) {
+      return res.status(409).json({ error: 'The quotation changed. Reload before requesting a revision.' });
     }
-  );
+    if (row.is_locked) return res.status(403).json({ error: 'Unlock the quotation before requesting a revision.' });
+    const options = formatFullQuotationRow(row).options;
+    const optionIndex = options.findIndex(option => String(option.id) === optionId);
+    if (optionIndex < 0 || options.filter(option => String(option.id) === optionId).length !== 1) {
+      return res.status(400).json({ error: 'Select a valid quotation option.' });
+    }
+    const notes = req.body.notes || 'Revision requested. Returned to Estimator Part.';
+    return db.get(
+      `UPDATE quotations
+       SET approval_status = 'rejected',
+           revision_option_id = ?,
+           approved_by = NULL,
+           approved_at = NULL,
+           approval_notes = ?,
+           status = 'Estimator Part',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE quote_id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0
+       RETURNING *, xmin::text AS row_revision`,
+      [optionId, notes, quoteId, String(revision)],
+      (error, saved) => {
+        if (error) return res.status(500).json({ error: 'Unable to request an option revision.' });
+        if (!saved) return res.status(409).json({ error: 'The quotation changed. Reload before requesting a revision.' });
+        logQuotationActivity(
+          quoteId, user, 'REVISION_REQUESTED',
+          `Revision requested for Option ${optionIndex + 1} (${options[optionIndex].title}): ${notes}`,
+          { option_id: optionId }
+        );
+        return res.json(formatFullQuotationRow(saved));
+      }
+    );
+  } catch (error) {
+    console.error('Error requesting an option revision:', error);
+    return res.status(500).json({ error: 'Unable to request an option revision.' });
+  }
 });
+
+router.get('/:id/versions', require('../services/quoteVersions').versions);
 
 // GET /api/quotes/:id/history - Retrieve complete audit trail & collaborator list
 router.get('/:id/history', (req, res) => {
@@ -1384,7 +1429,10 @@ router.delete('/:id', (req, res) => {
       });
     }
 
-    db.run("DELETE FROM quotations WHERE id = ? AND COALESCE(is_locked, 0) = 0", [row.id], function(err) {
+    if (row.revision_option_id) {
+      return res.status(403).json({ error: 'A quotation with an open option revision cannot be deleted.' });
+    }
+    db.run("DELETE FROM quotations WHERE id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0", [row.id, row.row_revision], function(err) {
       if (err) {
         console.error('Error deleting quotation:', err);
         return res.status(500).json({ error: err.message });
