@@ -925,8 +925,8 @@ router.post('/', async (req, res) => {
         quotationLineItemsJson,
         optionsJson,
         active_option_index,
-        scoped ? null : (req.body.quote_version ?? null),
-        scoped ? null : (req.body.quote_no ?? null),
+        scoped && !isExplicitReForward ? null : (req.body.quote_version ?? null),
+        scoped && !isExplicitReForward ? null : (req.body.quote_no ?? null),
         req.body.saved_to_vault ? 1 : 0,
         finalApprovalStatus,
         finalApprovedBy,
@@ -1198,7 +1198,7 @@ router.post('/:id/approve', async (req, res) => {
   const approved_by = user.name || req.body.approved_by || 'Management';
   const notes = req.body.notes || 'Approved for Client Quotation release';
 
-  db.run(
+  return db.get(
     `UPDATE quotations 
      SET approval_status = 'approved',
          revision_option_id = NULL,
@@ -1206,14 +1206,15 @@ router.post('/:id/approve', async (req, res) => {
          approved_at = CURRENT_TIMESTAMP,
          approval_notes = ?,
          updated_at = CURRENT_TIMESTAMP
-     WHERE quote_id = ? AND xmin::text = ?`,
+     WHERE quote_id = ? AND xmin::text = ?
+     RETURNING *, xmin::text AS row_revision`,
     [approved_by, notes, quoteId, String(revision)],
-    function(err) {
+    (err, saved) => {
       if (err) {
         console.error('Error approving quotation:', err);
         return res.status(500).json({ error: err.message });
       }
-      if (this.changes === 0) {
+      if (!saved) {
         return res.status(409).json({ error: 'The quotation changed while approving. Reload and try again.' });
       }
 
@@ -1224,10 +1225,7 @@ router.post('/:id/approve', async (req, res) => {
         `Quotation #${quoteId} was authorized & approved by ${approved_by}. Client Quotation is now released. Note: ${notes}`
       );
 
-      db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = ?", [quoteId], (fErr, row) => {
-        if (fErr || !row) return res.json({ success: true, approval_status: 'approved', approved_by });
-        res.json(formatFullQuotationRow(row));
-      });
+      return res.json(formatFullQuotationRow(saved));
     }
   );
 });
