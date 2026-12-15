@@ -7,6 +7,18 @@ const exportRoutes = require('../routes/export');
 const quoteRoutes = require('../routes/quotes');
 const db = require('../db');
 
+test('version comparison follows products by id and identifies changed labour', () => {
+  const { compare } = require('../services/quoteVersions');
+  const product = qty => ({ id: 'p', title: 'Panel', expenses: {
+    production_labour: { qty, rate: 200, amount: qty * 200 }
+  } });
+  const other = { id: 'q', title: 'Panel', expenses: {} };
+  const snapshot = products => ({ options: JSON.stringify([{ id: 'a', products }]) });
+  const changes = compare(snapshot([product(1), other]), snapshot([other, product(2)]));
+  assert.deepEqual(changes.map(c => [c.before, c.after]), [[1, 2], [200, 400]]);
+  assert.match(changes[0].field, /products 2 Panel › expenses › production labour › qty/);
+});
+
 async function generateDocument(format, data) {
   const route = exportRoutes.stack.find(layer => layer.route?.path === '/' + format);
   const handler = route.route.stack.at(-1).handle;
