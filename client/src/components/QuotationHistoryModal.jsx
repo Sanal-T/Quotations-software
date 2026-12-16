@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import { formatIndianDateTime } from '../utils/dateUtils';
+import QuotationVersions from './QuotationVersions';
 
 export default function QuotationHistoryModal({
   isOpen,
@@ -203,6 +204,7 @@ export default function QuotationHistoryModal({
 
           {/* SECTION 2: CHRONOLOGICAL ACTIVITY TIMELINE */}
           <div className="space-y-3">
+            <QuotationVersions key={quoteId} quoteId={quoteId} />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-amber-500" />

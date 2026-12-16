@@ -81,6 +81,7 @@ import {
   createPowerSupplyMaterialRow
 } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
+import { isRevisionOptionReadOnly } from '../utils/optionRevision';
 import { getFrameItemWeight, calculateFrameItemAmount, normalizeFrameItem, isFrameWeightApplicable } from '../utils/productUtils';
 
 export const defaultExpenseUnits = {
@@ -1974,6 +1975,7 @@ export default function Step2Manager({
         ...quoteData,
         quote_version: nextVersion,
         quote_no: nextQuoteNo,
+        is_estimator_forward: true,
         status: 'Forwarded to Front Office'
       };
       await persistQuote(quoteData, updatedQuote);
@@ -2101,14 +2103,43 @@ export default function Step2Manager({
 
   const locked = Boolean(isLocked || quoteData?.is_locked);
   const canUnlock = canUnlockQuote(currentUser, quoteData);
+  const readOnly = locked || quoteData.approval_status === 'approved' || isRevisionOptionReadOnly(quoteData);
 
   return (
     <div
       ref={containerRef}
       data-enter-container="true"
-      onKeyDown={(e) => !locked && handleEnterKeyNavigation(e, containerRef.current, handleTableLastField)}
+      onKeyDown={(e) => !readOnly && handleEnterKeyNavigation(e, containerRef.current, handleTableLastField)}
       className="space-y-8 animate-fadeIn w-full"
     >
+      <div data-no-enter-nav="true">
+        <OptionTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          readOnly={readOnly}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
+        />
+        <ProductTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          showAmounts={true}
+          readOnly={readOnly}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
+        />
+      </div>
+
       {/* LOCKED STATUS BANNER */}
       {locked && (
         <div className="bg-amber-500/10 dark:bg-amber-950/40 border-2 border-amber-500/60 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate-fadeIn">
@@ -2152,7 +2183,7 @@ export default function Step2Manager({
       )}
 
       {/* STEP 2 MAIN CONTENT WRAPPER */}
-      <div className={`space-y-8 ${locked ? 'pointer-events-none opacity-80 select-none' : ''}`}>
+      <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
         {/* PRESET SELECTOR TOOLBAR */}
         <div data-no-enter-nav="true">
           <PresetSelector quoteData={quoteData} updateQuoteData={updateQuoteData} mode="manager" />
@@ -2181,34 +2212,6 @@ export default function Step2Manager({
         </div>
       </div>
 
-      {/* MULTI-QUOTATION OPTIONS & PRODUCTS NAVIGATION */}
-      <div className="space-y-3" data-no-enter-nav="true">
-        <OptionTabs
-          quoteData={quoteData}
-          updateQuoteData={updateQuoteData}
-          readOnly={isLocked}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          undo={undo}
-          redo={redo}
-          undoCount={undoCount}
-          redoCount={redoCount}
-          onOpenUndoHistory={onOpenUndoHistory}
-        />
-        <ProductTabs
-          quoteData={quoteData}
-          updateQuoteData={updateQuoteData}
-          showAmounts={true}
-          readOnly={isLocked}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          undo={undo}
-          redo={redo}
-          undoCount={undoCount}
-          redoCount={redoCount}
-          onOpenUndoHistory={onOpenUndoHistory}
-        />
-      </div>
 
       {/* ACTIVE PRODUCT ESTIMATE BANNER (LIGHT & DARK MODE READY) */}
       <div className="bg-gradient-to-r from-amber-50/70 via-white to-slate-50 dark:from-amber-950/20 dark:via-slate-900/60 dark:to-slate-900/40 border border-amber-200/80 dark:border-amber-500/30 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors">
@@ -2316,6 +2319,8 @@ export default function Step2Manager({
             <input
               type="text"
               value={quoteData.quote_id || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('quote_id', e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-amber-700 dark:text-amber-400 font-mono text-xs focus:border-amber-500 outline-none"
             />
@@ -2325,6 +2330,8 @@ export default function Step2Manager({
             <input
               type="text"
               value={quoteData.client_name || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('client_name', e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
@@ -2334,6 +2341,8 @@ export default function Step2Manager({
             <input
               type="text"
               value={quoteData.contact_number || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('contact_number', e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-mono focus:border-amber-500 outline-none"
             />
@@ -2343,6 +2352,8 @@ export default function Step2Manager({
             <input
               type="text"
               value={quoteData.place || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('place', e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />
@@ -2352,6 +2363,8 @@ export default function Step2Manager({
             <input
               type="date"
               value={quoteData.quote_date || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('quote_date', e.target.value)}
               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-xs focus:border-amber-500 outline-none"
             />

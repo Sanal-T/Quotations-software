@@ -50,6 +50,7 @@ import { getClientQuotationPricing, getFrameItemWeight } from '../utils/productU
 import { canUnlockQuote, canLockQuote, canApproveQuote, DESIGNATED_APPROVERS } from '../utils/authUtils';
 import { useDialog } from '../context/DialogContext';
 import { formatIndianDateTime } from '../utils/dateUtils';
+import { isRevisionOptionReadOnly } from '../utils/optionRevision';
 
 export default function Step3QuotationView({
   currentUser,
@@ -57,6 +58,7 @@ export default function Step3QuotationView({
   updateQuoteData,
   onSaveQuote,
   saveBeforeApproval,
+  onWorkflowUpdate,
   onPrevStep,
   saving,
   canUndo,
@@ -107,6 +109,8 @@ export default function Step3QuotationView({
   const [showApprovalSuccessModal, setShowApprovalSuccessModal] = useState(false);
   const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [revisionReasonInput, setRevisionReasonInput] = useState('');
+  const [revisionOptionId, setRevisionOptionId] = useState('');
+  const [revisionError, setRevisionError] = useState('');
   const [inSystemNotice, setInSystemNotice] = useState(null);
 
   const handleApproveQuote = async () => {
@@ -123,15 +127,7 @@ export default function Step3QuotationView({
         row_revision: await saveBeforeApproval(),
         notes: approvalNotes || 'Approved for Client Quotation release'
       });
-      const approvedAt = new Date().toISOString();
-      updateQuoteData({
-        row_revision: saved.row_revision,
-        round_client_total: saved.round_client_total,
-        approval_status: 'approved',
-        approved_by: currentUser?.name || 'Management',
-        approved_at: approvedAt,
-        approval_notes: approvalNotes || 'Approved for Client Quotation release'
-      });
+      onWorkflowUpdate(saved);
       setDocumentFormat('quotation');
       setShowApprovalSuccessModal(true);
     } catch (err) {
@@ -147,6 +143,8 @@ export default function Step3QuotationView({
       setApprovalFeedback({ type: 'error', message: 'Access Restricted: Only Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh can request revisions.' });
       return;
     }
+    setRevisionOptionId(String(quoteData.options?.[quoteData.activeOptionIndex ?? 0]?.id ?? ''));
+    setRevisionError('');
     setRevisionReasonInput(approvalNotes || 'Needs cost or margin adjustment');
     setShowRevisionModal(true);
   };
@@ -156,34 +154,30 @@ export default function Step3QuotationView({
 
     try {
       setIsRejecting(true);
-      setApprovalFeedback(null);
+      setRevisionError('');
       const quoteId = quoteData.quote_id || quoteData.id;
       const { data: saved } = await axios.post(`/api/quotes/${quoteId}/reject`, {
-        currentUser,
+        option_id: revisionOptionId,
+        row_revision: isApproved ? quoteData.row_revision : await saveBeforeApproval(),
         notes: reason
       });
-      updateQuoteData({
-        status: 'Estimator Part',
-        row_revision: saved.row_revision,
-        approval_status: 'rejected',
-        approved_by: null,
-        approved_at: null,
-        approval_notes: reason
-      });
+      onWorkflowUpdate(saved);
       setShowRevisionModal(false);
       if (onPrevStep) {
         onPrevStep();
       }
     } catch (err) {
       console.error('Revision request failed:', err);
-      setApprovalFeedback({ type: 'error', message: err.response?.data?.error || 'Failed to request revision.' });
+      setRevisionError(err.response?.data?.error || err.message || 'Failed to request revision.');
     } finally {
       setIsRejecting(false);
     }
   };
 
   const locked = Boolean(isLocked || quoteData?.is_locked);
-  const canEditDocument = !locked && !isApproved;
+  const optionReadOnly = isRevisionOptionReadOnly(quoteData);
+  const canEditDocument = !locked && !isApproved && !optionReadOnly;
+  const awaitingForward = quoteData.revision_option_id && quoteData.approval_status === 'rejected';
   const canUnlock = canUnlockQuote(currentUser, quoteData);
   const canLock = canLockQuote(currentUser);
 
@@ -1029,7 +1023,7 @@ export default function Step3QuotationView({
         <OptionTabs
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
-          readOnly={locked}
+          readOnly={locked || isApproved || optionReadOnly}
           showComparisonToggle={true}
           isComparisonActive={isComparisonActive}
           onToggleComparison={setIsComparisonActive}
@@ -1233,7 +1227,7 @@ export default function Step3QuotationView({
           {/* Save Button */}
           <button
             onClick={onSaveQuote}
-            disabled={saving || locked}
+            disabled={saving || locked || optionReadOnly}
             className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-md transition-all ${
               locked
                 ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed opacity-60'
@@ -1378,7 +1372,7 @@ export default function Step3QuotationView({
 
                     <button
                       type="button"
-                      disabled={isApproving || isRejecting}
+                      disabled={isApproving || isRejecting || awaitingForward}
                       onClick={handleApproveQuote}
                       className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/25 transition transform hover:scale-[1.02] active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                     >
@@ -1628,7 +1622,7 @@ export default function Step3QuotationView({
                 {/* Row 1: Client & Date */}
                 <div className="col-span-7 flex items-center gap-1.5 min-w-0">
                   <span className="text-slate-900 font-bold shrink-0">Client : </span>
-                  {editMode ? (
+                  {editMode && !quoteData.revision_option_id ? (
                     <input
                       type="text"
                       value={quoteData.client_name || ''}
@@ -1641,7 +1635,7 @@ export default function Step3QuotationView({
                 </div>
                 <div className="col-span-5 flex items-center gap-1.5 min-w-0">
                   <span className="text-slate-900 font-bold shrink-0">Date : </span>
-                  {editMode ? (
+                  {editMode && !quoteData.revision_option_id ? (
                     <input
                       type="date"
                       value={quoteData.quote_date || ''}
@@ -1658,7 +1652,7 @@ export default function Step3QuotationView({
                 {/* Row 2: Contact & Designer */}
                 <div className="col-span-7 flex items-center gap-1.5 min-w-0">
                   <span className="text-slate-900 font-bold shrink-0">Contact : </span>
-                  {editMode ? (
+                  {editMode && !quoteData.revision_option_id ? (
                     <input
                       type="text"
                       value={quoteData.contact_number || ''}
@@ -1689,7 +1683,7 @@ export default function Step3QuotationView({
                 {/* Row 3: Place & Estimator */}
                 <div className="col-span-7 flex items-center gap-1.5 min-w-0">
                   <span className="text-slate-900 font-bold shrink-0">Place : </span>
-                  {editMode ? (
+                  {editMode && !quoteData.revision_option_id ? (
                     <input
                       type="text"
                       value={quoteData.place || ''}
@@ -2321,7 +2315,7 @@ export default function Step3QuotationView({
         <div className="flex items-center gap-3">
           <button
             onClick={onSaveQuote}
-            disabled={saving || locked}
+            disabled={saving || locked || optionReadOnly}
             className={`flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-sm shadow-lg transition-all ${
               locked
                 ? 'bg-slate-300 dark:bg-slate-800 text-slate-500 cursor-not-allowed opacity-75'
@@ -2362,6 +2356,22 @@ export default function Step3QuotationView({
 
             <div className="space-y-2">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Option to revise
+                <select
+                  value={revisionOptionId}
+                  onChange={(e) => setRevisionOptionId(e.target.value)}
+                  disabled={isRejecting}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {(quoteData.options || []).map((option, index) => (
+                    <option key={option.id} value={option.id}>
+                      {option.title === `Option ${index + 1}` ? option.title : `Option ${index + 1} — ${option.title}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Only the selected option will be editable.</p>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 Please enter revision instructions or feedback for the Estimator:
               </label>
               <textarea
@@ -2377,6 +2387,7 @@ export default function Step3QuotationView({
               </p>
             </div>
 
+            {revisionError && <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">{revisionError}</p>}
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
@@ -2387,12 +2398,12 @@ export default function Step3QuotationView({
               </button>
               <button
                 type="button"
-                disabled={isRejecting}
+                disabled={isRejecting || !revisionOptionId}
                 onClick={handleConfirmReject}
                 className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white font-black text-xs shadow-lg shadow-rose-600/25 transition transform hover:scale-[1.02] active:scale-95 disabled:opacity-50 cursor-pointer flex items-center gap-2"
               >
                 <XCircle className="w-4 h-4" />
-                <span>{isRejecting ? 'Returning...' : 'OK'}</span>
+                <span>{isRejecting ? 'Returning...' : 'Request revision'}</span>
               </button>
             </div>
           </div>

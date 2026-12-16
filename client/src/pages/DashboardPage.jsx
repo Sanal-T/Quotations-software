@@ -41,7 +41,13 @@ export default function DashboardPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const { quotes: quotes, setQuotes: setQuotes, loading, refresh: fetchQuotes } = useQuoteList('quotes');
+  const { quotes: allQuotes, loading, refresh: fetchQuotes } = useQuoteList('quotes');
+  const [period, setPeriod] = useState('all');
+  const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
+  const quotes = useMemo(() => {
+    if (period === 'all') return allQuotes;
+    return allQuotes.filter(quote => quote.quote_date?.startsWith(currentMonth + '-'));
+  }, [allQuotes, period, currentMonth]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
@@ -156,14 +162,14 @@ export default function DashboardPage({
 
   const statusOptions = useMemo(() => {
     const list = [...STANDARD_QUOTE_STATUSES];
-    quotes.forEach((q) => {
+    allQuotes.forEach((q) => {
       const canonical = formatStatusLabel(q.status);
       if (canonical && !list.some(existing => existing.toLowerCase() === canonical.toLowerCase())) {
         list.push(canonical);
       }
     });
     return list;
-  }, [quotes]);
+  }, [allQuotes]);
 
   const statusCounts = useMemo(() => {
     const counts = { ALL: quotes.length };
@@ -294,6 +300,16 @@ export default function DashboardPage({
               />
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             </div>
+
+            <select
+              aria-label="Quotation date"
+              value={period}
+              onChange={(event) => setPeriod(event.target.value)}
+              className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 outline-none focus:border-amber-500 cursor-pointer shadow-xs"
+            >
+              <option value="all">All Time</option>
+              <option value="month">This Month</option>
+            </select>
 
             {/* Status Filter */}
             <div className="relative">

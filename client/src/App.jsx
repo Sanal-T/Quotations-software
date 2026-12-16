@@ -25,8 +25,15 @@ import ErrorBoundary from './components/ErrorBoundary';
 
 import { createDefaultProduct, createDefaultOption, recalculateProductTotals, recalculateQuoteTotals } from './utils/productUtils';
 import { canUnlockQuote, canLockQuote } from './utils/authUtils';
+import { isRevisionOptionReadOnly, loadQuoteForEditing, revisionOptionIndex, viewQuoteOption } from './utils/optionRevision';
 import { DialogProvider } from './context/DialogContext';
 export { recalculateQuoteTotals, recalculateProductTotals, createDefaultProduct, createDefaultOption };
+
+function canRestoreEditingState(current, snapshot) {
+  return !current.is_locked && current.approval_status !== 'approved' &&
+    !isRevisionOptionReadOnly(current) && !isRevisionOptionReadOnly(snapshot) &&
+    current.revision_option_id === snapshot.revision_option_id;
+}
 
 function MainAppContent() {
   const navigate = useNavigate();
@@ -174,7 +181,9 @@ function MainAppContent() {
     try {
       const payload = fields.vault_only
         ? { quote_id: snapshot.quote_id, id: snapshot.id, row_revision: snapshot.row_revision }
-        : snapshot;
+        : isRevisionOptionReadOnly(snapshot) && revisionOptionIndex(snapshot) >= 0
+          ? viewQuoteOption(snapshot, revisionOptionIndex(snapshot))
+          : snapshot;
       const { data } = await saveQuotation({ ...payload, ...fields, currentUser });
       if (!data?.row_revision || String(data.quote_id) !== String(fields.quote_id ?? snapshot.quote_id)) {
         throw new Error('The server did not confirm the saved revision. Reload the quotation to verify it.');
@@ -191,6 +200,7 @@ function MainAppContent() {
             quote_version: data.quote_version
           } : {}),
           row_revision: data.row_revision,
+          approval_status: data.approval_status,
           saved_to_vault: Boolean(data.saved_to_vault)
         };
         loadedQuote.current = confirmed;
@@ -239,6 +249,15 @@ function MainAppContent() {
     return saved.row_revision;
   };
 
+  const applyQuoteWorkflow = (saved) => {
+    const updated = loadQuoteForEditing(saved);
+    loadedQuote.current = updated;
+    setPast([]);
+    setFuture([]);
+    setQuoteData(updated);
+    setAutosaveStatus({ status: 'saved', lastSaved: new Date(), error: null });
+  };
+
   // Keep track of active step so navigating between tabs or refreshing returns to same step
   useEffect(() => {
     if (location.pathname.startsWith('/quote/step')) {
@@ -269,7 +288,7 @@ function MainAppContent() {
     try {
       const res = await axios.get(`/api/quotes/${encodeURIComponent(quoteId)}`);
       if (res.data) {
-        const loaded = recalculateQuoteTotals(res.data);
+        const loaded = loadQuoteForEditing(res.data);
         if (loadedQueryIdRef.current !== String(quoteId)) return;
         loadedQueryIdRef.current = String(loaded.quote_id || quoteId);
         loadedQuote.current = loaded;
@@ -319,12 +338,11 @@ function MainAppContent() {
           if (
             res.data.approval_status !== quoteData.approval_status ||
             res.data.approved_by !== quoteData.approved_by ||
+            res.data.revision_option_id !== quoteData.revision_option_id ||
             res.data.status !== quoteData.status ||
             Boolean(res.data.is_locked) !== Boolean(quoteData.is_locked)
           ) {
-            const refreshed = recalculateQuoteTotals(res.data);
-            loadedQuote.current = refreshed;
-            setQuoteData(refreshed);
+            applyQuoteWorkflow(res.data);
           }
         }
       } catch (e) {}
@@ -339,7 +357,7 @@ function MainAppContent() {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [quoteData?.quote_id, quoteData?.row_revision, quoteData?.approval_status, quoteData?.approved_by, quoteData?.status, quoteData?.is_locked, location.pathname]);
+  }, [quoteData?.quote_id, quoteData?.row_revision, quoteData?.approval_status, quoteData?.approved_by, quoteData?.revision_option_id, quoteData?.status, quoteData?.is_locked, location.pathname]);
 
   // Keep active quote ID in URL query parameter when in estimate workflow
   useEffect(() => {
@@ -394,12 +412,33 @@ function MainAppContent() {
 
   // Centralized State Update with automatic financial recalculations & history tracking
   const updateQuoteData = (fields) => {
+    const current = quoteDataRef.current;
+    const navigationOnly = current?.is_locked || current?.approval_status === 'approved' || isRevisionOptionReadOnly(current);
+    if (navigationOnly || current?.revision_option_id) {
+      let viewed;
+      if (Number.isInteger(fields.activeOptionIndex) && !fields.options && current.options?.[fields.activeOptionIndex]) {
+        viewed = viewQuoteOption({ ...current, optionsViewMode: fields.optionsViewMode ?? current.optionsViewMode }, fields.activeOptionIndex);
+      } else if (navigationOnly && Object.keys(fields).every(key => key === 'activeProductIndex' || key === 'optionsViewMode')) {
+        viewed = recalculateQuoteTotals({ ...current, ...fields });
+      }
+      if (viewed) {
+        if (current === loadedQuote.current) loadedQuote.current = viewed;
+        quoteDataRef.current = viewed;
+        setQuoteData(viewed);
+        return;
+      }
+      if (navigationOnly) return;
+    }
     setQuoteData(prev => {
       if (!prev) return prev;
-      // If quotation is locked and we are not unlocking or simply switching active product index or option index, block modification
-      if (prev?.is_locked && fields.is_locked === undefined && Object.keys(fields).some(k => k !== 'activeProductIndex' && k !== 'activeOptionIndex')) {
-        console.warn(`Quotation #${prev.quote_id} is locked. Modifications blocked.`);
-        return prev;
+      if (prev.is_locked || prev.approval_status === 'approved' || isRevisionOptionReadOnly(prev)) return prev;
+      if (prev.revision_option_id) {
+        if (fields.options) return prev;
+        fields = { ...fields };
+        for (const key of ['quote_id', 'project_name', 'client_name', 'contact_number', 'place', 'site_address', 'quote_date', 'terms_conditions']) {
+          delete fields[key];
+        }
+        if (!Object.keys(fields).length) return prev;
       }
 
       let updatedOptions = Array.isArray(prev.options) ? prev.options.map(o => ({ ...o })) : [];
@@ -497,6 +536,7 @@ function MainAppContent() {
           products: updatedProducts,
           activeProductIndex: activeIdx
         };
+        if (fields.optionTitle !== undefined) optCopy.title = fields.optionTitle;
         const syncKeys = [
           'quotation_line_items', 'custom_adjustments', 'custom_rounded_total',
           'rounded_total', 'grand_total', 'include_tax', 'tax_enabled', 'hide_tax',
@@ -519,6 +559,7 @@ function MainAppContent() {
         products: updatedProducts,
         activeProductIndex: activeIdx
       };
+      delete merged.optionTitle;
 
       const nextState = recalculateQuoteTotals(merged);
       const prevJson = JSON.stringify(prev);
@@ -546,6 +587,7 @@ function MainAppContent() {
     const previousItem = past[past.length - 1];
     const previousSnapshot = previousItem?.snapshot || previousItem;
     const currentData = quoteDataRef.current || quoteData;
+    if (!canRestoreEditingState(currentData, previousSnapshot)) return;
     const currentSnapshot = JSON.parse(JSON.stringify(currentData));
 
     const currentDesc = previousItem?.description ? `Undid: ${previousItem.description}` : 'Previous State';
@@ -572,6 +614,7 @@ function MainAppContent() {
     const nextItem = future[0];
     const nextSnapshot = nextItem?.snapshot || nextItem;
     const currentData = quoteDataRef.current || quoteData;
+    if (!canRestoreEditingState(currentData, nextSnapshot)) return;
     const currentSnapshot = JSON.parse(JSON.stringify(currentData));
 
     const pastItem = {
@@ -598,6 +641,7 @@ function MainAppContent() {
       const targetItem = past[index];
       const targetSnapshot = targetItem?.snapshot || targetItem;
       const currentData = quoteDataRef.current || quoteData;
+      if (!canRestoreEditingState(currentData, targetSnapshot)) return;
       const currentSnapshot = JSON.parse(JSON.stringify(currentData));
 
       const itemsToMoveToFuture = [
@@ -619,6 +663,7 @@ function MainAppContent() {
       const targetItem = future[index];
       const targetSnapshot = targetItem?.snapshot || targetItem;
       const currentData = quoteDataRef.current || quoteData;
+      if (!canRestoreEditingState(currentData, targetSnapshot)) return;
       const currentSnapshot = JSON.parse(JSON.stringify(currentData));
 
       const itemsToMoveToPast = [
@@ -812,7 +857,7 @@ function MainAppContent() {
 
       const res = await axios.post('/api/quotes/create-draft', draftPayload);
       if (res.data && (res.data.quote_id || res.data.id)) {
-        const freshQuote = recalculateQuoteTotals(res.data);
+        const freshQuote = loadQuoteForEditing(res.data);
         loadedQuote.current = freshQuote;
         loadedQueryIdRef.current = String(freshQuote.quote_id);
         setQuoteData(freshQuote);
@@ -936,6 +981,7 @@ function MainAppContent() {
   };
 
   const handleSaveQuote = async () => {
+    if (isRevisionOptionReadOnly(quoteData)) return;
     if (quoteData.is_locked) {
       alert(`Quotation #${quoteData.quote_id} is LOCKED by ${quoteData.locked_by || 'System Head'}. Unlock the quotation to make edits.`);
       return;
@@ -1021,7 +1067,7 @@ function MainAppContent() {
         ? record.quote_data
         : record;
 
-      const recalculated = recalculateQuoteTotals({
+      const recalculated = loadQuoteForEditing({
         ...dataToLoad,
         quote_id: record.quote_number || dataToLoad.quote_id || `Q-${record.id}`,
         client_name: record.client_name || dataToLoad.client_name || '',
@@ -1301,6 +1347,7 @@ function MainAppContent() {
                     quoteData={quoteData}
                     updateQuoteData={updateQuoteData}
                     saveBeforeApproval={saveBeforeApproval}
+                    onWorkflowUpdate={applyQuoteWorkflow}
                     onSaveQuote={handleSaveQuote}
                     onPrevStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     saving={saving}
