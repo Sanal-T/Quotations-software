@@ -340,6 +340,7 @@ function MainAppContent() {
             res.data.approved_by !== quoteData.approved_by ||
             res.data.revision_option_id !== quoteData.revision_option_id ||
             res.data.status !== quoteData.status ||
+            Boolean(res.data.saved_to_vault) !== Boolean(quoteData.saved_to_vault) ||
             Boolean(res.data.is_locked) !== Boolean(quoteData.is_locked)
           ) {
             applyQuoteWorkflow(res.data);
@@ -357,7 +358,7 @@ function MainAppContent() {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [quoteData?.quote_id, quoteData?.row_revision, quoteData?.approval_status, quoteData?.approved_by, quoteData?.revision_option_id, quoteData?.status, quoteData?.is_locked, location.pathname]);
+  }, [quoteData?.quote_id, quoteData?.row_revision, quoteData?.approval_status, quoteData?.approved_by, quoteData?.revision_option_id, quoteData?.status, quoteData?.saved_to_vault, quoteData?.is_locked, location.pathname]);
 
   // Keep active quote ID in URL query parameter when in estimate workflow
   useEffect(() => {

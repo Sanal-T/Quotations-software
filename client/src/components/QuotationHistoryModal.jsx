@@ -92,6 +92,13 @@ export default function QuotationHistoryModal({
           label: 'Status Change',
           color: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
         };
+      case 'SAVED':
+      case 'UNFILED':
+        return {
+          icon: History,
+          label: type === 'SAVED' ? 'Saved to Vault' : 'Removed from Saved Quotes',
+          color: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30'
+        };
       case 'EDITED':
       default:
         return {

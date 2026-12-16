@@ -1,9 +1,9 @@
 import { useQuoteList } from '../utils/useQuoteList';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   FolderArchive,
   Search,
-  Trash2,
+  FolderMinus,
   Edit3,
   Copy,
   Plus,
@@ -50,45 +50,47 @@ export default function SavedQuotesPage({
   const { quotes: savedQuotes, setQuotes: setSavedQuotes, loading, refresh: fetchSavedQuotes } = useQuoteList('saved-quotes');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
-  const [deleteSuccessMsg, setDeleteSuccessMsg] = useState('');
+  const [membershipMessage, setMembershipMessage] = useState('');
   const [undoPast, setUndoPast] = useState([]);
   const [undoFuture, setUndoFuture] = useState([]);
+  const membershipPending = useRef(false);
 
-  const handleUndoDelete = async () => {
-    if (undoPast.length === 0) return;
-    const action = undoPast[undoPast.length - 1];
+  const updateMembership = async (quote, saved) => {
+    if (membershipPending.current) return false;
+    membershipPending.current = true;
     try {
-      await axios.post('/api/quotes/restore', { quote: action.quote });
-      setUndoPast(prev => prev.slice(0, -1));
-      setUndoFuture(prev => [action, ...prev]);
-      await fetchSavedQuotes(true);
-      setDeleteSuccessMsg(`Quotation "${action.quote.quote_id || action.quote.id}" restored.`);
-      setTimeout(() => setDeleteSuccessMsg(''), 4000);
+      const { data } = await axios.patch(`/api/saved-quotes/${quote.id}/vault`, { saved_to_vault: saved });
+      if (data?.saved_to_vault !== saved) throw new Error('Could not verify Saved Quotes membership.');
+      if (!saved) setSavedQuotes(prev => prev.filter(item => item.id !== quote.id));
+      await fetchSavedQuotes();
+      setMembershipMessage(saved ? 'Quotation restored to Saved Quotes.' : 'Removed from Saved Quotes. The quotation is still on the dashboard.');
+      setTimeout(() => setMembershipMessage(''), 4000);
+      return true;
     } catch (err) {
-      console.error('Undo delete saved quote error:', err);
       await alert({
-        title: 'Error Restoring Quotation',
-        message: 'Failed to restore the deleted quotation.',
+        title: 'Could not update Saved Quotes',
+        message: err.response?.data?.error || err.message,
         type: 'danger'
       });
+      return false;
+    } finally {
+      membershipPending.current = false;
     }
   };
 
-  const handleRedoDelete = async () => {
-    if (undoFuture.length === 0) return;
-    const action = undoFuture[0];
-    try {
-      await axios.delete(`/api/saved-quotes/${action.quote.id || action.quote.quote_id}`);
+  const handleUndoRemoval = async () => {
+    const quote = undoPast.at(-1);
+    if (quote && await updateMembership(quote, true)) {
+      setUndoPast(prev => prev.slice(0, -1));
+      setUndoFuture(prev => [quote, ...prev]);
+    }
+  };
+
+  const handleRedoRemoval = async () => {
+    const quote = undoFuture[0];
+    if (quote && await updateMembership(quote, false)) {
       setUndoFuture(prev => prev.slice(1));
-      setUndoPast(prev => [...prev, action]);
-      await fetchSavedQuotes(true);
-    } catch (err) {
-      console.error('Redo delete saved quote error:', err);
-      await alert({
-        title: 'Error Deleting Quotation',
-        message: 'Failed to re-delete quotation.',
-        type: 'danger'
-      });
+      setUndoPast(prev => [...prev, quote]);
     }
   };
 
@@ -97,8 +99,8 @@ export default function SavedQuotesPage({
       onUpdateUndoState({
         canUndo: undoPast.length > 0,
         canRedo: undoFuture.length > 0,
-        undo: handleUndoDelete,
-        redo: handleRedoDelete,
+        undo: handleUndoRemoval,
+        redo: handleRedoRemoval,
         undoCount: undoPast.length,
         redoCount: undoFuture.length
       });
@@ -166,34 +168,18 @@ export default function SavedQuotesPage({
     }
   };
 
-  // Handle Delete Quote
-  const handleDelete = async (id, quoteNo) => {
+  const handleRemoveFromSaved = async (quote) => {
+    const quoteNo = quote.quote_number || quote.quote_id || quote.id;
     const isConfirmed = await confirm({
-      title: `Delete Quotation "${quoteNo}"?`,
-      message: 'Are you sure you want to delete this quotation? This action cannot be undone.',
-      confirmText: 'Yes, Delete',
+      title: `Remove quotation "${quoteNo}" from Saved Quotes?`,
+      message: 'The quotation will still be available on the dashboard.',
+      confirmText: 'Remove from Saved Quotes',
       cancelText: 'Cancel',
-      type: 'danger',
-      icon: 'trash'
+      type: 'primary'
     });
-    if (!isConfirmed) return;
-
-    try {
-      const res = await axios.delete(`/api/saved-quotes/${id}`);
-      if (res.data?.deletedQuote) {
-        setUndoPast(prev => [...prev, { type: 'delete', quote: res.data.deletedQuote }]);
-        setUndoFuture([]);
-      }
-      setSavedQuotes(prev => prev.filter(q => q.id !== id));
-      setDeleteSuccessMsg(`Quotation "${quoteNo}" removed from vault.`);
-      setTimeout(() => setDeleteSuccessMsg(''), 4000);
-    } catch (err) {
-      console.error('Failed to delete quotation:', err);
-      await alert({
-        title: 'Error Deleting Record',
-        message: 'Failed to delete quotation record from database.',
-        type: 'danger'
-      });
+    if (isConfirmed && await updateMembership(quote, false)) {
+      setUndoPast(prev => [...prev, quote]);
+      setUndoFuture([]);
     }
   };
 
@@ -240,9 +226,9 @@ export default function SavedQuotesPage({
         </div>
 
         {/* Success Alert */}
-        {deleteSuccessMsg && (
+        {membershipMessage && (
           <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-semibold animate-fadeIn">
-            {deleteSuccessMsg}
+            {membershipMessage}
           </div>
         )}
 
@@ -493,16 +479,11 @@ export default function SavedQuotesPage({
                   </button>
 
                   <button
-                    disabled={Boolean(q.is_locked)}
-                    onClick={() => !q.is_locked && handleDelete(q.id, q.quote_number || `#Q-${q.id}`)}
-                    className={`p-2 rounded-xl transition ${
-                      q.is_locked
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-300 dark:text-slate-600 cursor-not-allowed'
-                        : 'bg-slate-100 dark:bg-slate-700 hover:bg-rose-500/20 text-slate-400 hover:text-rose-500'
-                    }`}
-                    title={q.is_locked ? "Cannot delete locked quotation. Unlock it first." : "Delete Quote Record"}
+                    onClick={() => handleRemoveFromSaved(q)}
+                    className="flex items-center gap-1.5 rounded-xl bg-slate-100 p-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <FolderMinus className="w-3.5 h-3.5" />
+                    Remove from Saved Quotes
                   </button>
                 </div>
               </div>
