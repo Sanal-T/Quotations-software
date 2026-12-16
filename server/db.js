@@ -123,6 +123,29 @@ function normalizeArgs(...rawArgs) {
 // Serialized FIFO queue + dedicated transaction client so BEGIN/COMMIT/ROLLBACK and db.serialize() behave identically to sqlite3
 let execQueue = Promise.resolve();
 const transactionScope = new AsyncLocalStorage();
+const quoteActor = new AsyncLocalStorage();
+
+// Keep attribution local to this write, even when staff share a pooled connection.
+async function executeWrite(executor, sql, args) {
+  const actor = quoteActor.getStore();
+  if (!actor || !/^(INSERT INTO|UPDATE|DELETE FROM)\s+quotations\b/i.test(sql.trim())) {
+    return executor.query(sql, args);
+  }
+  const ownTransaction = executor === pool;
+  const client = ownTransaction ? await pool.connect() : executor;
+  try {
+    if (ownTransaction) await client.query('BEGIN');
+    await client.query("SELECT set_config('app.quote_actor', $1, true)", [JSON.stringify(actor)]);
+    const result = await client.query(sql, args);
+    if (ownTransaction) await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    if (ownTransaction) await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    if (ownTransaction) client.release();
+  }
+}
 
 function enqueue(fn) {
   const runPromise = execQueue.then(fn);
@@ -181,11 +204,12 @@ async function runOnExecutor(sql, args) {
   }
 
   const executor = scope?.client || pool;
-  return executor.query(sql, args);
+  return executeWrite(executor, sql, args);
 }
 
 const db = {
   pool,
+  quoteActor,
 
   serialize(fn) {
     if (typeof fn === 'function') transactionScope.run({ client: null }, fn);
@@ -228,7 +252,7 @@ const db = {
           const executor = txClient || pool;
           try {
             if (txClient) await txClient.query('SAVEPOINT sp_returning_id');
-            const res = await executor.query(`${pgSql.replace(/;?\s*$/, '')} RETURNING id`, args);
+            const res = await executeWrite(executor, `${pgSql.replace(/;?\s*$/, '')} RETURNING id`, args);
             if (txClient) await txClient.query('RELEASE SAVEPOINT sp_returning_id');
             return { lastID: res.rows[0]?.id ?? null, changes: res.rowCount ?? 0 };
           } catch (err) {
@@ -239,7 +263,7 @@ const db = {
             }
             // If table has no 'id' column, retry without RETURNING id
             if (err && err.code === '42703') {
-              const res = await executor.query(pgSql, args);
+              const res = await executeWrite(executor, pgSql, args);
               return { lastID: null, changes: res.rowCount ?? 0 };
             }
             throw err;

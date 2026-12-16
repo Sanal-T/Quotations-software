@@ -102,22 +102,22 @@ function normalizePowerSupplyName(name = '', rate = 0) {
     return 'Osram Power Supply 60W 5 Year Warranty';
   } else {
     // Impex power supplies
-    if (numRate === 467) return 'Impex Power Supply 100W 2 Year Warranty';
-    if (numRate === 550) return 'Impex Power Supply 150W 2 Year Warranty';
-    if (numRate === 555) return 'Impex Power Supply 200W 2 Year Warranty';
-    if (numRate === 720) return 'Impex Power Supply 300W 2 Year Warranty';
-    if (numRate === 765) return 'Impex Power Supply 400W 2 Year Warranty';
-    if (numRate === 1105) return 'Impex Power Supply 500W 2 Year Warranty';
-    if (numRate === 1230) return 'Impex Power Supply 600W 2 Year Warranty';
+    if (numRate === 467) return 'LED Power Supply 100W 2 Year Warranty';
+    if (numRate === 550) return 'LED Power Supply 150W 2 Year Warranty';
+    if (numRate === 555) return 'LED Power Supply 200W 2 Year Warranty';
+    if (numRate === 720) return 'LED Power Supply 300W 2 Year Warranty';
+    if (numRate === 765) return 'LED Power Supply 400W 2 Year Warranty';
+    if (numRate === 1105) return 'LED Power Supply 500W 2 Year Warranty';
+    if (numRate === 1230) return 'LED Power Supply 600W 2 Year Warranty';
     if (numRate === 1620) {
-      if (n.includes('800')) return 'Impex Power Supply 800W 2 Year Warranty';
-      return 'Impex Power Supply 700W 2 Year Warranty';
+      if (n.includes('800')) return 'LED Power Supply 800W 2 Year Warranty';
+      return 'LED Power Supply 700W 2 Year Warranty';
     }
 
     const wattMatch = n.match(/(\d+)\s*w/i);
     const wattage = wattMatch ? wattMatch[1] : null;
-    if (wattage) return `Impex Power Supply ${wattage}W 2 Year Warranty`;
-    return 'Impex Power Supply 2 Year Warranty';
+    if (wattage) return `LED Power Supply ${wattage}W 2 Year Warranty`;
+    return 'LED Power Supply 2 Year Warranty';
   }
 }
 
@@ -615,7 +615,7 @@ async function generatePresetExcelTemplate() {
     ['', 'Trim 60', 'mtr', 100, 'Material'],
     ['', '3mm Acp sheet', 'sqft', 45, 'Material'],
     ['', 'lm module', 'nos', 8, 'Material'],
-    ['', 'Impex Power Supply 100W 2 Year Warranty', 'nos', 467, 'Material / Power Supply'],
+    ['', 'LED Power Supply 100W 2 Year Warranty', 'nos', 467, 'Material / Power Supply'],
     ['', 'Osram Power Supply 60W 5 Year Warranty', 'nos', 1960, 'Material / Power Supply (Osram 60W)'],
     ['', 'Osram Power Supply 150W 5 Year Warranty', 'nos', 2970, 'Material / Power Supply (Osram 150W)'],
     ['', 'Osram Power Supply 400W 5 Year Warranty', 'nos', 4920, 'Material / Power Supply (Osram 400W)'],
@@ -654,7 +654,7 @@ async function generatePresetExcelTemplate() {
     ['', 'Trim 80', 'mtr', 120, 'Material'],
     ['', '3mm Acp sheet', 'sqft', 45, 'Material'],
     ['', 'lt module', 'nos', 10, 'Material'],
-    ['', 'Impex Power Supply 150W 2 Year Warranty', 'nos', 550, 'Material / Power Supply'],
+    ['', 'LED Power Supply 150W 2 Year Warranty', 'nos', 550, 'Material / Power Supply'],
     ['', 'acrylic gum', 'nos', 18, 'Material'],
     ['', 'silicon', 'nos', 15, 'Material'],
     ['', 'cnc cutting charges', 'sqft', 15, 'Machine (3mm thickness)'],
@@ -683,7 +683,7 @@ async function generatePresetExcelTemplate() {
   const sampleTabularRows = [
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', '3mm Acrylic Sheet (Cast)', 'Sq.Ft', 180],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', 'LED Strip White 14000 K - 9W', 'Mtr', 55],
-    [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', 'Impex Power Supply 100W 2 Year Warranty', 'Nos', 467],
+    [1, '3D Acrylic Letters', 'Signage (BS)', 'Material', 'LED Power Supply 100W 2 Year Warranty', 'Nos', 467],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Labour', 'CNC Cutting Charge', 'Sq.Ft', 15],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Labour', 'Labour Charge Below 12"', 'Job', 250],
     [1, '3D Acrylic Letters', 'Signage (BS)', 'Labour', 'Erection Labour', 'LS', 500],

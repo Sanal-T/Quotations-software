@@ -366,9 +366,9 @@ export default function MaterialsPage({ onUpdateUndoState }) {
     } else if (templateType === 'power_supplies') {
       name = 'Power Supplies';
       sampleOptions = [
-        { group: '2 Year Warranty Impex', name: 'Impex Power Supply 100W', specs: '100W 12V 8.3A', unit: 'nos', qty: 1, rate: 467 },
-        { group: '2 Year Warranty Impex', name: 'Impex Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 550 },
-        { group: '2 Year Warranty Impex', name: 'Impex Power Supply 200W', specs: '200W 12V 16.6A', unit: 'nos', qty: 1, rate: 555 },
+        { group: '2 Year Warranty Impex', name: 'LED Power Supply 100W', specs: '100W 12V 8.3A', unit: 'nos', qty: 1, rate: 467 },
+        { group: '2 Year Warranty Impex', name: 'LED Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 550 },
+        { group: '2 Year Warranty Impex', name: 'LED Power Supply 200W', specs: '200W 12V 16.6A', unit: 'nos', qty: 1, rate: 555 },
         { group: '5 Year Warranty Osram', name: 'Osram Power Supply 60W', specs: '60W 12V 5A', unit: 'nos', qty: 1, rate: 1960 },
         { group: '5 Year Warranty Osram', name: 'Osram Power Supply 150W', specs: '150W 12V 12.5A', unit: 'nos', qty: 1, rate: 2970 }
       ];

@@ -7,6 +7,101 @@ const exportRoutes = require('../routes/export');
 const quoteRoutes = require('../routes/quotes');
 const db = require('../db');
 
+test('revision requests limit saves to the selected option until approval', async t => {
+  const options = ['first', 'second'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
+  let row = {
+    id: 1, quote_id: 'Scoped', row_revision: '1', approval_status: 'approved',
+    client_name: 'Original client', options: JSON.stringify(options)
+  };
+  const route = path => quoteRoutes.stack.find(layer => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
+  const response = () => ({
+    code: 200,
+    status(code) { this.code = code; return this; },
+    json(data) { this.data = data; }
+  });
+  const approver = { name: 'Reviewer', department: 'Admin' };
+  const designer = { name: 'Designer', department: 'Designers' };
+  const estimator = { name: 'Estimator', department: 'Cost Managers' };
+  t.mock.method(db.pool, 'query', async () => ({ rows: [row] }));
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    if (sql.startsWith('SELECT')) return callback(null, row);
+    if (sql.includes("approval_status = 'rejected'")) {
+      assert.deepEqual(args, ['second', 'Change cost', 'Scoped', '1']);
+      row = { ...row, revision_option_id: args[0], approval_status: 'rejected', row_revision: '2' };
+    } else {
+      assert.match(sql, /revision_option_id = NULL/);
+      row = { ...row, revision_option_id: null, approval_status: 'approved', row_revision: '4' };
+    }
+    return callback(null, row);
+  });
+  let saves = 0;
+  t.mock.method(db, 'run', (sql, args, callback) => {
+    const value = field => args[(sql.slice(0, sql.indexOf(field + ' = ?')).match(/\?/g) || []).length];
+    const updated = JSON.parse(value('options'));
+    assert.deepEqual(updated[0], options[0]);
+    assert.equal(updated[1].products[0].title, 'Revised product');
+    assert.equal(value('client_name'), 'Original client');
+    assert.equal(value('active_option_index'), 1);
+    row = { ...row, options: JSON.stringify(updated), approval_status: 'pending', row_revision: '3' };
+    saves++;
+    callback.call({ row, changes: 1 }, null);
+  });
+
+  const requestRevision = async (body, staff = approver) => {
+    const res = response();
+    await route('/:id/reject')({ params: { id: 'Scoped' }, staff, body }, res);
+    return res;
+  };
+  const save = async (payload, staff = estimator) => {
+    const res = response();
+    await route('/')({
+      staff,
+      body: {
+        quote_id: 'Scoped', row_revision: row.row_revision,
+        options: structuredClone(options), products: [{ id: 'product-second', title: 'Revised product' }],
+        activeOptionIndex: 1, client_name: 'Changed client', ...payload
+      }
+    }, res);
+    return res;
+  };
+  const approve = async () => {
+    const res = response();
+    await route('/:id/approve')({ params: { id: 'Scoped' }, staff: approver, body: { row_revision: row.row_revision } }, res);
+    return res;
+  };
+
+  assert.equal((await save({ is_estimator_forward: true })).code, 409);
+  assert.equal((await requestRevision({ row_revision: '1' })).code, 400);
+  assert.equal((await requestRevision({ row_revision: '1', option_id: 'missing' })).code, 400);
+  assert.equal((await requestRevision({ row_revision: '0', option_id: 'second' })).code, 409);
+  assert.equal((await requestRevision({ row_revision: '1', option_id: 'second' }, designer)).code, 403);
+  assert.equal((await requestRevision({ row_revision: '1', option_id: 'second', notes: 'Change cost' })).data.revision_option_id, 'second');
+  assert.equal((await approve()).code, 409);
+  assert.equal((await save({ activeOptionIndex: 0 })).code, 403);
+  assert.equal((await save({ activeOptionIndex: 0 }, designer)).code, 403);
+  assert.equal((await save({ options: [options[1], options[0]] })).code, 403);
+  const mixed = structuredClone(options);
+  mixed[0].title = 'Unauthorized change';
+  assert.equal((await save({ options: mixed, is_estimator_forward: true })).data.revision_option_id, 'second');
+  assert.equal((await save({ activeOptionIndex: 0 })).code, 403);
+  assert.equal((await approve()).data.revision_option_id, null);
+  assert.equal((await save({})).code, 409);
+  assert.equal(saves, 1);
+});
+
+test('version comparison follows products by id and identifies changed labour', () => {
+  const { compare } = require('../services/quoteVersions');
+  const product = qty => ({ id: 'p', title: 'Panel', expenses: {
+    production_labour: { qty, rate: 200, amount: qty * 200 }
+  } });
+  const other = { id: 'q', title: 'Panel', expenses: {} };
+  const snapshot = products => ({ options: JSON.stringify([{ id: 'a', products }]) });
+  const changes = compare(snapshot([product(1), other]), snapshot([other, product(2)]));
+  assert.deepEqual(changes.map(c => [c.before, c.after]), [[1, 2], [200, 400]]);
+  assert.match(changes[0].field, /products 2 Panel › expenses › production labour › qty/);
+});
+
 async function generateDocument(format, data) {
   const route = exportRoutes.stack.find(layer => layer.route?.path === '/' + format);
   const handler = route.route.stack.at(-1).handle;
