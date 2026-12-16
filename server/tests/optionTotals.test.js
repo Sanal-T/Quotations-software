@@ -7,6 +7,35 @@ const exportRoutes = require('../routes/export');
 const quoteRoutes = require('../routes/quotes');
 const db = require('../db');
 
+test('removing a saved quotation changes only its vault membership', async t => {
+  const patch = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/vault').route.stack[0].handle;
+  const remove = quoteRoutes.stack.find(layer => layer.route?.path === '/:id' && layer.route.methods.delete).route.stack[0].handle;
+  const row = { id: 7, quote_id: 'Fixture', saved_to_vault: 1, approval_status: 'approved', is_locked: 1 };
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    if (sql.startsWith('SELECT')) return callback(null, row);
+    assert.match(sql, /^UPDATE quotations SET saved_to_vault = \?\s+WHERE id::text = \? AND COALESCE\(saved_to_vault, 0\) <> \?/);
+    assert.equal(args[1], '7');
+    if (row.saved_to_vault === args[0]) return callback(null, undefined);
+    row.saved_to_vault = args[0];
+    callback(null, row);
+  });
+  t.mock.method(db, 'run', () => assert.fail('Removing from Saved Quotes must never delete a row'));
+  const req = { baseUrl: '/api/saved-quotes', params: { id: '7' }, staff: { name: 'Staff' } };
+  const res = { status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+  await patch({ ...req, body: { saved_to_vault: false } }, res);
+  assert.equal(res.data.saved_to_vault, false);
+  assert.equal(row.approval_status, 'approved');
+  assert.equal(row.is_locked, 1);
+  await patch({ ...req, body: { saved_to_vault: false } }, res);
+  assert.equal(res.data.saved_to_vault, false);
+  await patch({ ...req, body: { saved_to_vault: true } }, res);
+  assert.equal(res.data.saved_to_vault, true);
+  await remove(req, res);
+  assert.equal(res.code, 405);
+  assert.equal(row.saved_to_vault, 1);
+});
+
 test('revision requests limit saves to the selected option until approval', async t => {
   const options = ['first', 'second'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
   let row = {

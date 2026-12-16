@@ -1413,8 +1413,47 @@ router.get('/:id/history', (req, res) => {
   );
 });
 
-// DELETE /api/quotes/:id or /api/saved-quotes/:id - Delete quotation
+// Filing is independent of quote content, approval, and edit locks.
+router.patch('/:id/vault', (req, res) => {
+  const { saved_to_vault } = req.body;
+  if (typeof saved_to_vault !== 'boolean') {
+    return res.status(400).json({ error: 'Specify whether the quotation belongs in Saved Quotes.' });
+  }
+  const id = req.params.id;
+  const membership = Number(saved_to_vault);
+  return db.get(
+    `UPDATE quotations SET saved_to_vault = ?
+     WHERE id::text = ? AND COALESCE(saved_to_vault, 0) <> ?
+     RETURNING id, quote_id, saved_to_vault, xmin::text AS row_revision`,
+    [membership, id, membership],
+    (error, row) => {
+      if (error) return res.status(500).json({ error: 'Unable to update Saved Quotes.' });
+      if (row) {
+        logQuotationActivity(row.quote_id, req.staff, saved_to_vault ? 'SAVED' : 'UNFILED',
+          saved_to_vault ? 'Added quotation to Saved Quotes.' : 'Removed quotation from Saved Quotes.');
+        return res.json({ ...row, saved_to_vault });
+      }
+      return db.get(
+        'SELECT id, quote_id, saved_to_vault, xmin::text AS row_revision FROM quotations WHERE id::text = ?',
+        [id],
+        (lookupError, existing) => {
+          if (lookupError) return res.status(500).json({ error: 'Unable to verify Saved Quotes membership.' });
+          if (!existing) return res.status(404).json({ error: 'Quotation not found.' });
+          if (Boolean(existing.saved_to_vault) !== saved_to_vault) {
+            return res.status(409).json({ error: 'Saved Quotes changed. Please try again.' });
+          }
+          return res.json({ ...existing, saved_to_vault });
+        }
+      );
+    }
+  );
+});
+
+// DELETE /api/quotes/:id - Delete quotation
 router.delete('/:id', (req, res) => {
+  if (req.baseUrl === '/api/saved-quotes') {
+    return res.status(405).json({ error: 'Refresh Saved Quotes and use Remove from Saved Quotes.' });
+  }
   const { id } = req.params;
 
   db.get("SELECT *, xmin::text AS row_revision FROM quotations WHERE id::text = ? OR quote_id = ? ORDER BY (id::text = ?) DESC LIMIT 1", [id, id, id], (chkErr, row) => {
