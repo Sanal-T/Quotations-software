@@ -312,7 +312,9 @@ function formatFullQuotationRow(row, categoryRefNo = null) {
       option_key: opt.option_key || `Option ${oIdx + 1}`,
       title: opt.title || `Option ${oIdx + 1}`,
       ms_rate_mode: opt.ms_rate_mode || row.ms_rate_mode || 'separate',
-      products: Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : (oIdx === 0 ? products : []),
+      products: Array.isArray(opt.products) && opt.products.length > 0
+        ? opt.products
+        : (oIdx === active_option_index ? products : []),
       activeProductIndex: typeof opt.activeProductIndex === 'number' ? opt.activeProductIndex : 0,
       rounded_total: parseFloat(opt.rounded_total) || 0,
       grand_total: parseFloat(opt.grand_total) || 0

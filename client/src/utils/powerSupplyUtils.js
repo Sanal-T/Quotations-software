@@ -140,7 +140,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '100W',
-    name: 'Impex Power Supply 100W 2 Year Warranty',
+    name: 'LED Power Supply 100W 2 Year Warranty',
     shortLabel: '100W',
     rate: 467,
     unit: 'nos'
@@ -152,7 +152,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '150W',
-    name: 'Impex Power Supply 150W 2 Year Warranty',
+    name: 'LED Power Supply 150W 2 Year Warranty',
     shortLabel: '150W',
     rate: 550,
     unit: 'nos'
@@ -164,7 +164,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '200W',
-    name: 'Impex Power Supply 200W 2 Year Warranty',
+    name: 'LED Power Supply 200W 2 Year Warranty',
     shortLabel: '200W',
     rate: 555,
     unit: 'nos'
@@ -176,7 +176,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '300W',
-    name: 'Impex Power Supply 300W 2 Year Warranty',
+    name: 'LED Power Supply 300W 2 Year Warranty',
     shortLabel: '300W',
     rate: 720,
     unit: 'nos'
@@ -188,7 +188,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '400W',
-    name: 'Impex Power Supply 400W 2 Year Warranty',
+    name: 'LED Power Supply 400W 2 Year Warranty',
     shortLabel: '400W',
     rate: 765,
     unit: 'nos'
@@ -200,7 +200,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '500W',
-    name: 'Impex Power Supply 500W 2 Year Warranty',
+    name: 'LED Power Supply 500W 2 Year Warranty',
     shortLabel: '500W',
     rate: 1105,
     unit: 'nos'
@@ -212,7 +212,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '600W',
-    name: 'Impex Power Supply 600W 2 Year Warranty',
+    name: 'LED Power Supply 600W 2 Year Warranty',
     shortLabel: '600W',
     rate: 1230,
     unit: 'nos'
@@ -224,7 +224,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '700W',
-    name: 'Impex Power Supply 700W 2 Year Warranty',
+    name: 'LED Power Supply 700W 2 Year Warranty',
     shortLabel: '700W',
     rate: 1620,
     unit: 'nos'
@@ -236,7 +236,7 @@ export const POWER_SUPPLY_OPTIONS = [
     subdivisionIndex: 1,
     warranty: '2 Year Warranty',
     wattage: '800W',
-    name: 'Impex Power Supply 800W 2 Year Warranty',
+    name: 'LED Power Supply 800W 2 Year Warranty',
     shortLabel: '800W',
     rate: 1620,
     unit: 'nos'
@@ -314,8 +314,12 @@ export function matchPowerSupply(name, desc, rate) {
   }
 
   // 2. Exact match by full name or ID
+  const normalizedName = (name || '').toLowerCase().trim()
+    .replace(/^impex power supply\b/, 'led power supply');
   const exact = POWER_SUPPLY_OPTIONS.find(
-    p => p.name.toLowerCase() === (name || '').toLowerCase().trim() || p.id === name
+    p => p.name.toLowerCase() === normalizedName || p.id === name
+  ) || IMPEX_POWER_SUPPLIES.find(
+    p => p.name.toLowerCase() === `${normalizedName} 2 year warranty`
   );
   if (exact) {
     if (numRate > 0 && exact.rate !== numRate) {

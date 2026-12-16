@@ -36,6 +36,8 @@ export default function OptionTabs({
   const activeIndex = typeof quoteData.activeOptionIndex === 'number'
     ? Math.min(Math.max(0, quoteData.activeOptionIndex), baseOptions.length - 1)
     : 0;
+  const revisionIndex = baseOptions.findIndex(option => String(option.id) === quoteData.revision_option_id);
+  const canManageOptions = !readOnly && !quoteData.revision_option_id;
 
   // Ensure all options display accurate live prices and counts
   const rawOptions = baseOptions.map((opt, idx) => {
@@ -120,13 +122,14 @@ export default function OptionTabs({
 
   const handleSaveRename = (idx, e) => {
     if (e) e.stopPropagation();
-    if (!editTitle.trim()) {
-      setEditingIndex(null);
-      return;
+    const title = editTitle.trim();
+    if (title) {
+      if (quoteData.revision_option_id) {
+        if (!readOnly && idx === activeIndex && idx === revisionIndex) updateQuoteData({ optionTitle: title });
+      } else {
+        updateQuoteData({ options: rawOptions.map((option, index) => index === idx ? { ...option, title } : option) });
+      }
     }
-    const updated = [...rawOptions];
-    updated[idx] = { ...updated[idx], title: editTitle.trim() };
-    updateQuoteData({ options: updated });
     setEditingIndex(null);
   };
 
@@ -333,7 +336,7 @@ export default function OptionTabs({
             </button>
           )}
 
-          {!readOnly && (
+          {canManageOptions && (
             <button
               type="button"
               onClick={handleOpenAddModal}
@@ -347,6 +350,15 @@ export default function OptionTabs({
         </div>
       </div>
 
+      {revisionIndex >= 0 && (
+        <p role="status" className="mb-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+          Revision requested for Option {revisionIndex + 1}. Other options are read-only.
+          {quoteData.approval_status === 'rejected' && quoteData.approval_notes && (
+            <span className="block mt-1 font-normal">{quoteData.approval_notes}</span>
+          )}
+        </p>
+      )}
+
       {/* Option Tabs Scroll Container */}
       <div
         ref={tabsContainerRef}
@@ -354,7 +366,8 @@ export default function OptionTabs({
       >
         {rawOptions.map((opt, idx) => {
           const isActive = idx === activeIndex && !isComparisonActive;
-          const isEditing = editingIndex === idx;
+          const canRename = canManageOptions || (!readOnly && isActive && idx === revisionIndex);
+          const isEditing = canRename && editingIndex === idx;
           const optTotal = parseFloat(opt.rounded_total) || 0;
           const prodCount = Array.isArray(opt.products) ? opt.products.length : 1;
 
@@ -409,13 +422,13 @@ export default function OptionTabs({
                 <div className="flex flex-col">
                   <div className="flex items-center gap-1.5">
                     <span
-                      onDoubleClick={e => !readOnly && handleStartRename(idx, opt.title, e)}
+                      onDoubleClick={e => canRename && handleStartRename(idx, opt.title, e)}
                       className="font-bold tracking-tight text-xs max-w-[170px] truncate text-slate-900 dark:text-white"
                       title={opt.title || `Option ${idx + 1}`}
                     >
                       {opt.title || `Option ${idx + 1}`}
                     </span>
-                    {!readOnly && (
+                    {canRename && (
                       <button
                         type="button"
                         onClick={e => handleStartRename(idx, opt.title, e)}
@@ -427,6 +440,11 @@ export default function OptionTabs({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 text-[10px] mt-0.5">
+                    {revisionIndex >= 0 && (
+                      <span className="font-semibold text-amber-700 dark:text-amber-300">
+                        {idx === revisionIndex ? 'Revision' : 'Read-only'}
+                      </span>
+                    )}
                     <span className={isActive ? 'text-slate-700 dark:text-slate-300 font-medium' : 'text-slate-500 dark:text-slate-400 font-medium'}>
                       {prodCount} {prodCount === 1 ? 'Product' : 'Products'}
                     </span>
@@ -439,7 +457,7 @@ export default function OptionTabs({
               )}
 
               {/* Action Buttons: Duplicate & Delete */}
-              {!readOnly && !isEditing && (
+              {canManageOptions && !isEditing && (
                 <div className={`flex items-center gap-1 pl-1 ml-1 border-l opacity-60 group-hover:opacity-100 transition-opacity ${
                   isActive ? 'border-amber-500/30 dark:border-amber-400/30' : 'border-slate-200 dark:border-white/[0.08]'
                 }`}>
@@ -473,7 +491,7 @@ export default function OptionTabs({
       </div>
 
       {/* MODAL: ADD OPTION WITH SPEC COPYING (PORTALED TO BODY TO PREVENT PARENT OVERFLOW TRAPPING) */}
-      {isAddModalOpen && typeof document !== 'undefined' && createPortal(
+      {canManageOptions && isAddModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={(e) => {
@@ -639,7 +657,7 @@ export default function OptionTabs({
       )}
 
       {/* CONFIRM DELETE MODAL (PORTALED TO BODY) */}
-      {deleteCandidateIndex !== null && typeof document !== 'undefined' && createPortal(
+      {canManageOptions && deleteCandidateIndex !== null && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={(e) => {

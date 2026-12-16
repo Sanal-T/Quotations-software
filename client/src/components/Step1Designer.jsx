@@ -43,6 +43,7 @@ import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, get
 import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
+import { isRevisionOptionReadOnly } from '../utils/optionRevision';
 import { getFrameItemWeight, enrichSpecificationWithMaterials } from '../utils/productUtils';
 import axios from 'axios';
 import { useDialog } from '../context/DialogContext';
@@ -1415,14 +1416,43 @@ export default function Step1Designer({
 
   const locked = Boolean(isLocked || quoteData?.is_locked);
   const canUnlock = canUnlockQuote(currentUser, quoteData);
+  const readOnly = locked || quoteData.approval_status === 'approved' || isRevisionOptionReadOnly(quoteData);
 
   return (
     <div
       ref={containerRef}
       data-enter-container="true"
-      onKeyDown={(e) => !locked && handleEnterKeyNavigation(e, containerRef.current, handleTableLastField)}
+      onKeyDown={(e) => !readOnly && handleEnterKeyNavigation(e, containerRef.current, handleTableLastField)}
       className="space-y-8 animate-fadeIn w-full"
     >
+      <div data-no-enter-nav="true">
+        <OptionTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          readOnly={readOnly}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
+        />
+        <ProductTabs
+          quoteData={quoteData}
+          updateQuoteData={updateQuoteData}
+          showAmounts={false}
+          readOnly={readOnly}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          undo={undo}
+          redo={redo}
+          undoCount={undoCount}
+          redoCount={redoCount}
+          onOpenUndoHistory={onOpenUndoHistory}
+        />
+      </div>
+
       {/* LOCKED STATUS BANNER */}
       {locked && (
         <div className="bg-amber-500/10 dark:bg-amber-950/40 border-2 border-amber-500/60 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate-fadeIn">
@@ -1466,7 +1496,7 @@ export default function Step1Designer({
       )}
 
       {/* STEP 1 MAIN CONTENT WRAPPER */}
-      <div className={`space-y-8 ${locked ? 'pointer-events-none opacity-80 select-none' : ''}`}>
+      <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
         {/* 1. PROJECT METADATA CARD */}
         <div className="card-elevated p-5 sm:p-6 transition-colors">
         <div className="flex items-center justify-between gap-3 mb-5 pb-3.5 border-b border-slate-200/80 dark:border-slate-800">
@@ -1503,6 +1533,8 @@ export default function Step1Designer({
             <input
               type="text"
               value={quoteData.quote_id || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('quote_id', e.target.value)}
               placeholder="e.g. 201"
               className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-amber-700 dark:text-amber-400 font-mono text-xs font-bold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
@@ -1516,6 +1548,8 @@ export default function Step1Designer({
             <input
               type="text"
               value={quoteData.client_name || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('client_name', e.target.value)}
               placeholder="e.g. Signature Foam"
               className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-bold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
@@ -1529,6 +1563,8 @@ export default function Step1Designer({
             <input
               type="text"
               value={quoteData.contact_number || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('contact_number', e.target.value)}
               placeholder="e.g. +91 98470 12345"
               className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-mono font-bold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
@@ -1542,6 +1578,8 @@ export default function Step1Designer({
             <input
               type="text"
               value={quoteData.place || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('place', e.target.value)}
               placeholder="e.g. Kalayanthani"
               className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
@@ -1555,6 +1593,8 @@ export default function Step1Designer({
             <input
               type="date"
               value={quoteData.quote_date || ''}
+              disabled={Boolean(quoteData.revision_option_id)}
+
               onChange={(e) => handleMetaChange('quote_date', e.target.value)}
               className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white text-xs font-semibold focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 outline-none transition"
             />
@@ -1562,34 +1602,6 @@ export default function Step1Designer({
         </div>
       </div>
 
-      {/* MULTI-QUOTATION OPTIONS & PRODUCTS NAVIGATION */}
-      <div className="space-y-3" data-no-enter-nav="true">
-        <OptionTabs
-          quoteData={quoteData}
-          updateQuoteData={updateQuoteData}
-          readOnly={false}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          undo={undo}
-          redo={redo}
-          undoCount={undoCount}
-          redoCount={redoCount}
-          onOpenUndoHistory={onOpenUndoHistory}
-        />
-        <ProductTabs
-          quoteData={quoteData}
-          updateQuoteData={updateQuoteData}
-          showAmounts={false}
-          readOnly={false}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          undo={undo}
-          redo={redo}
-          undoCount={undoCount}
-          redoCount={redoCount}
-          onOpenUndoHistory={onOpenUndoHistory}
-        />
-      </div>
 
       {/* PRESET SELECTOR TOOLBAR (Above Configuring Product Section) */}
       <div data-no-enter-nav="true">
