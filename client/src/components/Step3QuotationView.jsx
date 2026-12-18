@@ -1001,7 +1001,7 @@ export default function Step3QuotationView({
         {/* Action Toolbar */}
         <div className="flex flex-wrap items-center gap-2 justify-end">
           {/* Workflow Tools */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Lock / Unlock Toggle Button */}
             {locked ? (
               canUnlock && (
@@ -1058,6 +1058,11 @@ export default function Step3QuotationView({
               {locked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : (editMode ? <Check className="w-3.5 h-3.5 text-slate-950" /> : <Edit3 className="w-3.5 h-3.5 text-amber-500" />)}
               <span>{!canEditDocument ? 'Read-only' : (editMode ? 'Done Editing' : 'Edit')}</span>
             </button>
+
+            {isApproved && (!locked || quoteData.edit_request) && (
+              <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
+                updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+            )}
 
             {/* Activity / Audit History Button */}
             {onOpenHistory && (

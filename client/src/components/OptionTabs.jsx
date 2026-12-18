@@ -9,6 +9,7 @@ export default function OptionTabs({
   quoteData = {},
   updateQuoteData,
   onWorkflowUpdate = null,
+  editRequestAction = null,
   isLocked = false,
   readOnly = false,
   showComparisonToggle = false,
@@ -351,6 +352,7 @@ export default function OptionTabs({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {editRequestAction}
           {showComparisonToggle && (
             <button
               type="button"

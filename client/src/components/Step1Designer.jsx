@@ -1431,6 +1431,10 @@ export default function Step1Designer({
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           onWorkflowUpdate={onWorkflowUpdate}
+          editRequestAction={quoteData.approval_status === 'approved' && (!locked || quoteData.edit_request) && (
+            <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
+              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+          )}
           isLocked={locked}
           readOnly={readOnly}
           canUndo={canUndo}
@@ -1498,7 +1502,7 @@ export default function Step1Designer({
         </div>
       )}
 
-      {readOnly && !locked && (
+      {readOnly && (!locked || quoteData.edit_request) && (
         <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
           updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
       )}
