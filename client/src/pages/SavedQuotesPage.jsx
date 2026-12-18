@@ -1,4 +1,5 @@
 import { useQuoteList } from '../utils/useQuoteList';
+import ReviewUnreadBadge from '../components/ReviewUnreadBadge';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   FolderArchive,
@@ -47,7 +48,7 @@ export default function SavedQuotesPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const { quotes: savedQuotes, setQuotes: setSavedQuotes, loading, refresh: fetchSavedQuotes } = useQuoteList('saved-quotes');
+  const { quotes: savedQuotes, setQuotes: setSavedQuotes, loading, refresh: fetchSavedQuotes, unreadReviewCounts } = useQuoteList('saved-quotes');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [membershipMessage, setMembershipMessage] = useState('');
@@ -324,10 +325,12 @@ export default function SavedQuotesPage({
                   <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-700/80 pb-3">
                     <div>
                       <span className="text-[10px] font-bold font-mono uppercase tracking-wider text-slate-400 block">QUOTE ID & REF</span>
-                      <div className="flex items-center gap-2 mt-0.5">
+                      <div className="flex flex-wrap items-center gap-2 mt-0.5">
                         <h3 className="font-mono font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-amber-500 transition-colors">
                           #{q.quote_number || `Q-${q.id}`}
                         </h3>
+                        <ReviewUnreadBadge count={unreadReviewCounts.get(String(q.quote_id))} quoteId={q.quote_id}
+                          onClick={() => onLoadQuote?.(q, currentUser?.department === 'Designers' ? 1 : q.approval_status === 'rejected' || currentUser?.department === 'Cost Managers' ? 2 : 3, true)} />
                         {q.category_ref_no && (
                           <span className="px-2 py-0.5 text-xs font-black font-mono bg-slate-900 text-amber-400 dark:bg-slate-950 rounded-md border border-amber-500/30">
                             {q.category_ref_no}
@@ -354,6 +357,14 @@ export default function SavedQuotesPage({
                               Pending Approval
                             </span>
                           )
+                        )}
+                        {q.edit_request && (
+                          <span className="rounded border border-amber-500/30 bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-900">
+                            Edit request pending
+                          </span>
+                        )}
+                        {q.revision_option_id && q.approval_status === 'rejected' && (
+                          <span className="rounded border border-amber-500/30 bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-900">Revision required</span>
                         )}
                         {q.is_locked ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded-md border border-amber-500/30 shadow-xs">

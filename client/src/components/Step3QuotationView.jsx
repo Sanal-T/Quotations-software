@@ -52,6 +52,7 @@ import { canUnlockQuote, canLockQuote, canApproveQuote, DESIGNATED_APPROVERS } f
 import { useDialog } from '../context/DialogContext';
 import { formatIndianDateTime } from '../utils/dateUtils';
 import { isRevisionOptionReadOnly } from '../utils/optionRevision';
+import EstimateRevisionBar from './EstimateRevisionBar';
 
 export default function Step3QuotationView({
   currentUser,
@@ -767,6 +768,10 @@ export default function Step3QuotationView({
 
   return (
     <div className="space-y-6 animate-fadeIn w-full">
+      {isApproved && (!locked || quoteData.edit_request) && (
+        <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
+          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+      )}
       {/* LOCKED STATUS BANNER */}
       {locked && (
         <div className="bg-amber-500/10 dark:bg-amber-950/40 border-2 border-amber-500/60 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm no-print animate-fadeIn">
@@ -891,6 +896,8 @@ export default function Step3QuotationView({
         <OptionTabs
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
+          onWorkflowUpdate={onWorkflowUpdate}
+          isLocked={locked}
           readOnly={locked || isApproved || optionReadOnly}
           showComparisonToggle={true}
           isComparisonActive={isComparisonActive}
@@ -1032,13 +1039,6 @@ export default function Step3QuotationView({
                   <span>Lock</span>
                 </button>
               )
-            )}
-
-            {isApproved && canApprove && !locked && (
-              <button type="button" onClick={handleOpenRevisionModal}
-                className="rounded-xl border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-                Request revision
-              </button>
             )}
 
             {/* Live Edit Mode Toggle */}

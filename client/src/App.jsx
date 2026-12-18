@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from
 import axios from 'axios';
 
 import Navbar from './components/Navbar';
+import QuotationReviewPanel from './components/QuotationReviewPanel';
 import WorkflowStepper from './components/WorkflowStepper';
 
 // Pages
@@ -1060,7 +1061,7 @@ function MainAppContent() {
     }
   };
 
-  const handleLoadQuoteFromVault = async (quoteRecord, targetStep = null) => {
+  const handleLoadQuoteFromVault = async (quoteRecord, targetStep = null, openReview = false) => {
     if (!quoteRecord) return;
     try {
       // Fetch fresh, full quotation detail from API to ensure complete data consistency across network
@@ -1093,7 +1094,7 @@ function MainAppContent() {
       setFuture([]);
       showToast(`Loaded quotation #${record.quote_number || record.id}`);
       const stepToNavigate = targetStep || (recalculated.status && (recalculated.status.includes('FO') || recalculated.status.includes('Coordinator') || recalculated.status.includes('Front Office')) ? 3 : 2);
-      navigate(`/quote/step${stepToNavigate}?id=${recalculated.quote_id}`);
+      navigate(`/quote/step${stepToNavigate}?id=${encodeURIComponent(recalculated.quote_id)}${openReview ? '&review=1' : ''}`);
     } catch (err) {
       console.error('Error in handleLoadQuoteFromVault:', err);
       window.alert(err.response?.data?.error || 'Failed to load quotation details.');
@@ -1176,6 +1177,7 @@ function MainAppContent() {
           redoCount={activeRedoCount}
           onOpenUndoHistory={() => setIsUndoHistoryOpen(true)}
           onOpenHistory={(qid) => setHistoryModalQuoteId(qid || quoteData.quote_id)}
+          onLoadQuote={handleLoadQuote}
           autosaveStatus={autosaveStatus}
         />
       )}
@@ -1229,6 +1231,9 @@ function MainAppContent() {
 
       {/* Multi-Page Router Outlet Container */}
       <main className={`flex-1 w-full ${isLoginPage ? '' : 'px-3 sm:px-6 lg:px-8 pb-16'}`}>
+        {currentUser && quoteData?.quote_id && location.pathname.startsWith('/quote/') && (
+          <QuotationReviewPanel key={quoteData.quote_id} quoteId={quoteData.quote_id} openReview={new URLSearchParams(location.search).get('review') === '1' ? location.key : null} />
+        )}
         {location.pathname.startsWith('/quote/') && autosaveStatus.conflict && (
           <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
             <span>{autosaveStatus.error || 'A newer quotation version is available.'} Review it before forwarding.</span>
@@ -1296,6 +1301,7 @@ function MainAppContent() {
                     materialsList={materialsList}
                     onRefreshMaterials={fetchMasterMaterials}
                     persistQuote={persistQuote}
+                    onWorkflowUpdate={applyQuoteWorkflow}
                     onNextStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     canUndo={past.length > 0}
                     canRedo={future.length > 0}
@@ -1329,6 +1335,7 @@ function MainAppContent() {
                     materialsList={materialsList}
                     onRefreshMaterials={fetchMasterMaterials}
                     persistQuote={persistQuote}
+                    onWorkflowUpdate={applyQuoteWorkflow}
                     onNextStep={() => navigate(`/quote/step3${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     onPrevStep={() => navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     canUndo={past.length > 0}

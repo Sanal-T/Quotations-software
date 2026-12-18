@@ -1,4 +1,5 @@
 import { useQuoteList } from '../utils/useQuoteList';
+import ReviewUnreadBadge from '../components/ReviewUnreadBadge';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -41,7 +42,7 @@ export default function DashboardPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const { quotes: allQuotes, loading, refresh: fetchQuotes } = useQuoteList('quotes');
+  const { quotes: allQuotes, loading, refresh: fetchQuotes, unreadReviewCounts } = useQuoteList('quotes');
   const [period, setPeriod] = useState('all');
   const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
   const quotes = useMemo(() => {
@@ -358,6 +359,8 @@ export default function DashboardPage({
                     <td className="p-3">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{q.quote_id}</span>
+                        <ReviewUnreadBadge count={unreadReviewCounts.get(String(q.quote_id))} quoteId={q.quote_id}
+                          onClick={() => handleOpenQuote(q.quote_id, `/quote/step${isDesigner ? 1 : q.approval_status === 'rejected' || currentUser?.department === 'Cost Managers' ? 2 : 3}?id=${encodeURIComponent(q.quote_id)}&review=1`)} />
                         {q.is_locked ? (
                           <span
                             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
@@ -394,6 +397,16 @@ export default function DashboardPage({
                             </span>
                           );
                         })()}
+                        {q.edit_request && (
+                          <button type="button" onClick={() => handleOpenQuote(q.quote_id, '/quote/step3')}
+                            className="rounded border border-amber-500/30 bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-900">
+                            Edit request pending
+                          </button>
+                        )}
+                        {q.revision_option_id && q.approval_status === 'rejected' && (
+                          <button type="button" onClick={() => handleOpenQuote(q.quote_id, `/quote/step${isDesigner ? 1 : 2}?id=${encodeURIComponent(q.quote_id)}&review=1`)}
+                            className="rounded border border-amber-500/30 bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-900">Revision required</button>
+                        )}
                         {q.status && (q.status.includes('FO') || q.status.includes('Front Office') || q.status.includes('Coordinator')) && (
                           q.approval_status === 'approved' ? (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.2 text-[8.5px] font-black uppercase bg-amber-500/15 text-amber-700 dark:text-amber-300 rounded border border-amber-500/30">

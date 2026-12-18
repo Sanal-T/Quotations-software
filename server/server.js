@@ -12,6 +12,7 @@ const quotesRoutes = require('./routes/quotes');
 const exportRoutes = require('./routes/export');
 const presetsRoutes = require('./routes/presets');
 const customDropdownsRoutes = require('./routes/customDropdowns');
+const quotationReviews = require('./routes/quotationReviews');
 
 const app = express();
 const PORT = process.env.PORT || 7500;
@@ -44,6 +45,8 @@ app.use('/api/saved-quotes', requireStaff, quotesRoutes);
 app.use('/api/export', requireStaff, exportRoutes);
 app.use('/api/presets', requireStaff, presetsRoutes);
 app.use('/api/custom-dropdowns', requireStaff, customDropdownsRoutes);
+app.use('/api/quotation-reviews', quotationReviews.router);
+app.use('/api/avora-review', quotationReviews.bridge);
 
 // Health check
 app.get('/api/health', (req, res) => {
