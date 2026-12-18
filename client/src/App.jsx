@@ -26,7 +26,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { createDefaultProduct, createDefaultOption, recalculateProductTotals, recalculateQuoteTotals } from './utils/productUtils';
 import { canUnlockQuote, canLockQuote } from './utils/authUtils';
 import { isRevisionOptionReadOnly, loadQuoteForEditing, revisionOptionIndex, viewQuoteOption } from './utils/optionRevision';
-import { DialogProvider } from './context/DialogContext';
+import { DialogProvider, useDialog } from './context/DialogContext';
 export { recalculateQuoteTotals, recalculateProductTotals, createDefaultProduct, createDefaultOption };
 
 function canRestoreEditingState(current, snapshot) {
@@ -38,6 +38,7 @@ function canRestoreEditingState(current, snapshot) {
 function MainAppContent() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { confirm } = useDialog();
 
   const [materialsList, setMaterialsList] = useState([]);
   const [saving, setSaving] = useState(false);
@@ -188,12 +189,14 @@ function MainAppContent() {
       if (!data?.row_revision || String(data.quote_id) !== String(fields.quote_id ?? snapshot.quote_id)) {
         throw new Error('The server did not confirm the saved revision. Reload the quotation to verify it.');
       }
-      if (quoteDataRef.current === snapshot && latestSave.current === attempt) {
+      const isCurrentSave = quoteDataRef.current === snapshot && latestSave.current === attempt;
+      if (isCurrentSave) {
         const confirmed = {
           ...snapshot,
+          id: data.id ?? snapshot.id,
+          quote_id: data.quote_id,
           ...(fields.status ? {
             status: data.status,
-            quote_id: data.quote_id,
             client_name: data.client_name,
             project_name: data.project_name,
             quote_no: data.quote_no,
@@ -204,10 +207,11 @@ function MainAppContent() {
           saved_to_vault: Boolean(data.saved_to_vault)
         };
         loadedQuote.current = confirmed;
+        quoteDataRef.current = confirmed;
         setQuoteData(previous => previous === snapshot ? confirmed : previous);
         setAutosaveStatus({ status: 'saved', lastSaved: new Date(), error: null });
       }
-      if (fields.status && quoteDataRef.current !== snapshot) {
+      if (fields.status && !isCurrentSave) {
         throw new Error('The quotation changed during forwarding. Review the latest edits before leaving.');
       }
       return data;
@@ -216,10 +220,13 @@ function MainAppContent() {
         setAutosaveStatus(previous => ({
           ...previous,
           status: error.response?.status < 500 ? 'error' : 'offline',
+          conflict: error.response?.status === 409,
           error: error.response?.data?.error || error.message
         }));
       }
       throw error;
+    } finally {
+      if (latestSave.current === attempt) latestSave.current = null;
     }
   };
 
@@ -251,6 +258,7 @@ function MainAppContent() {
 
   const applyQuoteWorkflow = (saved) => {
     const updated = loadQuoteForEditing(saved);
+    quoteDataRef.current = updated;
     loadedQuote.current = updated;
     setPast([]);
     setFuture([]);
@@ -273,9 +281,9 @@ function MainAppContent() {
 
   const loadedQueryIdRef = React.useRef(null);
 
-  const handleLoadQuote = async (quoteId) => {
+  const handleLoadQuote = async (quoteId, reloadSnapshot) => {
     if (!quoteId) return false;
-    if (quoteDataRef.current !== loadedQuote.current && quoteDataRef.current?.quote_id &&
+    if (!reloadSnapshot && quoteDataRef.current !== loadedQuote.current && quoteDataRef.current?.quote_id &&
         !quoteDataRef.current.is_locked && quoteDataRef.current.approval_status !== 'approved') {
       try {
         await persistQuote(quoteDataRef.current, { is_autosave: true });
@@ -288,9 +296,14 @@ function MainAppContent() {
     try {
       const res = await axios.get(`/api/quotes/${encodeURIComponent(quoteId)}`);
       if (res.data) {
-        const loaded = loadQuoteForEditing(res.data);
         if (loadedQueryIdRef.current !== String(quoteId)) return;
+        if (reloadSnapshot && quoteDataRef.current !== reloadSnapshot) {
+          window.alert('The open quotation changed while reloading. Review the current edits before trying again.');
+          return false;
+        }
+        const loaded = loadQuoteForEditing(res.data);
         loadedQueryIdRef.current = String(loaded.quote_id || quoteId);
+        quoteDataRef.current = loaded;
         loadedQuote.current = loaded;
         setPast([]);
         setFuture([]);
@@ -309,6 +322,18 @@ function MainAppContent() {
     }
   };
 
+  const reloadAfterConflict = async () => {
+    const snapshot = quoteDataRef.current;
+    if (snapshot !== loadedQuote.current && !await confirm({
+      title: 'Load the latest quotation?',
+      message: 'This replaces your unsaved edits with the latest saved quotation.',
+      confirmText: 'Reload latest quotation',
+      cancelText: 'Keep my edits',
+      type: 'warning'
+    })) return;
+    if (quoteDataRef.current === snapshot) await handleLoadQuote(snapshot.quote_id, snapshot);
+  };
+
   // URL query parameter (?id=...) sync & fresh server loader
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -321,30 +346,20 @@ function MainAppContent() {
     }
   }, [location.search, quoteData?.quote_id, quoteData?.id]);
 
-  // Live multi-user background status synchronization:
-  // When an approver (Manoj P M, Shinod N T, Anish Kumar M K, or Manu Mahesh) approves the quote,
-  // all other connected staffs (Front Office, Management, Estimator) receive the update live
-  // within seconds without refreshing!
+  // Refresh clean editors when another tab or staff member saves a new revision.
   useEffect(() => {
     const activeId = quoteData?.quote_id;
     if (!activeId || !location.pathname.startsWith('/quote/')) return;
 
     let cancelled = false;
     const syncLiveQuoteStatus = async () => {
+      const snapshot = quoteDataRef.current;
+      if (snapshot.quote_id !== activeId || snapshot !== loadedQuote.current || latestSave.current) return;
       try {
-        const res = await axios.get(`/api/quotes/${activeId}`);
-        if (res.data && !cancelled && quoteDataRef.current === loadedQuote.current) {
-          // If approval status, locked status, or workflow status changed on server, sync live into client state
-          if (
-            res.data.approval_status !== quoteData.approval_status ||
-            res.data.approved_by !== quoteData.approved_by ||
-            res.data.revision_option_id !== quoteData.revision_option_id ||
-            res.data.status !== quoteData.status ||
-            Boolean(res.data.saved_to_vault) !== Boolean(quoteData.saved_to_vault) ||
-            Boolean(res.data.is_locked) !== Boolean(quoteData.is_locked)
-          ) {
-            applyQuoteWorkflow(res.data);
-          }
+        const { data } = await axios.get(`/api/quotes/${encodeURIComponent(activeId)}`);
+        if (data?.row_revision && data.row_revision !== snapshot.row_revision && !cancelled &&
+            quoteDataRef.current === snapshot && !latestSave.current) {
+          applyQuoteWorkflow(data);
         }
       } catch (e) {}
     };
@@ -358,7 +373,7 @@ function MainAppContent() {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [quoteData?.quote_id, quoteData?.row_revision, quoteData?.approval_status, quoteData?.approved_by, quoteData?.revision_option_id, quoteData?.status, quoteData?.saved_to_vault, quoteData?.is_locked, location.pathname]);
+  }, [quoteData?.quote_id, location.pathname]);
 
   // Keep active quote ID in URL query parameter when in estimate workflow
   useEffect(() => {
@@ -949,28 +964,16 @@ function MainAppContent() {
 
     try {
       setSaving(true);
-      await axios.post(`/api/quotes/${targetId}/unlock`, {
+      const { data: unlocked } = await axios.post(`/api/quotes/${encodeURIComponent(targetId)}/unlock`, {
         unlocked_by: currentUser?.name || 'Manoj P M',
         currentUser
       });
 
-      setQuoteData(prev => ({
-        ...prev,
-        is_locked: 0,
-        locked_by: null,
-        locked_at: null,
-        lock_reason: null
-      }));
-
-      try {
-        localStorage.setItem('interext_active_quote', JSON.stringify({
-          ...quoteData,
-          is_locked: 0,
-          locked_by: null,
-          locked_at: null,
-          lock_reason: null
-        }));
-      } catch (e) {}
+      const active = quoteDataRef.current;
+      if (String(active.quote_id) === String(targetId) || active.quote_id === unlocked.quote_id) {
+        if (unlocked.row_revision) applyQuoteWorkflow(unlocked);
+        else await handleLoadQuote(active.quote_id, active);
+      }
 
       alert(`Quotation #${targetId} has been UNLOCKED. You may now edit and save.`);
     } catch (err) {
@@ -1226,6 +1229,14 @@ function MainAppContent() {
 
       {/* Multi-Page Router Outlet Container */}
       <main className={`flex-1 w-full ${isLoginPage ? '' : 'px-3 sm:px-6 lg:px-8 pb-16'}`}>
+        {location.pathname.startsWith('/quote/') && autosaveStatus.conflict && (
+          <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+            <span>{autosaveStatus.error || 'A newer quotation version is available.'} Review it before forwarding.</span>
+            <button type="button" onClick={reloadAfterConflict} className="rounded-lg bg-amber-200 px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-300">
+              Reload latest quotation
+            </button>
+          </div>
+        )}
         <ErrorBoundary>
           <Routes>
             {/* Starting Login Route */}

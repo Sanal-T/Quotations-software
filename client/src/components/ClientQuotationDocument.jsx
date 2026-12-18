@@ -6,7 +6,11 @@ import { formatIndianDate } from '../utils/dateUtils';
 import { useDialog } from '../context/DialogContext';
 import ImagePreviewModal from './ImagePreviewModal';
 
-export default function ClientQuotationDocument({ quoteData = {}, updateQuoteData, editMode = false }) {
+export default function ClientQuotationDocument({ quoteData = {}, updateQuoteData, editMode = false, displaySettings, onDisplayChange }) {
+  const [localDisplay, setLocalDisplay] = useState({});
+  const display = displaySettings ?? localDisplay;
+  const setDisplay = onDisplayChange ?? setLocalDisplay;
+  const msRateMode = display.msRateMode ?? quoteData.ms_rate_mode;
   const { confirm } = useDialog();
   const [previewImage, setPreviewImage] = useState(null);
   const [editingSubtotal, setEditingSubtotal] = useState(null);
@@ -33,7 +37,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     return getQuotationLineItems(quoteData);
   }, [quoteData]);
 
-  const pricing = getClientQuotationPricing(editMode ? { ...quoteData, round_client_total: false } : quoteData, displayLineItems);
+  const pricing = getClientQuotationPricing(editMode ? { ...quoteData, round_client_total: false } : quoteData, displayLineItems, display);
   const {
     subtotal: overallRoundedTotal, isTaxEnabled, gstPercent, gstAmount,
     adjustments: customAdjustments, adjustmentsTotal, total: totalWithGst
@@ -63,7 +67,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         quotation_line_items: (isCurrentActive ? quoteData.quotation_line_items : opt.quotation_line_items) || null
       });
 
-      const optionPricing = getClientQuotationPricing({ ...opt, round_client_total: !editMode && (opt.round_client_total ?? quoteData.round_client_total) }, optLineItems);
+      const optionPricing = getClientQuotationPricing({ ...opt, products: optProducts, ms_rate_mode: opt.ms_rate_mode ?? quoteData.ms_rate_mode, round_client_total: !editMode && (opt.round_client_total ?? quoteData.round_client_total) }, optLineItems, display);
       const {
         subtotal: effectiveSubtotal, isTaxEnabled: optIsTaxEnabled, gstPercent: optGstPercent,
         gstAmount: optGstAmount, total: optTotalWithGst
@@ -94,7 +98,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         proofLabel
       };
     });
-  }, [editMode, rawOptions, quoteData, activeIndex]);
+  }, [editMode, rawOptions, quoteData, activeIndex, display]);
 
   // Combined mode line item update handler
   const handleCombinedLineItemChange = (optIdx, itemIdx, field, value) => {
@@ -630,6 +634,9 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
   };
 
   const allSpecsStatus = useMemo(() => {
+    if (typeof display.showSpecs === 'boolean') {
+      return { allVisible: display.showSpecs, allHidden: !display.showSpecs };
+    }
     let itemsToCheck = [];
     if (isCombinedMode && combinedOptionsData.length > 0) {
       combinedOptionsData.forEach(opt => {
@@ -648,77 +655,9 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     const allVisible = itemsWithSpec.every(it => it.show_specification === true);
     const allHidden = itemsWithSpec.every(it => it.show_specification !== true);
     return { allVisible, allHidden, hasSpecs: true };
-  }, [isCombinedMode, combinedOptionsData, displayLineItems]);
+  }, [isCombinedMode, combinedOptionsData, displayLineItems, display.showSpecs]);
 
-  const handleToggleAllSpecifications = (show) => {
-    if (!updateQuoteData) return;
-
-    if (isCombinedMode && rawOptions) {
-      const updatedOptions = rawOptions.map((opt, oIdx) => {
-        const optData = combinedOptionsData[oIdx];
-        const currentItems = optData?.lineItems || [];
-        const updatedLineItems = currentItems.map(it => ({
-          ...it,
-          show_specification: show
-        }));
-
-        let updatedOptProducts = opt.products;
-        if (Array.isArray(updatedOptProducts)) {
-          updatedOptProducts = updatedOptProducts.map(p => ({
-            ...p,
-            show_specification: show
-          }));
-        }
-
-        return {
-          ...opt,
-          quotation_line_items: updatedLineItems,
-          products: updatedOptProducts || opt.products
-        };
-      });
-
-      const activeOptData = combinedOptionsData[activeIndex];
-      const activeLineItems = (activeOptData?.lineItems || []).map(it => ({
-        ...it,
-        show_specification: show
-      }));
-
-      let updatedQuoteProducts = quoteData.products;
-      if (Array.isArray(updatedQuoteProducts)) {
-        updatedQuoteProducts = updatedQuoteProducts.map(p => ({
-          ...p,
-          show_specification: show
-        }));
-      }
-
-      updateQuoteData({
-        options: updatedOptions,
-        quotation_line_items: activeLineItems,
-        products: updatedQuoteProducts,
-        show_specification: show
-      });
-    } else {
-      const currentItems = displayLineItems;
-      const updatedLineItems = currentItems.map(it => ({
-        ...it,
-        show_specification: show
-      }));
-
-      let updatedProducts = products;
-      if (Array.isArray(updatedProducts)) {
-        updatedProducts = updatedProducts.map(p => ({
-          ...p,
-          show_specification: show
-        }));
-      }
-
-      updateQuoteData({
-        quotation_line_items: updatedLineItems,
-        products: updatedProducts,
-        show_specification: show
-      });
-    }
-  };
+  const handleToggleAllSpecifications = (showSpecs) => setDisplay({ ...display, showSpecs });
 
   const handleAddProduct = () => {
     if (!updateQuoteData) return;
@@ -936,15 +875,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     }));
   };
 
-  const handleSetMsRateMode = (mode) => {
-    if (!updateQuoteData) return;
-    updateQuoteData({
-      ms_rate_mode: mode,
-      ...(Array.isArray(quoteData.options) && {
-        options: quoteData.options.map(option => ({ ...option, ms_rate_mode: mode }))
-      })
-    });
-  };
+  const handleSetMsRateMode = (msRateMode) => setDisplay({ ...display, msRateMode });
 
   useEffect(() => {
     if (!editMode) return;
@@ -987,7 +918,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
               type="button"
               onClick={() => handleSetMsRateMode('separate')}
               className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                (quoteData.ms_rate_mode !== 'combined')
+                (msRateMode !== 'combined')
                   ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] ring-1 ring-black/5 dark:ring-white/15 font-black'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
               }`}
@@ -999,7 +930,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
               type="button"
               onClick={() => handleSetMsRateMode('combined')}
               className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1 cursor-pointer ${
-                quoteData.ms_rate_mode === 'combined'
+                msRateMode === 'combined'
                   ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] ring-1 ring-black/5 dark:ring-white/15 font-black'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
               }`}

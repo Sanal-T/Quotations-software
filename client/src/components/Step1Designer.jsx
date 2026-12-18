@@ -534,7 +534,6 @@ export default function Step1Designer({
 
     try {
       const updatedQuote = {
-        ...quoteData,
         quote_id: currentId || `QT-${Date.now()}`,
         client_name: clientName,
         project_name: projectName,

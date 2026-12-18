@@ -6,6 +6,29 @@ const JSZip = require('jszip');
 const exportRoutes = require('../routes/export');
 const quoteRoutes = require('../routes/quotes');
 const db = require('../db');
+const { eventVersion } = require('../services/quoteVersions');
+
+test('history entry resolves its own saved version and compares it with the preceding save', async t => {
+  const previous = { quote_no: '42-V1', project_name: 'Original' };
+  const snapshot = { quote_no: '42-V2', project_name: 'Revised' };
+  const queries = t.mock.method(db.pool, 'query', async (sql, args) => {
+    if (sql.includes('quotation_activity_logs')) {
+      assert.deepEqual(args, ['42', '7']);
+      return { rows: [{ details: '{"activity_id":"event-7"}' }] };
+    }
+    if (sql.includes("v.actor->>'activity_id' = $2")) {
+      assert.deepEqual(args, ['42', 'event-7']);
+      return { rows: [{ quotation_id: '5', version: '12', snapshot }] };
+    }
+    assert.deepEqual(args, ['5', '12']);
+    return { rows: [{ snapshot: previous }] };
+  });
+  const res = { json(data) { this.data = data; } };
+  await eventVersion({ params: { id: '42', eventId: '7' } }, res, quote => quote);
+  assert.equal(res.data.quotation.quote_no, '42-V2');
+  assert.ok(res.data.changes.some(change => change.before === 'Original' && change.after === 'Revised'));
+  assert.equal(queries.mock.callCount(), 3);
+});
 
 test('removing a saved quotation changes only its vault membership', async t => {
   const patch = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/vault').route.stack[0].handle;
@@ -39,7 +62,7 @@ test('removing a saved quotation changes only its vault membership', async t => 
 test('revision requests limit saves to the selected option until approval', async t => {
   const options = ['first', 'second'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
   let row = {
-    id: 1, quote_id: 'Scoped', row_revision: '1', approval_status: 'approved',
+    id: 1, quote_id: 'Scoped', quote_version: 7, quote_no: 'Scoped-V7', row_revision: '1', approval_status: 'approved',
     client_name: 'Original client', options: JSON.stringify(options)
   };
   const route = path => quoteRoutes.stack.find(layer => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
@@ -66,13 +89,17 @@ test('revision requests limit saves to the selected option until approval', asyn
   });
   let saves = 0;
   t.mock.method(db, 'run', (sql, args, callback) => {
-    const value = field => args[(sql.slice(0, sql.indexOf(field + ' = ?')).match(/\?/g) || []).length];
+    const value = field => args[(sql.slice(0, sql.indexOf(field + ' =')).match(/\?/g) || []).length];
     const updated = JSON.parse(value('options'));
     assert.deepEqual(updated[0], options[0]);
     assert.equal(updated[1].products[0].title, 'Revised product');
     assert.equal(value('client_name'), 'Original client');
     assert.equal(value('active_option_index'), 1);
-    row = { ...row, options: JSON.stringify(updated), approval_status: 'pending', row_revision: '3' };
+    assert.equal(value('status'), 'Forwarded to Front Office');
+    assert.equal(value('quote_version'), 8);
+    assert.equal(value('quote_no'), 'Scoped-V8');
+    row = { ...row, options: JSON.stringify(updated), quote_version: 8, quote_no: 'Scoped-V8',
+      approval_status: 'pending', row_revision: '3' };
     saves++;
     callback.call({ row, changes: 1 }, null);
   });
@@ -112,23 +139,56 @@ test('revision requests limit saves to the selected option until approval', asyn
   assert.equal((await save({ options: [options[1], options[0]] })).code, 403);
   const mixed = structuredClone(options);
   mixed[0].title = 'Unauthorized change';
-  assert.equal((await save({ options: mixed, is_estimator_forward: true })).data.revision_option_id, 'second');
+  const forwarded = await save({ options: mixed, is_estimator_forward: true, quote_version: 1, quote_no: 'Stale-V1' });
+  assert.equal(forwarded.data.revision_option_id, 'second');
+  assert.equal(forwarded.data.quote_no, 'Scoped-V8');
   assert.equal((await save({ activeOptionIndex: 0 })).code, 403);
   assert.equal((await approve()).data.revision_option_id, null);
   assert.equal((await save({})).code, 409);
   assert.equal(saves, 1);
 });
 
-test('version comparison follows products by id and identifies changed labour', () => {
+test('version comparison follows products by id and shows labour and the quoted total once', () => {
   const { compare } = require('../services/quoteVersions');
-  const product = qty => ({ id: 'p', title: 'Panel', expenses: {
-    production_labour: { qty, rate: 200, amount: qty * 200 }
-  } });
+  const product = qty => ({
+    id: 'p',
+    title: 'Panel',
+    pre_tax_total: qty * 200,
+    main_signage_total: qty * 200,
+    grand_total: qty * 200,
+    rounded_total: qty * 200,
+    rate: qty * 200,
+    expenses: { production_labour: { qty, rate: 200, amount: qty * 200 } }
+  });
   const other = { id: 'q', title: 'Panel', expenses: {} };
-  const snapshot = products => ({ options: JSON.stringify([{ id: 'a', products }]) });
-  const changes = compare(snapshot([product(1), other]), snapshot([other, product(2)]));
-  assert.deepEqual(changes.map(c => [c.before, c.after]), [[1, 2], [200, 400]]);
-  assert.match(changes[0].field, /products 2 Panel › expenses › production labour › qty/);
+  const snapshot = (products, total) => ({ rounded_total: total, options: JSON.stringify([{
+    id: 'a', products, rounded_total: total, grand_total: total,
+    quotation_line_items: [{ id: 'p', title: 'Panel', amount: total, rate: total, rounded_total: total }]
+  }]) });
+  const changes = compare(snapshot([product(1), other], 200), snapshot([other, product(2)], 400));
+  assert.deepEqual(changes, [
+    { field: 'Option 1 › Panel › production labour', before: 'Qty 1', after: 'Qty 2' },
+    { field: 'Option 1 › Quoted total', before: 200, after: 400, kind: 'total' }
+  ]);
+});
+
+test('version comparison lists changed, removed and added materials before the total', () => {
+  const { compare } = require('../services/quoteVersions');
+  const snapshot = (material_items, rounded_total) => ({
+    products: [{ id: 'p', title: 'Sign', material_items }], rounded_total
+  });
+  const strip = { id: 'strip', name: 'LED strip', sqft: 2, rate: 50, total: 100 };
+  const before = snapshot([strip, { id: 'old', name: 'Old PSU', sqft: 1, rate: 200, total: 200 }], 300);
+  const after = snapshot([
+    { ...strip, sqft: 3, total: 150 },
+    { id: 'new', name: 'New PSU', sqft: 1, rate: 300, total: 300 }
+  ], 450);
+  assert.deepEqual(compare(before, after), [
+    { field: 'Sign › LED strip', before: 'Qty 2', after: 'Qty 3' },
+    { field: 'Sign › Old PSU', before: 'Qty 1 · Rate 200 · Amount 200', after: undefined, kind: 'removed' },
+    { field: 'Sign › New PSU', before: undefined, after: 'Qty 1 · Rate 300 · Amount 300', kind: 'added' },
+    { field: 'Quotation › Quoted total', before: 300, after: 450, kind: 'total' }
+  ]);
 });
 
 async function generateDocument(format, data) {
@@ -189,6 +249,54 @@ test('Excel and Word use each option’s own subtotal and tax settings', async (
   const wordTotals = [...document.matchAll(/TOTAL AMOUNT \(INCLUDING TAX\)\s*₹([\d,]+\.\d{2})/g)]
     .map(match => match[1].replaceAll(',', ''));
   assert.deepEqual(wordTotals, excelTotals);
+});
+
+test('quotation display choices affect preview, Excel and Word without editing approved prices', async t => {
+  const { recalculateQuoteTotals, getClientQuotationPricing } = await import('../../client/src/utils/productUtils.js');
+  const quote = recalculateQuoteTotals({
+    quote_id: 'Display', approval_status: 'approved', is_locked: true,
+    products: [{
+      id: 'sample', title: 'Signage', specification: 'Brushed finish on stainless steel letters with concealed mounting', show_specification: false,
+      profit_percent: 0, material_items: [{ total: 100 }], include_frame: true,
+      frame_margin_percent: 0, frame_items: [{ unit: 'NOS', rate: 200, qty: 1 }]
+    }]
+  });
+  const quotationDisplay = { msRateMode: 'combined', showSpecs: true };
+  const preview = getClientQuotationPricing(quote, undefined, quotationDisplay);
+  assert.deepEqual(preview.lines.map(line => line.amount), [300]);
+  assert.equal(preview.total, 354);
+  const original = getClientQuotationPricing(quote);
+  assert.deepEqual(original.lines.map(line => line.amount), [100, 200]);
+  assert.equal(original.lines[0].show_specification, false);
+  const split = getClientQuotationPricing({ ...quote, ms_rate_mode: 'combined' }, undefined, { msRateMode: 'separate' });
+  assert.deepEqual(split.lines.map(line => line.amount), [100, 200]);
+
+  const row = {
+    ...quote, id: 1, row_revision: '5', products: JSON.stringify(quote.products),
+    options: JSON.stringify(quote.options)
+  };
+  t.mock.method(db.pool, 'query', async () => ({ rows: [row] }));
+  async function download(format) {
+    const route = exportRoutes.stack.find(layer => layer.route?.path === '/' + format);
+    const req = { body: { quote_id: row.quote_id, row_revision: '5', quotationDisplay, optionsViewMode: 'single', activeOptionIndex: 0 } };
+    let approved = false;
+    await route.route.stack[0].handle(req, {}, () => { approved = true; });
+    assert.equal(approved, true);
+    return generateDocument(format, req.body);
+  }
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await download('excel'));
+  const description = workbook.worksheets[0].getColumn(2).values.findIndex(cell => cell?.richText?.some(run => run.text.includes('Brushed finish')));
+  assert.ok(description > 0 && workbook.worksheets[0].getRow(description).height > 38);
+  const zip = await JSZip.loadAsync(await download('docx'));
+  const xml = await zip.file('word/document.xml').async('string');
+  for (const text of [JSON.stringify(workbook.worksheets[0].getSheetValues()), xml]) {
+    assert.match(text, /Brushed finish/i);
+    assert.doesNotMatch(text, /MS WORK/i);
+  }
+  quotationDisplay.showSpecs = false;
+  const hidden = await JSZip.loadAsync(await download('docx'));
+  assert.doesNotMatch(await hidden.file('word/document.xml').async('string'), /Brushed finish/i);
 });
 
 test('official export takes its content from the approved database revision', async t => {

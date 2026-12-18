@@ -11,6 +11,7 @@ import {
   Edit3,
   PlusCircle,
   ArrowRight,
+  ChevronDown,
   Shield,
   Filter,
   RefreshCw,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import { formatIndianDateTime } from '../utils/dateUtils';
-import QuotationVersions from './QuotationVersions';
+import QuotationVersions, { QuotationEventVersion } from './QuotationVersions';
 
 export default function QuotationHistoryModal({
   isOpen,
@@ -29,6 +30,7 @@ export default function QuotationHistoryModal({
   const [loading, setLoading] = useState(true);
   const [historyData, setHistoryData] = useState({ logs: [], collaborators: [], total_revisions: 0 });
   const [activeFilter, setActiveFilter] = useState('ALL'); // 'ALL' | 'EDITED' | 'STATUS_CHANGE' | 'LOCK'
+  const [openEventId, setOpenEventId] = useState(null);
 
   const fetchHistory = async () => {
     if (!quoteId) return;
@@ -50,6 +52,7 @@ export default function QuotationHistoryModal({
   };
 
   useEffect(() => {
+    setOpenEventId(null);
     if (isOpen && quoteId) {
       fetchHistory();
     }
@@ -254,6 +257,8 @@ export default function QuotationHistoryModal({
                 {filteredLogs.map((log) => {
                   const badge = getActionBadge(log.action_type);
                   const Icon = badge.icon;
+                  const expanded = openEventId === log.id;
+                  const panelId = `quotation-history-event-${log.id}`;
 
                   return (
                     <div key={log.id} className="relative group">
@@ -263,33 +268,42 @@ export default function QuotationHistoryModal({
                       </div>
 
                       {/* Event Card */}
-                      <div className="bg-white dark:bg-slate-800/80 rounded-2xl p-4 border border-slate-200 dark:border-slate-700/80 shadow-xs hover:shadow-md transition">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-1.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black border uppercase tracking-wider ${badge.color}`}>
-                              <Icon className="w-3 h-3" />
-                              {badge.label}
-                            </span>
-                            <span className="font-extrabold text-xs text-slate-900 dark:text-white">
-                              {log.user_name || 'Staff'}
-                            </span>
-                            {log.user_designation && (
-                              <span className="text-[11px] text-slate-400">
-                                ({log.user_designation})
+                      <div className="bg-white dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-xs hover:shadow-md transition">
+                        <button type="button" aria-expanded={expanded} aria-controls={panelId}
+                          onClick={() => setOpenEventId(expanded ? null : log.id)}
+                          className="block w-full rounded-2xl p-4 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <span className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-1.5">
+                            <span className="flex items-center gap-2 flex-wrap">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black border uppercase tracking-wider ${badge.color}`}>
+                                <Icon className="w-3 h-3" />
+                                {badge.label}
                               </span>
-                            )}
-                          </div>
+                              <span className="font-extrabold text-xs text-slate-900 dark:text-white">
+                                {log.user_name || 'Staff'}
+                              </span>
+                              {log.user_designation && (
+                                <span className="text-[11px] text-slate-400">
+                                  ({log.user_designation})
+                                </span>
+                              )}
+                            </span>
 
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono">
-                            <Calendar className="w-3 h-3" />
-                            <span>{formatTimestamp(log.created_at)}</span>
-                          </div>
+                            <span className="flex items-center gap-1.5 text-[11px] text-slate-500 font-mono">
+                              <Calendar className="w-3 h-3" />
+                              <span>{formatTimestamp(log.created_at)}</span>
+                            </span>
+                          </span>
+
+                          <span className="flex items-start justify-between gap-3 text-xs text-slate-700 dark:text-slate-300 font-medium leading-relaxed">
+                            <span>{log.action_summary}</span>
+                            <ChevronDown aria-hidden="true" className={`w-4 h-4 shrink-0 ${expanded ? 'rotate-180' : ''}`} />
+                          </span>
+                        </button>
+                        <div id={panelId} hidden={!expanded}>
+                          {expanded && <div className="border-t border-slate-200 dark:border-slate-700 p-4 text-xs">
+                            <QuotationEventVersion key={`${quoteId}/${log.id}`} quoteId={quoteId} eventId={log.id} />
+                          </div>}
                         </div>
-
-                        {/* Action Description */}
-                        <p className="text-xs text-slate-700 dark:text-slate-300 font-medium leading-relaxed">
-                          {log.action_summary}
-                        </p>
                       </div>
                     </div>
                   );

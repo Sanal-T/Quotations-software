@@ -236,7 +236,38 @@ export function getQuotationTotals(source, lineSubtotal) {
 
 // Document pricing is derived from the saved estimate. Never store the
 // adjusted line items as source estimates or apply the adjustment twice.
-export function getClientQuotationPricing(source, lines = getQuotationLineItems(source)) {
+export function getClientQuotationPricing(source, lines = getQuotationLineItems(source), display = {}) {
+  const pricing = priceQuotationLines(source, lines);
+  let rows = pricing.lines;
+  const withAmount = (row, amount) => ({
+    ...row, amount, rounded_total: amount, rate: Number((amount / (Number(row.quantity) || 1)).toFixed(2))
+  });
+
+  // Change the breakdown after pricing so manual prices and round-off stay intact.
+  if (display?.msRateMode === 'combined') {
+    const frames = rows.filter(row => row.is_frame_product && row.parent_product_id != null);
+    rows = rows.flatMap(row => {
+      if (frames.includes(row) && rows.some(parent => parent.id === row.parent_product_id)) return [];
+      const frame = frames.find(item => item.parent_product_id === row.id);
+      return frame ? [withAmount(row, Number(row.amount) + Number(frame.amount))] : [row];
+    });
+  } else if (display?.msRateMode === 'separate' && source.ms_rate_mode === 'combined') {
+    const frames = getQuotationLineItems({ ...source, ms_rate_mode: 'separate', quotation_line_items: null })
+      .filter(row => row.is_frame_product && row.parent_product_id != null);
+    rows = rows.flatMap(row => {
+      const frame = frames.find(item => item.parent_product_id === row.id);
+      if (!frame) return [row];
+      const amount = Math.min(frame.amount, row.amount);
+      return [withAmount(row, row.amount - amount), withAmount(frame, amount)];
+    });
+  }
+  if (typeof display?.showSpecs === 'boolean') {
+    rows = rows.map(row => ({ ...row, show_specification: display.showSpecs }));
+  }
+  return { ...pricing, lines: rows };
+}
+
+function priceQuotationLines(source, lines) {
   const lineSubtotal = lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0);
   const totals = getQuotationTotals(source, lines.length ? lineSubtotal : source.rounded_total);
   const result = { ...totals, lines, roundOff: 0, roundOffProductId: null };
