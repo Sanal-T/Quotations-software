@@ -28,16 +28,32 @@ CREATE OR REPLACE FUNCTION capture_quotation_version() RETURNS trigger LANGUAGE 
 DECLARE
   qid bigint := COALESCE(NEW.id, OLD.id);
   last_version bigint;
+  last_snapshot jsonb;
+  save_actor jsonb := NULLIF(current_setting('app.quote_actor', true), '')::jsonb;
+  saved_snapshot jsonb := CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;
 BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF save_actor->>'autosave' = 'true' THEN
+      RETURN NULL;
+    END IF;
+    -- Compare with the last deliberate save so edits already autosaved are still captured.
+    SELECT snapshot INTO last_snapshot
+    FROM quotation_versions
+    WHERE quotation_id = qid AND operation <> 'DELETE'
+      AND actor->>'autosave' IS DISTINCT FROM 'true'
+    ORDER BY version DESC LIMIT 1;
+    IF saved_snapshot - 'updated_at' = last_snapshot - 'updated_at' THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+
   SELECT max(version) INTO last_version FROM quotation_versions WHERE quotation_id = qid;
   IF last_version IS NULL AND TG_OP <> 'INSERT' THEN
     INSERT INTO quotation_versions (quotation_id, version, operation, snapshot)
       VALUES (qid, 0, 'BASELINE', to_jsonb(OLD));
   END IF;
   INSERT INTO quotation_versions (quotation_id, version, actor, operation, snapshot)
-    VALUES (qid, COALESCE(last_version, 0) + 1,
-      NULLIF(current_setting('app.quote_actor', true), '')::jsonb, TG_OP,
-      CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END);
+    VALUES (qid, COALESCE(last_version, 0) + 1, save_actor, TG_OP, saved_snapshot);
   RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER quotation_version_history

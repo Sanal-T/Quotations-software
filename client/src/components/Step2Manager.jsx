@@ -310,27 +310,17 @@ export default function Step2Manager({
     try {
       setSavingVault(true);
       const quoteNo = quoteData.quote_id || `Q-${Date.now().toString().slice(-6)}`;
-      const payload = {
-        id: quoteData.id,
-        quote_number: quoteNo,
-        client_name: quoteData.client_name || 'Client Unspecified',
-        project_name: quoteData.project_name || 'Project Estimate',
-        place: quoteData.place || '',
-        category: quoteData.category || 'Signage (BS)',
-        grand_total: quoteData.grand_total || 0,
-        rounded_total: quoteData.rounded_total || 0,
-        status: quoteData.status || 'Saved',
-        quote_data: quoteData
-      };
-      const res = await axios.post('/api/saved-quotes', payload);
-      if (res.data && res.data.id) {
-        updateQuoteData({ id: res.data.id, quote_id: res.data.quote_number || quoteNo });
-      }
+      const saved = await persistQuote(quoteData, {
+        quote_id: quoteNo,
+        saved_to_vault: 1,
+        vault_only: quoteData.approval_status === 'approved'
+      });
+      if (!saved.saved_to_vault) throw new Error('The server did not confirm saving to Saved Quotes.');
       setVaultSuccessMsg(`Quotation ${quoteNo} saved to Archive Vault!`);
       setTimeout(() => setVaultSuccessMsg(''), 4000);
     } catch (err) {
       console.error('Failed to save to vault:', err);
-      alert('Failed to save quotation to archive vault.');
+      alert(err.response?.data?.error || err.message || 'Failed to save quotation to archive vault.');
     } finally {
       setSavingVault(false);
     }
@@ -1972,7 +1962,6 @@ export default function Step2Manager({
       const baseNo = quoteData.quote_id ? String(quoteData.quote_id).split('-').pop() : '';
       const nextQuoteNo = baseNo ? `${baseNo}-V${nextVersion}` : `V${nextVersion}`;
       const updatedQuote = {
-        ...quoteData,
         quote_version: nextVersion,
         quote_no: nextQuoteNo,
         is_estimator_forward: true,
@@ -2936,7 +2925,7 @@ export default function Step2Manager({
                           <div className="flex items-center gap-1.5 w-full">
                             <input
                               type="number"
-                              step="0.001"
+                              step="1"
                               min="0"
                               value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
                               onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}

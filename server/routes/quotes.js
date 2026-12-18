@@ -1,9 +1,13 @@
 const express = require('express');
+const { randomUUID } = require('node:crypto');
 const router = express.Router();
 const db = require('../db');
+const quoteVersions = require('../services/quoteVersions');
 router.use((req, res, next) => {
   const { id, name } = req.staff;
-  db.quoteActor.run({ id, name, autosave: req.body?.is_autosave === true }, next);
+  const actor = { id, name, autosave: req.body?.is_autosave === true };
+  if (req.method !== 'GET') actor.activity_id = randomUUID();
+  db.quoteActor.run(actor, next);
 });
 
 const deletedQuotes = new Map();
@@ -30,7 +34,8 @@ function logQuotationActivity(quote_id, user, action_type, action_summary, detai
   let user_name = raw_name;
   let user_designation = (user && user.designation) || '';
   let user_department = (user && user.department) || '';
-  const detailsStr = typeof details === 'object' && details !== null ? JSON.stringify(details) : (details ? String(details) : '');
+  const activityId = db.quoteActor.getStore()?.activity_id;
+  const detailsStr = JSON.stringify({ ...details, activity_id: activityId });
 
   // Look up canonical user in users table (case-insensitive & space/punctuation tolerant)
   db.all("SELECT name, designation, department FROM users", [], (err, users) => {
@@ -648,6 +653,7 @@ router.post('/', async (req, res) => {
   }
 
   const quote_id = qData.quote_id || qData.quote_number || `Q-${Date.now().toString().slice(-6)}`;
+  const isEstimatorForward = qData.is_estimator_forward === true && qData.is_autosave !== true;
   const project_name = qData.project_name || 'Project Estimate';
   const specification = qData.specification || qData.work_description || '';
   const work_description = qData.work_description || qData.specification || '';
@@ -676,7 +682,7 @@ router.post('/', async (req, res) => {
   let grand_total = parseFloat(qData.grand_total) || 0;
   let rounded_total = parseFloat(qData.rounded_total) || 0;
   const terms_conditions = qData.terms_conditions || '';
-  const status = qData.status || 'Designer Part';
+  const status = isEstimatorForward ? 'Forwarded to Front Office' : (qData.status || 'Designer Part');
   const category = qData.category || 'Signage (BS)';
   const category_ref_no = qData.category_ref_no || null;
 
@@ -816,7 +822,6 @@ router.post('/', async (req, res) => {
       const storedOptions = readStoredOptions(existingRow.options);
       const roundClientTotal = storedOptions.some(option => option?.round_client_total === true);
       const scoped = Boolean(existingRow.revision_option_id);
-      const isExplicitReForward = qData.is_estimator_forward === true;
       if (scoped) {
         if (!qData.row_revision) {
           return res.status(409).json({ error: 'Reload the quotation before saving this option revision.' });
@@ -887,7 +892,13 @@ router.post('/', async (req, res) => {
         RETURNING *, xmin::text AS row_revision
       `;
 
-      const finalApprovalStatus = isExplicitReForward ? 'pending' : existingRow.approval_status;
+      const nextVersion = isEstimatorForward ? (Number(existingRow.quote_version) || 0) + 1 : null;
+      const quoteNo = isEstimatorForward
+        ? `${String(existingRow.quote_id).split('-').pop()}-V${nextVersion}`
+        : !scoped && Number(qData.quote_version || 0) === Number(existingRow.quote_version || 0)
+          ? (qData.quote_no ?? null)
+          : null;
+      const finalApprovalStatus = isEstimatorForward ? 'pending' : existingRow.approval_status;
       const finalApprovedBy = existingRow.approved_by;
       const finalApprovedAt = existingRow.approved_at;
       const finalApprovalNotes = existingRow.approval_notes;
@@ -927,8 +938,8 @@ router.post('/', async (req, res) => {
         quotationLineItemsJson,
         optionsJson,
         active_option_index,
-        scoped && !isExplicitReForward ? null : (req.body.quote_version ?? null),
-        scoped && !isExplicitReForward ? null : (req.body.quote_no ?? null),
+        nextVersion,
+        quoteNo,
         req.body.saved_to_vault ? 1 : 0,
         finalApprovalStatus,
         finalApprovedBy,
@@ -948,7 +959,10 @@ router.post('/', async (req, res) => {
         const userObj = req.staff;
         let actSummary = `Updated estimate details`;
         let actType = 'EDITED';
-        if (status && status !== existingRow.status) {
+        if (isEstimatorForward) {
+          actSummary = `Forwarded ${quoteNo} for approval (Total: ₹${(rounded_total || grand_total || 0).toLocaleString('en-IN')})`;
+          actType = 'STATUS_CHANGE';
+        } else if (status && status !== existingRow.status) {
           actSummary = `Workflow progressed: "${status}" (Total: ₹${(rounded_total || grand_total || 0).toLocaleString('en-IN')})`;
           actType = 'STATUS_CHANGE';
         } else {
@@ -975,7 +989,7 @@ router.post('/', async (req, res) => {
         res.json(formatFullQuotationRow(this.row));
       });
     } else {
-      if (qData.row_revision || qData.vault_only) {
+      if (qData.row_revision || qData.vault_only || isEstimatorForward) {
         return res.status(409).json({ error: 'The original quotation could not be found. Reload the quotation list.' });
       }
       // Insert new quote
@@ -1293,7 +1307,9 @@ router.post('/:id/reject', async (req, res) => {
   }
 });
 
-router.get('/:id/versions', require('../services/quoteVersions').versions);
+router.get('/:id/versions', quoteVersions.versions);
+router.get('/:id/versions/:version', (req, res) => quoteVersions.savedVersion(req, res, formatFullQuotationRow));
+router.get('/:id/history/:eventId', (req, res) => quoteVersions.eventVersion(req, res, formatFullQuotationRow));
 
 // GET /api/quotes/:id/history - Retrieve complete audit trail & collaborator list
 router.get('/:id/history', (req, res) => {

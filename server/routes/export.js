@@ -238,6 +238,14 @@ function formatIndianDate(dateStr) {
   }
 }
 
+function quotationRowHeight(title, specification) {
+  if (!specification) return 28;
+  // Allow for wrapping in the 36-character description column and Excel's row height limit.
+  const lines = (title + '\n' + specification).split('\n')
+    .reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 32)), 0);
+  return Math.min(409, 6 + lines * 16);
+}
+
 // Helper to expand products into quotation line items (including separate MS Work product line)
 function getExportProductList(lines) {
   return lines.map(item => ({
@@ -323,7 +331,8 @@ async function requireApprovedClientExport(req, res, next) {
       activeOptionIndex: optionIndex,
       active_option_index: optionIndex
     } : calculated;
-    req.body = { ...document, documentFormat: 'quotation', optionsViewMode: viewMode };
+    const { msRateMode, showSpecs } = req.body.quotationDisplay ?? {};
+    req.body = { ...document, documentFormat: 'quotation', optionsViewMode: viewMode, quotationDisplay: { msRateMode, showSpecs } };
     next();
   } catch {
     res.status(503).json({ error: 'Unable to verify quotation approval.' });
@@ -337,7 +346,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
     const { getClientQuotationPricing, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
-    const pricing = getClientQuotationPricing(data);
+    const pricing = getClientQuotationPricing(data, undefined, isQuotation ? data.quotationDisplay : undefined);
     const estimateProduct = data.products?.[data.estimateProductIndex ?? data.activeProductIndex ?? 0];
     const roundOff = pricing.roundOffProductId === estimateProduct?.id ? pricing.roundOff : 0;
     const roundedTotal = data.documentFormat === 'estimate' && estimateProduct
@@ -530,7 +539,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
           thRow.getCell(6).alignment = { horizontal: 'right', vertical: 'middle' };
 
           // C. Option Line Items
-          const optPricing = getClientQuotationPricing(opt);
+          const optPricing = getClientQuotationPricing(opt, undefined, data.quotationDisplay);
           const optExportProducts = getExportProductList(optPricing.lines);
 
           optExportProducts.forEach((p, pIdx) => {
@@ -550,8 +559,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
               `${pAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
             ]);
 
-            const specLines = pSpec ? pSpec.split('\n').length : 0;
-            itemRow.height = pSpec ? Math.max(38, 22 + (specLines * 16)) : 28;
+            itemRow.height = quotationRowHeight(pTitle, pSpec);
 
             itemRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
             itemRow.getCell(2).alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
@@ -708,8 +716,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
             `${pAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
           ]);
 
-          const specLines = pSpec ? pSpec.split('\n').length : 0;
-          itemRow.height = pSpec ? Math.max(38, 22 + (specLines * 16)) : 28;
+          itemRow.height = quotationRowHeight(pTitle, pSpec);
 
           itemRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
           itemRow.getCell(2).alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
@@ -1603,7 +1610,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
     const { getClientQuotationPricing, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
-    const pricing = getClientQuotationPricing(data);
+    const pricing = getClientQuotationPricing(data, undefined, isQuotation ? data.quotationDisplay : undefined);
     const estimateProduct = data.products?.[data.estimateProductIndex ?? data.activeProductIndex ?? 0];
     const roundOff = pricing.roundOffProductId === estimateProduct?.id ? pricing.roundOff : 0;
     const roundedTotal = data.documentFormat === 'estimate' && estimateProduct
@@ -1782,7 +1789,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
       if (docxIsCombined) {
         // --- MULTI-OPTION COMBINED STACKED TABLES FOR WORD (REQUIRED FORMAT) ---
         data.options.forEach((opt, optIdx) => {
-          const optPricing = getClientQuotationPricing(opt);
+          const optPricing = getClientQuotationPricing(opt, undefined, data.quotationDisplay);
           const optExportProducts = getExportProductList(optPricing.lines);
 
           const optTableRows = [
