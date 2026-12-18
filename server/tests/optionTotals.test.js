@@ -78,9 +78,11 @@ test('revision requests limit saves to the selected option until approval', asyn
   t.mock.method(db, 'all', () => {});
   t.mock.method(db, 'get', (sql, args, callback) => {
     if (sql.startsWith('SELECT')) return callback(null, row);
-    if (sql.includes("approval_status = 'rejected'")) {
-      assert.deepEqual(args, ['second', 'Change cost', 'Scoped', '1']);
-      row = { ...row, revision_option_id: args[0], approval_status: 'rejected', row_revision: '2' };
+    if (sql.includes('edit_request = ?::jsonb')) {
+      row = { ...row, edit_request: JSON.parse(args[0]), row_revision: String(Number(row.row_revision) + 1) };
+    } else if (sql.includes("approval_status = 'rejected'")) {
+      assert.deepEqual(args, ['second', 'Change cost', 'Scoped', '4']);
+      row = { ...row, edit_request: null, revision_option_id: args[0], approval_status: 'rejected', row_revision: '5' };
     } else {
       assert.match(sql, /revision_option_id = NULL/);
       row = { ...row, revision_option_id: null, approval_status: 'approved', row_revision: '4' };
@@ -109,6 +111,14 @@ test('revision requests limit saves to the selected option until approval', asyn
     await route('/:id/reject')({ params: { id: 'Scoped' }, staff, body }, res);
     return res;
   };
+  const editRequest = async (action, staff = designer, fields = {}) => {
+    const res = response();
+    await route('/:id/edit-request')({
+      params: { id: 'Scoped' }, staff,
+      body: { action, row_revision: row.row_revision, option_id: 'second', notes: 'Change cost', ...fields }
+    }, res);
+    return res;
+  };
   const save = async (payload, staff = estimator) => {
     const res = response();
     await route('/')({
@@ -129,10 +139,22 @@ test('revision requests limit saves to the selected option until approval', asyn
 
   assert.equal((await save({ is_estimator_forward: true })).code, 409);
   assert.equal((await requestRevision({ row_revision: '1' })).code, 400);
-  assert.equal((await requestRevision({ row_revision: '1', option_id: 'missing' })).code, 400);
+  assert.equal((await editRequest('request', designer, { option_id: 'missing' })).code, 400);
   assert.equal((await requestRevision({ row_revision: '0', option_id: 'second' })).code, 409);
   assert.equal((await requestRevision({ row_revision: '1', option_id: 'second' }, designer)).code, 403);
-  assert.equal((await requestRevision({ row_revision: '1', option_id: 'second', notes: 'Change cost' })).data.revision_option_id, 'second');
+  assert.equal((await requestRevision({ row_revision: '1', option_id: 'second', notes: 'Change cost' })).code, 409);
+  const pending = (await editRequest('request')).data;
+  assert.equal(pending.approval_status, 'approved');
+  assert.equal(pending.edit_request.option_id, 'second');
+  assert.equal((await save({})).code, 409);
+  assert.equal((await editRequest('grant')).code, 403);
+  assert.equal((await editRequest('request')).code, 409);
+  assert.equal((await editRequest('decline', approver)).data.edit_request, null);
+  assert.equal((await editRequest('request')).code, 200);
+  assert.equal((await editRequest('grant', approver, { row_revision: '2' })).code, 409);
+  const granted = (await editRequest('grant', approver)).data;
+  assert.equal(granted.revision_option_id, 'second');
+  assert.equal(granted.edit_request, null);
   assert.equal((await approve()).code, 409);
   assert.equal((await save({ activeOptionIndex: 0 })).code, 403);
   assert.equal((await save({ activeOptionIndex: 0 }, designer)).code, 403);
@@ -146,6 +168,101 @@ test('revision requests limit saves to the selected option until approval', asyn
   assert.equal((await approve()).data.revision_option_id, null);
   assert.equal((await save({})).code, 409);
   assert.equal(saves, 1);
+});
+
+test('approved quotation allows adding a new option scoped as a revision without altering existing options', async t => {
+  const existingOpt = { id: 'opt_1', title: 'Option 1', products: [{ id: 'p1', title: 'Approved Board' }] };
+  let row = {
+    id: 2, quote_id: 'AddOpt', quote_version: 2, quote_no: 'AddOpt-V2', row_revision: '10',
+    approval_status: 'approved', is_locked: 0, revision_option_id: null,
+    client_name: 'Client A', options: JSON.stringify([existingOpt])
+  };
+  const route = path => quoteRoutes.stack.find(layer => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
+  const response = () => ({
+    code: 200,
+    status(code) { this.code = code; return this; },
+    json(data) { this.data = data; }
+  });
+  const staff = { name: 'Neethu', department: 'Front Office' };
+  const approver = { name: 'Reviewer', department: 'Admin' };
+
+  t.mock.method(db.pool, 'query', async () => ({ rows: [row] }));
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    if (sql.startsWith('SELECT')) return callback(null, row);
+    if (sql.includes('SET options = ?')) {
+      const updatedOpts = JSON.parse(args[0]);
+      assert.equal(updatedOpts.length, 2);
+      assert.deepEqual(updatedOpts[0], existingOpt);
+      assert.equal(updatedOpts[1].title, 'Option 2');
+      assert.equal(args[1], 1);
+      assert.equal(args[2], updatedOpts[1].id);
+      assert.equal(args[3], 'rejected');
+      row = {
+        ...row,
+        options: args[0],
+        active_option_index: 1,
+        revision_option_id: args[2],
+        approval_status: 'rejected',
+        row_revision: '11'
+      };
+      return callback(null, row);
+    }
+    row = { ...row, revision_option_id: null, approval_status: 'approved', row_revision: '13' };
+    return callback(null, row);
+  });
+  t.mock.method(db, 'run', (sql, args, callback) => {
+    const value = field => args[(sql.slice(0, sql.indexOf(field + ' =')).match(/\?/g) || []).length];
+    const updated = JSON.parse(value('options'));
+    assert.equal(updated[0].products[0].title, 'Approved Board');
+    assert.equal(updated[1].products[0].title, 'New Option Board');
+    row = { ...row, options: JSON.stringify(updated), approval_status: 'pending', row_revision: '12' };
+    callback.call({ row, changes: 1 }, null);
+  });
+
+  const addOption = async (body) => {
+    const res = response();
+    await route('/:id/options')({ params: { id: 'AddOpt' }, staff, body }, res);
+    return res;
+  };
+
+  assert.equal((await addOption({ option: { title: 'Option 2' } })).code, 409);
+  assert.equal((await addOption({ option: { title: 'Option 2' }, row_revision: '9' })).code, 409);
+
+  const added = await addOption({
+    option: { id: 'opt_1', title: 'Option 2', products: [{ id: 'p2', title: 'New Option Board' }] },
+    row_revision: '10'
+  });
+  assert.equal(added.code, 200);
+  assert.equal(added.data.options.length, 2);
+  assert.notEqual(added.data.options[1].id, 'opt_1');
+  assert.equal(added.data.revision_option_id, added.data.options[1].id);
+  assert.equal(added.data.approval_status, 'rejected');
+
+  // Cannot add another option while the new option revision is still open
+  assert.equal((await addOption({ option: { title: 'Option 3' }, row_revision: '11' })).code, 409);
+
+  // Existing approved option (0) cannot be saved, while new option (1) can be forwarded and approved
+  const saveRes0 = response();
+  await route('/')({ staff, body: { quote_id: 'AddOpt', row_revision: '11', options: JSON.parse(row.options), activeOptionIndex: 0 } }, saveRes0);
+  assert.equal(saveRes0.code, 403);
+
+  const saveRes1 = response();
+  await route('/')({
+    staff,
+    body: {
+      quote_id: 'AddOpt', row_revision: '11', options: JSON.parse(row.options),
+      products: [{ id: 'p2', title: 'New Option Board' }], activeOptionIndex: 1, is_estimator_forward: true
+    }
+  }, saveRes1);
+  assert.equal(saveRes1.code, 200);
+  assert.equal(saveRes1.data.approval_status, 'pending');
+
+  const approveRes = response();
+  await route('/:id/approve')({ params: { id: 'AddOpt' }, staff: approver, body: { row_revision: '12' } }, approveRes);
+  assert.equal(approveRes.code, 200);
+  assert.equal(approveRes.data.revision_option_id, null);
+  assert.equal(approveRes.data.approval_status, 'approved');
 });
 
 test('version comparison follows products by id and shows labour and the quoted total once', () => {

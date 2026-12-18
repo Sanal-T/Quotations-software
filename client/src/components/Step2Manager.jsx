@@ -43,6 +43,7 @@ import SearchableSelect from './SearchableSelect';
 import UndoRedoButtons from './UndoRedoButtons';
 import PresetSelector from './PresetSelector';
 import OptionTabs from './OptionTabs';
+import EstimateRevisionBar from './EstimateRevisionBar';
 import ProductTabs from './ProductTabs';
 import ImagePreviewModal from './ImagePreviewModal';
 import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
@@ -167,6 +168,7 @@ export default function Step2Manager({
   updateQuoteData,
   materialsList = [],
   persistQuote,
+  onWorkflowUpdate = null,
   onNextStep,
   onPrevStep,
   canUndo,
@@ -2105,6 +2107,12 @@ export default function Step2Manager({
         <OptionTabs
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
+          onWorkflowUpdate={onWorkflowUpdate}
+          editRequestAction={quoteData.approval_status === 'approved' && (!locked || quoteData.edit_request) && (
+            <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
+              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+          )}
+          isLocked={locked}
           readOnly={readOnly}
           canUndo={canUndo}
           canRedo={canRedo}
@@ -2171,6 +2179,11 @@ export default function Step2Manager({
         </div>
       )}
 
+      {readOnly && (!locked || quoteData.edit_request) && (
+        <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
+          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+      )}
+
       {/* STEP 2 MAIN CONTENT WRAPPER */}
       <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
         {/* PRESET SELECTOR TOOLBAR */}
@@ -2202,6 +2215,8 @@ export default function Step2Manager({
       </div>
 
 
+      </div>
+
       {/* ACTIVE PRODUCT ESTIMATE BANNER (LIGHT & DARK MODE READY) */}
       <div className="bg-gradient-to-r from-amber-50/70 via-white to-slate-50 dark:from-amber-950/20 dark:via-slate-900/60 dark:to-slate-900/40 border border-amber-200/80 dark:border-amber-500/30 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 transition-colors">
         <div className="flex items-center gap-3">
@@ -2226,6 +2241,7 @@ export default function Step2Manager({
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Designer:</span>
                 <input
                   type="text"
+                  readOnly={readOnly}
                   value={currentProduct.designer_name !== undefined ? currentProduct.designer_name : (quoteData.designer_name || '')}
                   onChange={(e) => updateQuoteData({ designer_name: e.target.value })}
                   placeholder="Designer Name"
@@ -2236,6 +2252,7 @@ export default function Step2Manager({
                 <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 uppercase tracking-wide">Estimator:</span>
                 <input
                   type="text"
+                  readOnly={readOnly}
                   value={currentProduct.estimator_name !== undefined ? currentProduct.estimator_name : (quoteData.estimator_name || '')}
                   onChange={(e) => updateQuoteData({ estimator_name: e.target.value })}
                   placeholder="Estimator Name"
@@ -2295,6 +2312,7 @@ export default function Step2Manager({
         </div>
       </div>
 
+      <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
       {/* QUOTATION SPECIFICATIONS & CLIENT METADATA GRID */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-md space-y-3">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-slate-700">
@@ -4438,6 +4456,8 @@ export default function Step2Manager({
         </div>
       )}
 
+      </div>
+
       {/* BOTTOM NAVIGATION */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-4 no-print">
         <button
@@ -4448,6 +4468,11 @@ export default function Step2Manager({
           <span>Back to Designer Section (Step 1)</span>
         </button>
 
+        {readOnly ? (
+          <button type="button" onClick={onNextStep} className="rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-bold text-slate-950">
+            View quotation (Step 3)
+          </button>
+        ) : (
         <div className="flex items-center gap-3">
           <button
             onClick={handleSaveToVault}
@@ -4466,7 +4491,7 @@ export default function Step2Manager({
             <span>Forward to Front Office for Quotation</span>
           </button>
         </div>
-      </div>
+        )}
       </div>
 
       {/* PROFESSIONAL IMAGE PREVIEW & ZOOM MODAL */}

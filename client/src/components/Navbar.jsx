@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 
 import UndoRedoButtons from './UndoRedoButtons';
+import ReviewNotifications from './ReviewNotifications';
 
 export default function Navbar({
   currentUser,
@@ -50,6 +51,7 @@ export default function Navbar({
   redoCount = 0,
   onOpenUndoHistory = null,
   onOpenHistory,
+  onLoadQuote,
   autosaveStatus
 }) {
   const navigate = useNavigate();
@@ -237,6 +239,7 @@ export default function Navbar({
 
         {/* Right Section: Undo/Redo & History, Theme & Profile */}
         <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 relative z-20">
+          {currentUser && <ReviewNotifications key={currentUser.id} currentUser={currentUser} onLoadQuote={onLoadQuote} />}
           
           {/* Undo / Redo & History Toolbar */}
           <div className="shrink-0">

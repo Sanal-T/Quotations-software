@@ -1,11 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Copy, Trash2, Edit2, Check, X, Layers, Sparkles, CheckCircle2, FileText, ChevronRight, HelpCircle } from 'lucide-react';
+import axios from 'axios';
 import { cloneOptionWithSpecs, createDefaultOption } from '../utils/productUtils';
+import { useDialog } from '../context/DialogContext';
 
 export default function OptionTabs({
   quoteData = {},
   updateQuoteData,
+  onWorkflowUpdate = null,
+  editRequestAction = null,
+  isLocked = false,
   readOnly = false,
   showComparisonToggle = false,
   isComparisonActive = false,
@@ -19,6 +24,8 @@ export default function OptionTabs({
   onOpenUndoHistory = null
 }) {
   const tabsContainerRef = useRef(null);
+  const { alert } = useDialog();
+  const [addingOption, setAddingOption] = useState(false);
 
   const baseOptions = Array.isArray(quoteData.options) && quoteData.options.length > 0
     ? quoteData.options
@@ -37,7 +44,10 @@ export default function OptionTabs({
     ? Math.min(Math.max(0, quoteData.activeOptionIndex), baseOptions.length - 1)
     : 0;
   const revisionIndex = baseOptions.findIndex(option => String(option.id) === quoteData.revision_option_id);
+  const isApproved = quoteData.approval_status === 'approved';
+  const locked = Boolean(isLocked || quoteData.is_locked);
   const canManageOptions = !readOnly && !quoteData.revision_option_id;
+  const canAddOption = canManageOptions || (isApproved && !locked && !quoteData.revision_option_id && !quoteData.edit_request && Boolean(quoteData.quote_id));
 
   // Ensure all options display accurate live prices and counts
   const rawOptions = baseOptions.map((opt, idx) => {
@@ -146,11 +156,57 @@ export default function OptionTabs({
     setIsAddModalOpen(true);
   };
 
-  const handleCreateOptionFromModal = () => {
+  const persistNewOption = async (newOption, updatedOptions, insertAfterIndex, targetIndex, extraFields = {}) => {
+    if (isApproved && quoteData.quote_id) {
+      if (addingOption) return;
+      try {
+        setAddingOption(true);
+        const { data: saved } = await axios.post(`/api/quotes/${encodeURIComponent(quoteData.quote_id)}/options`, {
+          option: newOption,
+          insertAfterIndex,
+          row_revision: quoteData.row_revision
+        });
+        if (typeof onWorkflowUpdate === 'function') {
+          onWorkflowUpdate(saved);
+        } else {
+          updateQuoteData(saved);
+        }
+        setIsAddModalOpen(false);
+        if (isComparisonActive && typeof onToggleComparison === 'function') {
+          onToggleComparison(false);
+        }
+        scrollToTab(targetIndex);
+      } catch (err) {
+        await alert({
+          title: 'Unable to Add Option',
+          message: err.response?.data?.error || err.message || 'Failed to add option.',
+          type: 'danger'
+        });
+      } finally {
+        setAddingOption(false);
+      }
+      return;
+    }
+
+    updateQuoteData({
+      options: updatedOptions,
+      activeOptionIndex: targetIndex,
+      products: newOption.products ? newOption.products.map(p => ({ ...p })) : undefined,
+      activeProductIndex: 0,
+      quotation_line_items: null,
+      ...extraFields
+    });
+    setIsAddModalOpen(false);
+    if (isComparisonActive && typeof onToggleComparison === 'function') {
+      onToggleComparison(false);
+    }
+    scrollToTab(targetIndex);
+  };
+
+  const handleCreateOptionFromModal = async () => {
     const nextIndex = rawOptions.length + 1;
     const finalTitle = newOptionTitle.trim() || `Option ${nextIndex}`;
-    
-    // Ensure we clone from the latest live data if copying active option
+
     let sourceOpt = rawOptions[sourceOptionIndex] || rawOptions[0];
     if (sourceOptionIndex === activeIndex) {
       sourceOpt = {
@@ -170,7 +226,6 @@ export default function OptionTabs({
       quoteData.estimator_name || ''
     );
 
-    // Save active option's products in rawOptions before adding new option
     const updatedOptions = rawOptions.map((opt, oIdx) => {
       if (oIdx === activeIndex) {
         return {
@@ -187,26 +242,15 @@ export default function OptionTabs({
     updatedOptions.push(newOption);
 
     const isBlank = copyMode === 'blank';
-    updateQuoteData({
-      options: updatedOptions,
-      activeOptionIndex: rawOptions.length,
-      products: newOption.products ? newOption.products.map(p => ({ ...p })) : undefined,
-      activeProductIndex: 0,
-      quotation_line_items: null,
+    await persistNewOption(newOption, updatedOptions, null, rawOptions.length, {
       custom_amount_override: false,
       custom_rounded_total: undefined,
       rounded_total: isBlank ? 0 : (newOption.rounded_total || 0),
       grand_total: isBlank ? 0 : (newOption.grand_total || 0)
     });
-
-    setIsAddModalOpen(false);
-    if (isComparisonActive && typeof onToggleComparison === 'function') {
-      onToggleComparison(false);
-    }
-    scrollToTab(rawOptions.length);
   };
 
-  const handleQuickDuplicate = (idx, e) => {
+  const handleQuickDuplicate = async (idx, e) => {
     e.stopPropagation();
     let sourceOpt = rawOptions[idx];
     if (!sourceOpt) return;
@@ -246,19 +290,7 @@ export default function OptionTabs({
     });
 
     updated.splice(idx + 1, 0, newOption);
-
-    updateQuoteData({
-      options: updated,
-      activeOptionIndex: idx + 1,
-      products: newOption.products ? newOption.products.map(p => ({ ...p })) : undefined,
-      activeProductIndex: 0,
-      quotation_line_items: null
-    });
-
-    if (isComparisonActive && typeof onToggleComparison === 'function') {
-      onToggleComparison(false);
-    }
-    scrollToTab(idx + 1);
+    await persistNewOption(newOption, updated, idx, idx + 1);
   };
 
   const handleConfirmDelete = () => {
@@ -320,6 +352,7 @@ export default function OptionTabs({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {editRequestAction}
           {showComparisonToggle && (
             <button
               type="button"
@@ -336,9 +369,10 @@ export default function OptionTabs({
             </button>
           )}
 
-          {canManageOptions && (
+          {canAddOption && (
             <button
               type="button"
+              disabled={addingOption}
               onClick={handleOpenAddModal}
               className="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 hover:border-amber-500/50 transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer active:scale-95"
               title="Add a new quotation option with spec-copying"
@@ -457,12 +491,13 @@ export default function OptionTabs({
               )}
 
               {/* Action Buttons: Duplicate & Delete */}
-              {canManageOptions && !isEditing && (
+              {canAddOption && !isEditing && (
                 <div className={`flex items-center gap-1 pl-1 ml-1 border-l opacity-60 group-hover:opacity-100 transition-opacity ${
                   isActive ? 'border-amber-500/30 dark:border-amber-400/30' : 'border-slate-200 dark:border-white/[0.08]'
                 }`}>
                   <button
                     type="button"
+                    disabled={addingOption}
                     onClick={e => handleQuickDuplicate(idx, e)}
                     className="p-1 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.1] text-slate-500 dark:text-slate-400 transition-colors"
                     title="Quick Duplicate (Copy all specs & materials)"
@@ -470,7 +505,7 @@ export default function OptionTabs({
                     <Copy className="w-3 h-3" />
                   </button>
 
-                  {rawOptions.length > 1 && (
+                  {canManageOptions && rawOptions.length > 1 && (
                     <button
                       type="button"
                       onClick={e => {
@@ -491,7 +526,7 @@ export default function OptionTabs({
       </div>
 
       {/* MODAL: ADD OPTION WITH SPEC COPYING (PORTALED TO BODY TO PREVENT PARENT OVERFLOW TRAPPING) */}
-      {canManageOptions && isAddModalOpen && typeof document !== 'undefined' && createPortal(
+      {canAddOption && isAddModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={(e) => {

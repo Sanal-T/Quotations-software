@@ -4,11 +4,12 @@ import axios from 'axios';
 // During a rolling update an older API may still return full quotations.
 const summaryFields = ['id', 'quote_id', 'quote_number', 'category', 'category_ref_no', 'client_name',
   'project_name', 'place', 'quote_date', 'designer_name', 'rounded_total', 'grand_total', 'status',
-  'approval_status', 'is_locked', 'locked_by', 'saved_to_vault', 'created_at', 'updated_at', 'row_revision'];
+  'approval_status', 'revision_option_id', 'edit_request', 'is_locked', 'locked_by', 'saved_to_vault', 'created_at', 'updated_at', 'row_revision'];
 
 export function useQuoteList(endpoint) {
   const [quotes, setQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [unreadReviewCounts, setUnreadReviewCounts] = useState(new Map());
   const pending = useRef(null);
   const lastFetch = useRef(0);
   const pollDelay = useRef(2500);
@@ -52,5 +53,32 @@ export function useQuoteList(endpoint) {
       pending.current = null;
     };
   }, [refresh]);
-  return { quotes, setQuotes, loading, refresh };
+
+  useEffect(() => {
+    let active = true;
+    let pendingRequest = false;
+    const loadCounts = async () => {
+      if (document.hidden || pendingRequest) return;
+      pendingRequest = true;
+      try {
+        const { data } = await axios.get('/api/quotation-reviews/notifications/unread-counts');
+        if (active) setUnreadReviewCounts(new Map(data.map(row => [String(row.quote_id), row.count])));
+      } catch {
+        // Existing quotations stay available while review notifications reconnect.
+      } finally { pendingRequest = false; }
+    };
+    loadCounts();
+    const timer = window.setInterval(loadCounts, 15000);
+    window.addEventListener('focus', loadCounts);
+    window.addEventListener('quotation-review-read', loadCounts);
+    document.addEventListener('visibilitychange', loadCounts);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', loadCounts);
+      window.removeEventListener('quotation-review-read', loadCounts);
+      document.removeEventListener('visibilitychange', loadCounts);
+    };
+  }, []);
+  return { quotes, setQuotes, loading, refresh, unreadReviewCounts };
 }

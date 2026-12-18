@@ -35,6 +35,7 @@ import {
 import SearchableSelect from './SearchableSelect';
 import PresetSelector from './PresetSelector';
 import OptionTabs from './OptionTabs';
+import EstimateRevisionBar from './EstimateRevisionBar';
 import ProductTabs from './ProductTabs';
 import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
 import AddCustomMaterialModal from './AddCustomMaterialModal';
@@ -55,6 +56,7 @@ export default function Step1Designer({
   materialsList = [],
   onRefreshMaterials,
   persistQuote,
+  onWorkflowUpdate = null,
   onNextStep,
   canUndo,
   canRedo,
@@ -1428,6 +1430,12 @@ export default function Step1Designer({
         <OptionTabs
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
+          onWorkflowUpdate={onWorkflowUpdate}
+          editRequestAction={quoteData.approval_status === 'approved' && (!locked || quoteData.edit_request) && (
+            <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
+              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+          )}
+          isLocked={locked}
           readOnly={readOnly}
           canUndo={canUndo}
           canRedo={canRedo}
@@ -1492,6 +1500,11 @@ export default function Step1Designer({
             )}
           </div>
         </div>
+      )}
+
+      {readOnly && (!locked || quoteData.edit_request) && (
+        <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
+          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
       )}
 
       {/* STEP 1 MAIN CONTENT WRAPPER */}
@@ -2469,7 +2482,16 @@ export default function Step1Designer({
         </div>
       </div>
 
+      </div>
+
       {/* BOTTOM ACTION: FORWARD TO COST MANAGER */}
+      {readOnly ? (
+        currentUser?.department !== 'Designers' && (
+          <button type="button" onClick={onNextStep} className="rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-bold text-slate-950">
+            View cost estimate (Step 2)
+          </button>
+        )
+      ) : (
       <div className="flex flex-wrap items-center justify-end gap-3 pt-4 no-print">
         <button
           onClick={handleForwardToCostManager}
@@ -2479,7 +2501,7 @@ export default function Step1Designer({
           <span>Forward Design Specifications to Cost Manager</span>
         </button>
       </div>
-      </div>
+      )}
 
       {/* PROFESSIONAL IMAGE PREVIEW & ZOOM MODAL */}
       <ImagePreviewModal

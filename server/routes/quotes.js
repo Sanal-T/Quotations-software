@@ -586,7 +586,7 @@ router.post('/create-draft', (req, res) => {
 // GET /api/quotes or /api/saved-quotes - List all quotations with full details & category ref numbers
 const listFields = ['id', 'quote_id', 'quote_number', 'category', 'category_ref_no', 'client_name',
   'project_name', 'place', 'quote_date', 'designer_name', 'rounded_total', 'grand_total', 'status',
-  'approval_status', 'is_locked', 'locked_by', 'saved_to_vault', 'created_at', 'updated_at', 'row_revision'];
+  'approval_status', 'revision_option_id', 'edit_request', 'is_locked', 'locked_by', 'saved_to_vault', 'created_at', 'updated_at', 'row_revision'];
 
 function formatQuoteSummary(row, refNo) {
   const quote = formatFullQuotationRow(row, refNo);
@@ -598,7 +598,7 @@ router.get('/', (req, res) => {
   const columns = summary
     ? `id, quote_id, category, category_ref_no, client_name, project_name, place, quote_date,
        designer_name, rounded_total, grand_total, pre_tax_total, subtotal, status, approval_status,
-       is_locked, locked_by, saved_to_vault, created_at, updated_at,
+       revision_option_id, edit_request, is_locked, locked_by, saved_to_vault, created_at, updated_at,
        CASE WHEN COALESCE(rounded_total, 0) = 0 THEN products END AS products`
     : '*';
   const query = `SELECT ${columns}, xmin::text AS row_revision FROM quotations ORDER BY NULLIF(REGEXP_REPLACE(COALESCE(quote_id, ''), '[^0-9]', '', 'g'), '')::BIGINT DESC NULLS LAST, id DESC`;
@@ -1207,6 +1207,7 @@ router.post('/:id/approve', async (req, res) => {
     if (row.revision_option_id && row.approval_status !== 'pending') {
       return res.status(409).json({ error: 'Forward the revised option for approval first.' });
     }
+    if (row.edit_request) return res.status(409).json({ error: 'Resolve the pending edit request first.' });
   } catch {
     return res.status(503).json({ error: 'Unable to verify the saved quotation.' });
   }
@@ -1246,6 +1247,77 @@ router.post('/:id/approve', async (req, res) => {
   );
 });
 
+// Request editing of one approved option, or resolve a pending request.
+router.post('/:id/edit-request', async (req, res) => {
+  const quoteId = req.params.id;
+  const user = req.staff;
+  const { action, row_revision: revision, option_id: optionId } = req.body || {};
+  if (!['request', 'grant', 'decline'].includes(action)) {
+    return res.status(400).json({ error: 'Invalid edit request action.' });
+  }
+  if (action !== 'request' && !isAuthorizedApprover(user)) {
+    return res.status(403).json({ error: 'Only an approver can decide edit requests.' });
+  }
+  if (!revision) return res.status(409).json({ error: 'Reload the quotation before continuing.' });
+
+  try {
+    const { rows: [row] } = await db.pool.query(
+      'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = $1', [quoteId]
+    );
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    if (row.row_revision !== String(revision)) {
+      return res.status(409).json({ error: 'The quotation changed. Reload before continuing.' });
+    }
+    if (row.approval_status !== 'approved' || row.revision_option_id) {
+      return res.status(409).json({ error: 'Only approved quotations can receive edit requests.' });
+    }
+    if (row.is_locked && action !== 'decline') {
+      return res.status(403).json({ error: 'Unlock the quotation before continuing.' });
+    }
+    const pending = row.edit_request;
+    if (action === 'request' && pending) {
+      return res.status(409).json({ error: 'An edit request is already pending.' });
+    }
+    if (action !== 'request' && !pending) {
+      return res.status(409).json({ error: 'There is no pending edit request.' });
+    }
+    const targetId = action === 'request' ? optionId : pending.option_id;
+    const options = formatFullQuotationRow(row).options;
+    const index = options.findIndex(option => String(option.id) === targetId);
+    if (index < 0 || options.filter(option => String(option.id) === targetId).length !== 1) {
+      return res.status(400).json({ error: 'Select a valid quotation option.' });
+    }
+    const request = action === 'request' ? {
+      option_id: targetId,
+      requested_by: user.name || user.username || 'Staff',
+      requested_at: new Date().toISOString(),
+      notes: String(req.body.notes || '').trim() || 'Estimate editing requested'
+    } : pending;
+    const grant = action === 'grant';
+    const changes = grant
+      ? "edit_request = NULL, approval_status = 'rejected', revision_option_id = ?, approved_by = NULL, approved_at = NULL, approval_notes = ?, status = 'Estimator Part'"
+      : 'edit_request = ?::jsonb';
+    const values = grant ? [targetId, request.notes] : [action === 'request' ? JSON.stringify(request) : null];
+    const label = { request: 'Edit requested', grant: 'Editing granted', decline: 'Edit request declined' }[action];
+    return db.get(
+      `UPDATE quotations SET ${changes}, updated_at = CURRENT_TIMESTAMP
+       WHERE quote_id = ? AND xmin::text = ?
+       RETURNING *, xmin::text AS row_revision`,
+      [...values, quoteId, String(revision)],
+      (error, saved) => {
+        if (error) return res.status(500).json({ error: 'Unable to process edit request.' });
+        if (!saved) return res.status(409).json({ error: 'The quotation changed. Reload before continuing.' });
+        logQuotationActivity(quoteId, user, { request: 'EDIT_REQUESTED', grant: 'EDIT_GRANTED', decline: 'EDIT_DECLINED' }[action],
+          `${label} for Option ${index + 1} (${options[index].title}): ${request.notes}`, { ...request });
+        return res.json(formatFullQuotationRow(saved));
+      }
+    );
+  } catch (error) {
+    console.error('Error processing edit request:', error);
+    return res.status(500).json({ error: 'Unable to process edit request.' });
+  }
+});
+
 // POST /api/quotes/:id/reject - Request revision / send back to Estimator Part
 router.post('/:id/reject', async (req, res) => {
   const quoteId = req.params.id;
@@ -1272,6 +1344,9 @@ router.post('/:id/reject', async (req, res) => {
       return res.status(409).json({ error: 'The quotation changed. Reload before requesting a revision.' });
     }
     if (row.is_locked) return res.status(403).json({ error: 'Unlock the quotation before requesting a revision.' });
+    if (row.approval_status === 'approved') {
+      return res.status(409).json({ error: 'Request editing and have an approver grant permission first.' });
+    }
     const options = formatFullQuotationRow(row).options;
     const optionIndex = options.findIndex(option => String(option.id) === optionId);
     if (optionIndex < 0 || options.filter(option => String(option.id) === optionId).length !== 1) {
@@ -1304,6 +1379,120 @@ router.post('/:id/reject', async (req, res) => {
   } catch (error) {
     console.error('Error requesting an option revision:', error);
     return res.status(500).json({ error: 'Unable to request an option revision.' });
+  }
+});
+
+// POST /api/quotes/:id/options - Add a new option (even on an approved quotation, scoped via revision_option_id)
+router.post('/:id/options', async (req, res) => {
+  const quoteId = req.params.id;
+  const user = req.staff;
+  const { option: rawOption, insertAfterIndex, row_revision: revision } = req.body || {};
+
+  if (!rawOption || typeof rawOption !== 'object') {
+    return res.status(400).json({ error: 'Valid option data is required.' });
+  }
+  if (!revision) {
+    return res.status(409).json({ error: 'Reload the quotation before adding an option.' });
+  }
+
+  try {
+    const { rows: [row] } = await db.pool.query(
+      'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = $1',
+      [quoteId]
+    );
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    if (row.row_revision !== String(revision)) {
+      return res.status(409).json({ error: 'The quotation changed. Reload before adding an option.' });
+    }
+    if (row.is_locked) {
+      return res.status(403).json({ error: 'Unlock the quotation before adding an option.' });
+    }
+    if (row.revision_option_id) {
+      return res.status(409).json({ error: 'Finish or approve the current option revision before adding another option.' });
+    }
+    if (row.edit_request) {
+      return res.status(409).json({ error: 'Resolve the pending edit request before adding another option.' });
+    }
+
+    const storedOptions = readStoredOptions(row.options);
+    const savedOptions = storedOptions.length ? storedOptions : formatFullQuotationRow(row).options;
+    const existingIds = new Set(savedOptions.map((o, idx) => String(o?.id || `opt_${idx + 1}`)));
+    const roundClientTotal = savedOptions.some(o => o?.round_client_total === true);
+
+    let optionId = rawOption.id ? String(rawOption.id) : '';
+    if (!optionId || existingIds.has(optionId)) {
+      optionId = `opt_${Date.now()}_${savedOptions.length + 1}`;
+      while (existingIds.has(optionId)) {
+        optionId = `opt_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      }
+    }
+
+    const newOption = {
+      ...rawOption,
+      id: optionId,
+      option_key: rawOption.option_key || `Option ${savedOptions.length + 1}`,
+      title: (rawOption.title && String(rawOption.title).trim()) || `Option ${savedOptions.length + 1}`,
+      round_client_total: roundClientTotal
+    };
+
+    const nextOptions = [...savedOptions];
+    const hasInsertPos = Number.isInteger(insertAfterIndex) && insertAfterIndex >= 0 && insertAfterIndex < savedOptions.length;
+    const insertedIndex = hasInsertPos ? insertAfterIndex + 1 : savedOptions.length;
+    nextOptions.splice(insertedIndex, 0, newOption);
+
+    const wasApproved = row.approval_status === 'approved';
+    const nextRevisionOptionId = wasApproved ? optionId : null;
+    const nextApprovalStatus = wasApproved ? 'rejected' : row.approval_status;
+    const nextApprovedBy = wasApproved ? null : row.approved_by;
+    const nextApprovedAt = wasApproved ? null : row.approved_at;
+    const nextApprovalNotes = wasApproved
+      ? `New option "${newOption.title}" added after approval. Forward for approval when ready.`
+      : row.approval_notes;
+    const nextStatus = wasApproved
+      ? (user?.department === 'Designers' ? 'Designer Part' : 'Estimator Part')
+      : row.status;
+
+    return db.get(
+      `UPDATE quotations
+       SET options = ?,
+           active_option_index = ?,
+           revision_option_id = ?,
+           approval_status = ?,
+           approved_by = ?,
+           approved_at = ?,
+           approval_notes = ?,
+           status = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE quote_id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0
+       RETURNING *, xmin::text AS row_revision`,
+      [
+        JSON.stringify(nextOptions),
+        insertedIndex,
+        nextRevisionOptionId,
+        nextApprovalStatus,
+        nextApprovedBy,
+        nextApprovedAt,
+        nextApprovalNotes,
+        nextStatus,
+        quoteId,
+        String(revision)
+      ],
+      (error, saved) => {
+        if (error) return res.status(500).json({ error: 'Unable to add quotation option.' });
+        if (!saved) return res.status(409).json({ error: 'The quotation changed. Reload before adding an option.' });
+        logQuotationActivity(
+          quoteId,
+          user,
+          'OPTION_ADDED',
+          `Added Option ${insertedIndex + 1} (${newOption.title})${wasApproved ? ' after approval' : ''}`,
+          { option_id: optionId, after_approval: wasApproved }
+        );
+        return res.json(formatFullQuotationRow(saved));
+      }
+    );
+  } catch (error) {
+    console.error('Error adding quotation option:', error);
+    return res.status(500).json({ error: 'Unable to add quotation option.' });
   }
 });
 
