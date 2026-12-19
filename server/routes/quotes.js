@@ -1692,8 +1692,8 @@ router.delete('/:id', (req, res) => {
       });
     }
 
-    if (row.revision_option_id) {
-      return res.status(403).json({ error: 'A quotation with an open option revision cannot be deleted.' });
+    if (row.revision_option_id && !isAuthorizedApprover(req.staff)) {
+      return res.status(403).json({ error: 'Only an approver can delete a quotation with an open option revision.' });
     }
     db.run("DELETE FROM quotations WHERE id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0", [row.id, row.row_revision], function(err) {
       if (err) {

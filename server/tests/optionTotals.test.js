@@ -59,6 +59,36 @@ test('removing a saved quotation changes only its vault membership', async t => 
   assert.equal(row.saved_to_vault, 1);
 });
 
+test('only approvers can delete quotations with open revisions and locked quotations remain protected', async t => {
+  const remove = quoteRoutes.stack.find(layer => layer.route?.path === '/:id' && layer.route.methods.delete).route.stack[0].handle;
+  const row = { id: 70, quote_id: 'DeleteFixture', row_revision: '8', revision_option_id: 'option1', is_locked: 0 };
+  t.mock.method(db, 'get', (sql, args, callback) => callback(null, row));
+  let deletes = 0;
+  t.mock.method(db, 'run', (sql, args, callback) => {
+    if (sql.startsWith('DELETE FROM quotations')) {
+      assert.deepEqual(args, [row.id, row.row_revision]);
+      deletes++;
+    }
+    callback.call({ changes: 1 }, null);
+  });
+  async function attempt(staff) {
+    const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+    await remove({ baseUrl: '/api/quotes', params: { id: String(row.id) }, staff }, res);
+    return res;
+  }
+  const employee = { id: 1, name: 'Staff', department: 'Cost Managers' };
+  const approver = { id: 2, name: 'Reviewer', department: 'Admin' };
+  assert.equal((await attempt(employee)).code, 403);
+  row.is_locked = 1;
+  assert.equal((await attempt(approver)).code, 403);
+  assert.equal(deletes, 0);
+  row.is_locked = 0;
+  const deleted = await attempt(approver);
+  assert.equal(deleted.code, 200);
+  assert.equal(deleted.data.deletedQuote.revision_option_id, 'option1');
+  assert.equal(deletes, 1);
+});
+
 test('revision requests limit saves to the selected option until approval', async t => {
   const options = ['first', 'second'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
   let row = {

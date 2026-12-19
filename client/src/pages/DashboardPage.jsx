@@ -85,7 +85,7 @@ export default function DashboardPage({
       console.error('Redo delete quote error:', err);
       await alert({
         title: 'Error Deleting Quotation',
-        message: 'Failed to re-delete quotation. Please try again.',
+        message: err.response?.status < 500 && err.response?.data?.error || 'Failed to re-delete quotation. Please try again.',
         type: 'danger'
       });
     }
@@ -119,7 +119,7 @@ export default function DashboardPage({
       console.error('Delete quote error:', err);
       await alert({
         title: 'Error Deleting Quotation',
-        message: 'Failed to delete quotation from database. Please try again.',
+        message: err.response?.status < 500 && err.response?.data?.error || 'Failed to delete quotation from database. Please try again.',
         type: 'danger'
       });
     }
