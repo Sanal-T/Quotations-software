@@ -162,12 +162,32 @@ export const STANDARD_OPERATIONAL_CHARGES = [
   { id: 'transportation_charges', name: 'Transportation Charges', rate: 40, unit: 'Km', size: '-', hint: '40/km' }
 ];
 
+const LABOUR_CHARGE_GROUPS = [
+  { label: 'Operational & Processing', charges: STANDARD_OPERATIONAL_CHARGES },
+  {
+    label: 'Production Labour',
+    charges: [
+      { id: 'default_labour', name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0 },
+      ...PRODUCTION_LABOUR_PRESETS.map(preset => ({
+        ...preset, id: `labour_${preset.id}`, name: preset.label, unit: 'LS'
+      }))
+    ]
+  },
+  {
+    label: 'CNC Cutting by Thickness',
+    charges: CNC_CUTTING_THICKNESS_PRESETS.map(preset => ({
+      ...preset, id: `cnc_${preset.id}`, name: 'CNC Cutting Charge', unit: 'Sq.Ft', label: `CNC Cutting - ${preset.size}`
+    }))
+  }
+];
+
 export default function Step2Manager({
   currentUser,
   quoteData,
   updateQuoteData,
   materialsList = [],
   persistQuote,
+  saveBeforeApproval,
   onWorkflowUpdate = null,
   onNextStep,
   onPrevStep,
@@ -204,6 +224,7 @@ export default function Step2Manager({
 
   // New Custom Labor Charge Modal / Form State
   const [newLaborName, setNewLaborName] = useState('');
+  const [newLaborPreset, setNewLaborPreset] = useState('');
   const [newLaborSize, setNewLaborSize] = useState('-');
   const [newLaborUnit, setNewLaborUnit] = useState('Job');
   const [newLaborQty, setNewLaborQty] = useState('1');
@@ -1502,7 +1523,8 @@ export default function Step2Manager({
     const cleanName = String(name || '').trim();
     if (!cleanName) return;
     const baseKey = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '_');
-    const q = parseFloat(qty) || 1;
+    const parsedQty = parseFloat(qty);
+    const q = Number.isFinite(parsedQty) ? parsedQty : 1;
     const r = parseFloat(rate) || 0;
     const amt = amount !== undefined && amount !== '' ? (parseFloat(amount) || 0) : Number((q * r).toFixed(2));
     const newRow = { name: cleanName, size: String(size || '-').trim() || '-', unit, qty: q, rate: r, amount: amt };
@@ -1519,6 +1541,16 @@ export default function Step2Manager({
     scrollToRowElement('tbody tr[data-labor-row="true"]', false);
   };
 
+  const handleSelectLaborPreset = (id) => {
+    setNewLaborPreset(id);
+    const preset = LABOUR_CHARGE_GROUPS.flatMap(group => group.charges).find(charge => charge.id === id);
+    setNewLaborName(preset?.name ?? '');
+    setNewLaborSize(preset?.size ?? '-');
+    setNewLaborUnit(preset?.unit ?? 'Job');
+    setNewLaborRate(preset ? String(preset.rate) : '');
+    setNewLaborAmount(preset ? ((parseFloat(newLaborQty) || 0) * preset.rate).toFixed(2) : '');
+  };
+
   const handleAddCustomLabor = (e) => {
     e.preventDefault();
     if (!newLaborName.trim()) return;
@@ -1532,6 +1564,7 @@ export default function Step2Manager({
       amount: newLaborAmount
     });
     setNewLaborName('');
+    setNewLaborPreset('');
     setNewLaborSize('-');
     setNewLaborUnit('Job');
     setNewLaborQty('1');
@@ -2108,9 +2141,9 @@ export default function Step2Manager({
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           onWorkflowUpdate={onWorkflowUpdate}
-          editRequestAction={quoteData.approval_status === 'approved' && (!locked || quoteData.edit_request) && (
+          editRequestAction={(quoteData.approval_status === 'approved' || isRevisionOptionReadOnly(quoteData)) && (!locked || quoteData.edit_request) && (
             <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
-              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
           )}
           isLocked={locked}
           readOnly={readOnly}
@@ -2179,9 +2212,9 @@ export default function Step2Manager({
         </div>
       )}
 
-      {readOnly && (!locked || quoteData.edit_request) && (
+      {(readOnly && !locked || quoteData.edit_request) && (
         <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
-          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
       )}
 
       {/* STEP 2 MAIN CONTENT WRAPPER */}
@@ -3746,15 +3779,37 @@ export default function Step2Manager({
         {showAddLaborInput && (
           <form onSubmit={handleAddCustomLabor} className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center gap-3 animate-fadeIn">
             <div className="flex-1 min-w-[220px]">
-              <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Charge Type</label>
-              <input
-                type="text"
-                value={newLaborName}
-                onChange={(e) => setNewLaborName(e.target.value)}
-                placeholder="e.g. Special Crane Lift / Sampling"
-                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-bold text-slate-900 dark:text-white outline-none"
+              <label htmlFor="new-labour-preset" className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Charge Type</label>
+              <select
+                id="new-labour-preset"
+                value={newLaborPreset}
+                onChange={(e) => handleSelectLaborPreset(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-bold text-slate-900 dark:text-white outline-none cursor-pointer"
                 required
-              />
+              >
+                <option value="" disabled>Select charge type</option>
+                {LABOUR_CHARGE_GROUPS.map(group => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.charges.map(charge => (
+                      <option key={charge.id} value={charge.id}>
+                        {charge.label || charge.name} (₹{charge.rate}/{charge.unit})
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value="custom">Custom Charge</option>
+              </select>
+              {newLaborPreset === 'custom' && (
+                <input
+                  type="text"
+                  aria-label="Custom charge name"
+                  value={newLaborName}
+                  onChange={(e) => setNewLaborName(e.target.value)}
+                  placeholder="e.g. Special Crane Lift / Sampling"
+                  className="mt-2 w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-bold text-slate-900 dark:text-white outline-none"
+                  required
+                />
+              )}
             </div>
             <div className="w-28">
               <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Size / Specs</label>
@@ -3782,9 +3837,10 @@ export default function Step2Manager({
               <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Quantity</label>
               <input
                 type="number"
-                step="0.5"
+                step="any"
                 min="0"
                 value={newLaborQty}
+                required
                 onChange={(e) => {
                   const q = e.target.value;
                   setNewLaborQty(q);
@@ -3800,13 +3856,13 @@ export default function Step2Manager({
               <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Rate (₹)</label>
               <input
                 type="number"
-                step="1"
+                step="0.01"
                 min="0"
                 value={newLaborRate}
                 onChange={(e) => {
                   const r = e.target.value;
                   setNewLaborRate(r);
-                  setNewLaborAmount(((parseFloat(newLaborQty) || 1) * (parseFloat(r) || 0)).toFixed(2));
+                  setNewLaborAmount(((parseFloat(newLaborQty) || 0) * (parseFloat(r) || 0)).toFixed(2));
                 }}
                 placeholder="Rate (₹)"
                 className="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 text-xs font-mono font-bold text-slate-900 dark:text-white outline-none text-right"
@@ -3816,13 +3872,13 @@ export default function Step2Manager({
               <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-slate-400 mb-1">Amount (₹)</label>
               <input
                 type="number"
-                step="1"
+                step="0.01"
                 min="0"
                 value={newLaborAmount}
                 onChange={(e) => {
                   const a = e.target.value;
                   setNewLaborAmount(a);
-                  const q = parseFloat(newLaborQty) || 1;
+                  const q = parseFloat(newLaborQty) || 0;
                   if (q > 0) {
                     setNewLaborRate(((parseFloat(a) || 0) / q).toFixed(2));
                   }

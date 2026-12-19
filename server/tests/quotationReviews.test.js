@@ -44,7 +44,7 @@ test('PostgreSQL review workflow saves comments, revisions, replies and notifica
     await connection.query(`SET LOCAL search_path TO ${schema}, pg_catalog`);
     await connection.query(`CREATE TABLE quotations (id integer PRIMARY KEY, quote_id text UNIQUE, quote_no text,
       project_name text, designer_name text, estimator_name text, options text, active_option_index integer,
-      quote_version integer, approval_status text, revision_option_id text, edit_request jsonb, is_locked integer,
+      quote_version integer, approval_status text, revision_option_id text, additional_revision_option_ids jsonb DEFAULT '[]'::jsonb, edit_request jsonb, is_locked integer,
       approved_by text, approved_at timestamptz, approval_notes text, status text, updated_at timestamptz)`);
     await connection.query('CREATE TABLE users (id integer, name text, department text)');
     await connection.query(`CREATE TABLE quotation_activity_logs (quote_id text, user_name text, user_designation text,

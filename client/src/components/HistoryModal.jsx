@@ -53,7 +53,7 @@ export default function HistoryModal({ isOpen, onClose, onLoadQuote, onCloneQuot
       console.error('Delete quote error:', err);
       await alert({
         title: 'Error Deleting Quotation',
-        message: 'Failed to delete quotation from database.',
+        message: err.response?.status < 500 && err.response?.data?.error || 'Failed to delete quotation from database.',
         type: 'danger'
       });
     }
