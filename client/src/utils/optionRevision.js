@@ -5,8 +5,14 @@ export function revisionOptionIndex(quote) {
   return (quote.options || []).findIndex(option => String(option.id) === quote.revision_option_id);
 }
 
+export function revisionOptionIndexes(quote) {
+  if (!quote?.revision_option_id) return [];
+  const ids = new Set([quote.revision_option_id, ...(quote.additional_revision_option_ids || [])]);
+  return (quote.options || []).flatMap((option, index) => ids.has(String(option.id)) ? [index] : []);
+}
+
 export function isRevisionOptionReadOnly(quote) {
-  return Boolean(quote?.revision_option_id) && revisionOptionIndex(quote) !== quote.activeOptionIndex;
+  return Boolean(quote?.revision_option_id) && !revisionOptionIndexes(quote).includes(quote.activeOptionIndex ?? quote.active_option_index);
 }
 
 export function viewQuoteOption(quote, index) {
@@ -38,7 +44,7 @@ export function viewQuoteOption(quote, index) {
 
 export function loadQuoteForEditing(quote) {
   const index = revisionOptionIndex(quote);
-  return index !== -1 && index !== (quote.activeOptionIndex ?? quote.active_option_index)
+  return index !== -1 && isRevisionOptionReadOnly(quote)
     ? viewQuoteOption(quote, index)
     : recalculateQuoteTotals(quote);
 }

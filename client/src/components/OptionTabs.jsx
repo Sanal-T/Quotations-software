@@ -4,6 +4,7 @@ import { Plus, Copy, Trash2, Edit2, Check, X, Layers, Sparkles, CheckCircle2, Fi
 import axios from 'axios';
 import { cloneOptionWithSpecs, createDefaultOption } from '../utils/productUtils';
 import { useDialog } from '../context/DialogContext';
+import { revisionOptionIndexes } from '../utils/optionRevision';
 
 export default function OptionTabs({
   quoteData = {},
@@ -43,7 +44,7 @@ export default function OptionTabs({
   const activeIndex = typeof quoteData.activeOptionIndex === 'number'
     ? Math.min(Math.max(0, quoteData.activeOptionIndex), baseOptions.length - 1)
     : 0;
-  const revisionIndex = baseOptions.findIndex(option => String(option.id) === quoteData.revision_option_id);
+  const revisionIndexes = revisionOptionIndexes(quoteData);
   const isApproved = quoteData.approval_status === 'approved';
   const locked = Boolean(isLocked || quoteData.is_locked);
   const canManageOptions = !readOnly && !quoteData.revision_option_id;
@@ -135,7 +136,7 @@ export default function OptionTabs({
     const title = editTitle.trim();
     if (title) {
       if (quoteData.revision_option_id) {
-        if (!readOnly && idx === activeIndex && idx === revisionIndex) updateQuoteData({ optionTitle: title });
+        if (!readOnly && idx === activeIndex && revisionIndexes.includes(idx)) updateQuoteData({ optionTitle: title });
       } else {
         updateQuoteData({ options: rawOptions.map((option, index) => index === idx ? { ...option, title } : option) });
       }
@@ -384,9 +385,11 @@ export default function OptionTabs({
         </div>
       </div>
 
-      {revisionIndex >= 0 && (
+      {revisionIndexes.length > 0 && (
         <p role="status" className="mb-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
-          Revision requested for Option {revisionIndex + 1}. Other options are read-only.
+          {revisionIndexes.length === 1
+            ? `Revision requested for Option ${revisionIndexes[0] + 1}. Other options are read-only.`
+            : `Editing granted for Options ${revisionIndexes.map(idx => idx + 1).join(', ')}.`}
           {quoteData.approval_status === 'rejected' && quoteData.approval_notes && (
             <span className="block mt-1 font-normal">{quoteData.approval_notes}</span>
           )}
@@ -400,7 +403,7 @@ export default function OptionTabs({
       >
         {rawOptions.map((opt, idx) => {
           const isActive = idx === activeIndex && !isComparisonActive;
-          const canRename = canManageOptions || (!readOnly && isActive && idx === revisionIndex);
+          const canRename = canManageOptions || (!readOnly && isActive && revisionIndexes.includes(idx));
           const isEditing = canRename && editingIndex === idx;
           const optTotal = parseFloat(opt.rounded_total) || 0;
           const prodCount = Array.isArray(opt.products) ? opt.products.length : 1;
@@ -474,9 +477,9 @@ export default function OptionTabs({
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 text-[10px] mt-0.5">
-                    {revisionIndex >= 0 && (
+                    {revisionIndexes.length > 0 && (
                       <span className="font-semibold text-amber-700 dark:text-amber-300">
-                        {idx === revisionIndex ? 'Revision' : 'Read-only'}
+                        {revisionIndexes.includes(idx) ? 'Revision' : 'Read-only'}
                       </span>
                     )}
                     <span className={isActive ? 'text-slate-700 dark:text-slate-300 font-medium' : 'text-slate-500 dark:text-slate-400 font-medium'}>

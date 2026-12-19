@@ -162,7 +162,7 @@ async function versions(req, res) {
             v.snapshot->>'rounded_total' AS total, v.snapshot->>'active_option_index' AS option_index,
             v.snapshot->>'quote_no' AS quote_no,
             v.snapshot - ARRAY['updated_at', 'created_at', 'active_option_index', 'status',
-              'approval_status', 'approved_at', 'approved_by', 'approval_notes', 'revision_option_id', 'edit_request',
+              'approval_status', 'approved_at', 'approved_by', 'approval_notes', 'revision_option_id', 'additional_revision_option_ids', 'edit_request',
               'saved_to_vault', 'is_locked', 'locked_at', 'locked_by', 'lock_reason'] AS content
           FROM quotation_versions v JOIN quotations q ON q.id = v.quotation_id
           WHERE q.quote_id = $1 AND v.operation <> 'DELETE'

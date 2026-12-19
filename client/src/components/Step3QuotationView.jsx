@@ -768,9 +768,9 @@ export default function Step3QuotationView({
 
   return (
     <div className="space-y-6 animate-fadeIn w-full">
-      {isApproved && (!locked || quoteData.edit_request) && (
+      {quoteData.edit_request && (
         <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
-          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
       )}
       {/* LOCKED STATUS BANNER */}
       {locked && (
@@ -1059,9 +1059,9 @@ export default function Step3QuotationView({
               <span>{!canEditDocument ? 'Read-only' : (editMode ? 'Done Editing' : 'Edit')}</span>
             </button>
 
-            {isApproved && (!locked || quoteData.edit_request) && (
+            {(isApproved || optionReadOnly) && (!locked || quoteData.edit_request) && (
               <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
-                updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+                updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
             )}
 
             {/* Activity / Audit History Button */}

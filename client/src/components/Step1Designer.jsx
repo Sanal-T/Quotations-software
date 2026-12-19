@@ -56,6 +56,7 @@ export default function Step1Designer({
   materialsList = [],
   onRefreshMaterials,
   persistQuote,
+  saveBeforeApproval,
   onWorkflowUpdate = null,
   onNextStep,
   canUndo,
@@ -1431,9 +1432,9 @@ export default function Step1Designer({
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           onWorkflowUpdate={onWorkflowUpdate}
-          editRequestAction={quoteData.approval_status === 'approved' && (!locked || quoteData.edit_request) && (
+          editRequestAction={(quoteData.approval_status === 'approved' || isRevisionOptionReadOnly(quoteData)) && (!locked || quoteData.edit_request) && (
             <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
-              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+              updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
           )}
           isLocked={locked}
           readOnly={readOnly}
@@ -1502,9 +1503,9 @@ export default function Step1Designer({
         </div>
       )}
 
-      {readOnly && (!locked || quoteData.edit_request) && (
+      {(readOnly && !locked || quoteData.edit_request) && (
         <EstimateRevisionBar quoteData={quoteData} currentUser={currentUser}
-          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} />
+          updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
       )}
 
       {/* STEP 1 MAIN CONTENT WRAPPER */}

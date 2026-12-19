@@ -33,7 +33,8 @@ export { recalculateQuoteTotals, recalculateProductTotals, createDefaultProduct,
 function canRestoreEditingState(current, snapshot) {
   return !current.is_locked && current.approval_status !== 'approved' &&
     !isRevisionOptionReadOnly(current) && !isRevisionOptionReadOnly(snapshot) &&
-    current.revision_option_id === snapshot.revision_option_id;
+    current.revision_option_id === snapshot.revision_option_id &&
+    JSON.stringify(current.additional_revision_option_ids || []) === JSON.stringify(snapshot.additional_revision_option_ids || []);
 }
 
 function MainAppContent() {
@@ -1301,6 +1302,7 @@ function MainAppContent() {
                     materialsList={materialsList}
                     onRefreshMaterials={fetchMasterMaterials}
                     persistQuote={persistQuote}
+                    saveBeforeApproval={saveBeforeApproval}
                     onWorkflowUpdate={applyQuoteWorkflow}
                     onNextStep={() => navigate(`/quote/step2${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     canUndo={past.length > 0}
@@ -1335,6 +1337,7 @@ function MainAppContent() {
                     materialsList={materialsList}
                     onRefreshMaterials={fetchMasterMaterials}
                     persistQuote={persistQuote}
+                    saveBeforeApproval={saveBeforeApproval}
                     onWorkflowUpdate={applyQuoteWorkflow}
                     onNextStep={() => navigate(`/quote/step3${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}
                     onPrevStep={() => navigate(`/quote/step1${quoteData?.quote_id ? `?id=${quoteData.quote_id}` : ''}`)}

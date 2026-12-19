@@ -117,7 +117,7 @@ async function postMessage(req) {
       if (quote.edit_request || (quote.revision_option_id && quote.approval_status !== 'pending')) fail(409, 'A quotation edit or revision is already in progress.');
       if ((await client.query("SELECT 1 FROM quotation_review_messages WHERE quote_id = $1 AND state = 'required'", [quote.quote_id])).rowCount) fail(409, 'A review revision is already pending.');
       await client.query("SELECT set_config('app.quote_actor', $1, true)", [JSON.stringify({ ...actor, activity_id: messageId })]);
-      await client.query(`UPDATE quotations SET approval_status = 'rejected', revision_option_id = $1,
+      await client.query(`UPDATE quotations SET approval_status = 'rejected', revision_option_id = $1, additional_revision_option_ids = '[]'::jsonb,
         approved_by = NULL, approved_at = NULL, approval_notes = $2, status = 'Estimator Part', updated_at = CURRENT_TIMESTAMP
         WHERE quote_id = $3`, [optionId, 'Revision requested in AVORA. See the internal quotation review.', quote.quote_id]);
       await client.query(`INSERT INTO quotation_activity_logs

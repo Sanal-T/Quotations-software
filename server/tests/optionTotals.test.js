@@ -81,7 +81,7 @@ test('revision requests limit saves to the selected option until approval', asyn
     if (sql.includes('edit_request = ?::jsonb')) {
       row = { ...row, edit_request: JSON.parse(args[0]), row_revision: String(Number(row.row_revision) + 1) };
     } else if (sql.includes("approval_status = 'rejected'")) {
-      assert.deepEqual(args, ['second', 'Change cost', 'Scoped', '4']);
+      assert.deepEqual(args, ['second', '[]', 'Change cost', 'Scoped', '4']);
       row = { ...row, edit_request: null, revision_option_id: args[0], approval_status: 'rejected', row_revision: '5' };
     } else {
       assert.match(sql, /revision_option_id = NULL/);
@@ -168,6 +168,127 @@ test('revision requests limit saves to the selected option until approval', asyn
   assert.equal((await approve()).data.revision_option_id, null);
   assert.equal((await save({})).code, 409);
   assert.equal(saves, 1);
+});
+
+test('another option can be granted editing while a revision is still open', async t => {
+  const options = ['first', 'second', 'third'].map(id => ({
+    id, title: id, products: [{ id: 'product-' + id, title: id }]
+  }));
+  let row = {
+    id: 1, quote_id: 'Queued', row_revision: '1', approval_status: 'pending',
+    revision_option_id: 'first', active_option_index: 0, options: JSON.stringify(options)
+  };
+  t.mock.method(db.pool, 'query', async () => ({ rows: [row] }));
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    if (sql.startsWith('SELECT')) return callback(null, row);
+    if (sql.includes('edit_request = ?::jsonb')) {
+      row = { ...row, edit_request: JSON.parse(args[0]) };
+    } else if (sql.includes("approval_status = 'approved'")) {
+      row = { ...row, approval_status: 'approved', revision_option_id: null, additional_revision_option_ids: [] };
+    } else if (sql.includes("approval_status = 'rejected'")) {
+      row = { ...row, approval_status: 'rejected', revision_option_id: args[0], additional_revision_option_ids: JSON.parse(args[1]), edit_request: null };
+    } else {
+      throw new Error('Unexpected update');
+    }
+    row.row_revision = String(Number(row.row_revision) + 1);
+    return callback(null, row);
+  });
+  const estimator = { name: 'Estimator', department: 'Cost Managers' };
+  const approver = { name: 'Approver', department: 'Admin' };
+  async function call(path, staff, fields) {
+    const response = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+    const route = quoteRoutes.stack.find(layer => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
+    await route({ params: { id: row.quote_id }, staff, body: { row_revision: row.row_revision, ...fields } }, response);
+    return response;
+  }
+
+  assert.equal((await call('/:id/edit-request', estimator, { action: 'request', option_id: 'first' })).code, 409);
+  const queued = await call('/:id/edit-request', estimator, { action: 'request', option_id: 'second', notes: 'Change Option 2' });
+  assert.equal(queued.code, 200);
+  assert.equal(queued.data.revision_option_id, 'first');
+  assert.equal(queued.data.approval_status, 'pending');
+  assert.equal(queued.data.edit_request.option_id, 'second');
+  assert.equal((await call('/:id/reject', approver, { option_id: 'second' })).code, 409);
+  assert.equal((await call('/:id/edit-request', estimator, { action: 'grant' })).code, 403);
+  const granted = await call('/:id/edit-request', approver, { action: 'grant' });
+  assert.equal(granted.code, 200);
+  assert.equal(granted.data.revision_option_id, 'first');
+  assert.deepEqual(granted.data.additional_revision_option_ids, ['second']);
+  assert.equal(granted.data.edit_request, null);
+  assert.equal((await call('/:id/edit-request', estimator, { action: 'request', option_id: 'second' })).code, 409);
+  assert.equal((await call('/:id/approve', approver, {})).code, 409);
+  const editedOptions = structuredClone(options);
+  editedOptions[0].title = 'First revised';
+  editedOptions[1].title = 'Second revised';
+  editedOptions[2].title = 'Unauthorized edit';
+  t.mock.method(db, 'run', (sql, args, callback) => {
+    const value = field => args[(sql.slice(0, sql.indexOf(field + ' =')).match(/\?/g) || []).length];
+    const updated = JSON.parse(value('options'));
+    assert.equal(updated[0].title, 'First revised');
+    assert.equal(updated[1].title, 'Second revised');
+    assert.deepEqual(updated[2], options[2]);
+    row = { ...row, options: JSON.stringify(updated), approval_status: 'pending', row_revision: '4' };
+    callback.call({ row, changes: 1 }, null);
+  });
+  assert.equal((await call('/', estimator, { quote_id: 'Queued', options: editedOptions, products: options[2].products, activeOptionIndex: 2 })).code, 403);
+  const forwarded = await call('/', estimator, { quote_id: 'Queued', options: editedOptions, products: options[1].products, activeOptionIndex: 1, is_estimator_forward: true });
+  assert.equal(forwarded.code, 200);
+  const approved = await call('/:id/approve', approver, {});
+  assert.equal(approved.code, 200);
+  assert.equal(approved.data.revision_option_id, null);
+  assert.deepEqual(approved.data.additional_revision_option_ids, []);
+});
+
+test('approver edit requests grant immediately and employee requests still need approval', async t => {
+  const options = ['first', 'second', 'third'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
+  let row = {
+    id: 1, quote_id: 'AutomaticEdit', row_revision: '1', approval_status: 'approved',
+    revision_option_id: null, additional_revision_option_ids: [], options: JSON.stringify(options)
+  };
+  t.mock.method(db.pool, 'query', async () => ({ rows: [row] }));
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    if (sql.includes("approval_status = 'rejected'")) {
+      row = {
+        ...row, approval_status: 'rejected', revision_option_id: args[0],
+        additional_revision_option_ids: JSON.parse(args[1]),
+        edit_request: sql.includes('edit_request = NULL') ? null : row.edit_request
+      };
+    } else {
+      row = { ...row, edit_request: JSON.parse(args[0]) };
+    }
+    row.row_revision = String(Number(row.row_revision) + 1);
+    return callback(null, row);
+  });
+  const employee = { name: 'Estimator', department: 'Cost Managers' };
+  const approver = { name: 'Approver', department: 'Admin' };
+  const handler = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/edit-request').route.stack[0].handle;
+  async function request(staff, action, optionId) {
+    const response = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+    await handler({ params: { id: row.quote_id }, staff, body: { action, option_id: optionId, row_revision: row.row_revision } }, response);
+    return response;
+  }
+
+  const first = await request(approver, 'request', 'first');
+  assert.equal(first.code, 200);
+  assert.equal(first.data.revision_option_id, 'first');
+  assert.equal(first.data.approval_status, 'rejected');
+  assert.equal(first.data.edit_request, null);
+
+  const pending = await request(employee, 'request', 'second');
+  assert.equal(pending.data.edit_request.option_id, 'second');
+  assert.deepEqual(pending.data.additional_revision_option_ids, []);
+  assert.equal((await request(employee, 'grant')).code, 403);
+
+  const third = await request(approver, 'request', 'third');
+  assert.equal(third.code, 200);
+  assert.deepEqual(third.data.additional_revision_option_ids, ['third']);
+  assert.equal(third.data.edit_request.option_id, 'second');
+  const granted = await request(approver, 'grant');
+  assert.deepEqual(granted.data.additional_revision_option_ids, ['third', 'second']);
+  assert.equal(granted.data.edit_request, null);
+  assert.deepEqual(JSON.parse(row.options), options);
 });
 
 test('approved quotation allows adding a new option scoped as a revision without altering existing options', async t => {
