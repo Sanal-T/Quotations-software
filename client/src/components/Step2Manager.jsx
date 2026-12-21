@@ -51,7 +51,11 @@ import {
   isAreaUnit,
   isLinearUnit,
   isDimensionApplicable,
-  calculateQuantity,
+  calculateMaterialMeasure,
+  changeMaterialPieceCount,
+  getMaterialPieceCount,
+  multiplyMaterialMeasure,
+  getMaterialPieceEquation,
   getUnitEquationText,
   normalizeUnit,
   getUnitDimensionConfig,
@@ -67,7 +71,7 @@ import {
   isGumCurveLengthItem,
   calculateGumQty,
   getGumEquationText,
-  isCurveLengthMaterialItem
+  isCurveLengthMaterialItem, parseDimensionsFromSpecs
 } from '../utils/unitUtils';
 import { PRESET_CATEGORIES } from '../utils/presetUtils';
 import {
@@ -75,7 +79,7 @@ import {
   IMPEX_POWER_SUPPLIES,
   OSRAM_POWER_SUPPLIES,
   isPowerSupplyItem,
-  isLightingItem,
+  isLightingItem, isLedStripItem,
   matchPowerSupply,
   calculateTotalLightingLoad,
   recommendPowerSupplies,
@@ -943,9 +947,9 @@ export default function Step2Manager({
               currentItem.width = cVal;
               currentItem.curve_length = cVal;
               if (isSiliconCurveLengthItem(value)) {
-                currentItem.sqft = rawCVal > 0 ? calculateSiliconQty(rawCVal) : '';
+                currentItem.sqft = rawCVal > 0 ? multiplyMaterialMeasure(calculateSiliconQty(rawCVal), getMaterialPieceCount(currentItem)) : '';
               } else {
-                currentItem.sqft = rawCVal > 0 ? calculateGumQty(rawCVal) : '';
+                currentItem.sqft = rawCVal > 0 ? multiplyMaterialMeasure(calculateGumQty(rawCVal), getMaterialPieceCount(currentItem)) : '';
               }
             }
           }
@@ -955,6 +959,17 @@ export default function Step2Manager({
 
     if (field === 'unit') {
       currentItem.dim_unit = getDefaultDimUnit(value);
+    }
+
+    if (field === 'description' && !isWireLetterWidthItem(currentItem.name) && !isSiliconCurveLengthItem(currentItem.name) && !isGumCurveLengthItem(currentItem.name) && isDimensionApplicable(currentItem.unit)) {
+      const parsed = parseDimensionsFromSpecs(value);
+      if (parsed) {
+        currentItem.width = parsed.width;
+        currentItem.height = parsed.height;
+        if (parsed.dimUnit) {
+          currentItem.dim_unit = parsed.dimUnit;
+        }
+      }
     }
 
     // Auto-calculate Quantity and Total Amount based on standard equations
@@ -968,14 +983,17 @@ export default function Step2Manager({
     let updatedExpenses = quoteData.expenses;
     let expensesChanged = false;
 
-    if (isWire) {
+    if (field === 'piece_count') {
+      Object.assign(currentItem, changeMaterialPieceCount(updatedItems[index], value));
+      if (value === '') currentItem.piece_count = '';
+    } else if (isWire) {
       currentItem.unit = 'MTR';
       currentItem.height = '';
       if (field === 'width' || field === 'letter_width_in') {
         currentItem.width = value;
         currentItem.letter_width_in = value;
         const rawVal = value === '' ? 0 : (parseFloat(value) || 0);
-        currentItem.sqft = rawVal > 0 ? calculateWireMeters(rawVal) : 0;
+        currentItem.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateWireMeters(rawVal), getMaterialPieceCount(currentItem)) : 0;
       } else if (field === 'sqft') {
         currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
       }
@@ -998,9 +1016,9 @@ export default function Step2Manager({
             it.dim_unit = 'm';
             it.height = '';
             if (itSilicon) {
-              it.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+              it.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateSiliconQty(rawVal), getMaterialPieceCount(it)) : '';
             } else if (itGum) {
-              it.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+              it.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateGumQty(rawVal), getMaterialPieceCount(it)) : '';
             }
             const itRate = parseFloat(it.rate) || 0;
             const itQty = (it.sqft !== '' && it.sqft !== undefined && it.sqft !== null) ? (parseFloat(it.sqft) || 0) : 0;
@@ -1015,9 +1033,9 @@ export default function Step2Manager({
         currentItem.dim_unit = 'm';
         currentItem.height = '';
         if (isSilicon) {
-          currentItem.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+          currentItem.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateSiliconQty(rawVal), getMaterialPieceCount(currentItem)) : '';
         } else if (isGum) {
-          currentItem.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+          currentItem.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateGumQty(rawVal), getMaterialPieceCount(currentItem)) : '';
         }
 
         // Auto-calculate channel bending charge in expenses if present
@@ -1062,9 +1080,9 @@ export default function Step2Manager({
         currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
       } else if (w > 0 && h > 0) {
         // Standard equation based on unit
-        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, currentItem.dim_unit);
+        currentItem.sqft = calculateMaterialMeasure(currentItem);
       } else if (field === 'width' || field === 'height' || field === 'unit' || field === 'dim_unit') {
-        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, currentItem.dim_unit);
+        currentItem.sqft = calculateMaterialMeasure(currentItem);
       }
     } else {
       // Non-dimensional unit (nos, Roll, pkt, LS, Kg, Ltr, PC): Clear width & height
@@ -2412,6 +2430,8 @@ export default function Step2Manager({
         </div>
       </div>
 
+      </div>
+
       {/* VISUAL PROOF GALLERY FOR COST MANAGER */}
       {((currentProduct.images?.signage || currentProduct.mockup_image) || currentProduct.images?.day_view || currentProduct.images?.night_view || (Array.isArray(currentProduct.images?.consumption) && currentProduct.images.consumption.length > 0)) && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 transition-colors">
@@ -2636,6 +2656,7 @@ export default function Step2Manager({
         </div>
       )}
 
+      <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
       {/* 2. MAIN SIGNAGE MATERIAL COST TABLE (WITH ADD, EDIT, DELETE) */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
@@ -2767,13 +2788,14 @@ export default function Step2Manager({
                     <span className="text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
+                <th className="p-2.5 w-20 min-w-[72px] text-center">NO. OF PIECES</th>
+                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-52 min-w-[200px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">QTY / MEASURE</span>
                     <span className="text-[9.5px] font-semibold text-purple-700 dark:text-purple-400 lowercase">std equation</span>
                   </div>
                 </th>
-                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-28 text-right">RATE (₹)</th>
                 <th className="p-2.5 w-32 text-right">AMOUNT (₹)</th>
                 <th className="p-2.5 w-24 text-center">ACTIONS</th>
@@ -2782,7 +2804,7 @@ export default function Step2Manager({
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200 font-medium">
               {currentMaterials.length === 0 ? (
                 <tr>
-                  <td colSpan="10" className="p-8 text-center text-slate-400 italic">
+                  <td colSpan="11" className="p-8 text-center text-slate-400 italic">
                     No material items added yet. Click <span className="text-amber-600 dark:text-amber-400 font-bold">"Add Material Item"</span> or <span className="text-amber-600 dark:text-amber-400 font-bold">"+ Power Supply"</span> above.
                   </td>
                 </tr>
@@ -2905,7 +2927,21 @@ export default function Step2Manager({
                       ) : (
                         <>
                           <td className="p-2 align-top">
-                            {isDimensionApplicable(item.unit) ? (
+                            {isLedStripItem(item) ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.watts !== undefined && item.watts !== null ? item.watts : ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'watts', e.target.value)}
+                                  placeholder="Watts"
+                                  className="w-full h-[34px] px-2 py-1.5 pr-6 rounded-lg bg-amber-50/60 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-amber-500"
+                                  title="Enter wattage (W) for this LED strip"
+                                />
+                                <span className="absolute right-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 pointer-events-none select-none">W</span>
+                              </div>
+                            ) : isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
                                   type="number"
@@ -2937,7 +2973,7 @@ export default function Step2Manager({
                             )}
                           </td>
                           <td className="p-2 align-top">
-                            {isDimensionApplicable(item.unit) ? (
+                            {!isLedStripItem(item) && isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
                                   type="number"
@@ -2971,6 +3007,31 @@ export default function Step2Manager({
                         </>
                       )}
 
+                      <td className="p-2 align-top">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          aria-label="Number of pieces"
+                          title="Multiply the measured quantity by this number"
+                          value={item.piece_count ?? 1}
+                          onChange={(e) => handleMaterialChange(idx, 'piece_count', e.target.value)}
+                          onBlur={(e) => { if (e.target.value === '') handleMaterialChange(idx, 'piece_count', '1'); }}
+                          className="w-full h-[34px] px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none"
+                        />
+                      </td>
+                      <td className="p-2 align-top">
+                      <select
+                        data-no-enter-nav="true"
+                        value={normalizeUnit(item.unit || 'SQFT')}
+                        onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
+                      >
+                        {standardUnits.map(u => (
+                          <option key={u} value={u}>{u}</option>
+                        ))}
+                      </select>
+                    </td>
                       <td className="p-2 align-top text-center">
                         <div className="w-full flex flex-col items-center justify-center gap-1">
                           <div className="flex items-center gap-1.5 w-full">
@@ -3033,20 +3094,20 @@ export default function Step2Manager({
 
                           {isWire && (item.letter_width_in || item.width) ? (
                             <div className="w-full text-center">
-                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
-                                {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
+                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}>
+                                {getWireEquationText(item.letter_width_in || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}
                               </span>
                             </div>
                           ) : isSilicon && (item.curve_length || item.width) ? (
                             <div className="w-full text-center">
-                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
-                                {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
+                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}>
+                                {getSiliconEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}
                               </span>
                             </div>
                           ) : isGum && (item.curve_length || item.width) ? (
                             <div className="w-full text-center">
-                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
-                                {getGumEquationText(item.curve_length || item.width, item.sqft)}
+                              <span className="inline-block text-[9.5px] font-semibold text-amber-600 dark:text-amber-400 tracking-tight font-mono text-center leading-tight truncate max-w-full mt-0.5" title={getGumEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}>
+                                {getGumEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}
                               </span>
                             </div>
                           ) : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit) ? (
@@ -3056,20 +3117,13 @@ export default function Step2Manager({
                               </span>
                             </div>
                           ) : null}
+                        {getMaterialPieceEquation(item) && (
+                            <span className="text-[10px] font-mono font-semibold text-amber-700 dark:text-amber-300" title={getMaterialPieceEquation(item)}>
+                              {getMaterialPieceEquation(item)}
+                            </span>
+                          )}
                         </div>
                       </td>
-                      <td className="p-2 align-top">
-                      <select
-                        data-no-enter-nav="true"
-                        value={normalizeUnit(item.unit || 'SQFT')}
-                        onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
-                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
-                      >
-                        {standardUnits.map(u => (
-                          <option key={u} value={u}>{u}</option>
-                        ))}
-                      </select>
-                    </td>
                     <td className="p-2 align-top">
                       <input
                         type="number"
@@ -3137,7 +3191,7 @@ export default function Step2Manager({
               )}
 
               <tr className="bg-amber-100 dark:bg-amber-950/40 font-black text-slate-900 dark:text-amber-200">
-                <td colSpan="8" className="p-3 text-right uppercase text-xs">TOTAL MATERIAL COST:</td>
+                <td colSpan="9" className="p-3 text-right uppercase text-xs">TOTAL MATERIAL COST:</td>
                 <td className="p-3 text-right font-mono text-base text-amber-700 dark:text-amber-300">
                   ₹{(currentProduct.material_total || 0).toLocaleString()}
                 </td>

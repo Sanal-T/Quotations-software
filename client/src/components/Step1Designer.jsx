@@ -40,9 +40,9 @@ import ProductTabs from './ProductTabs';
 import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
 import AddCustomMaterialModal from './AddCustomMaterialModal';
 import ImagePreviewModal from './ImagePreviewModal';
-import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem } from '../utils/unitUtils';
+import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateMaterialMeasure, changeMaterialPieceCount, getMaterialPieceCount, multiplyMaterialMeasure, getMaterialPieceEquation, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem, parseDimensionsFromSpecs } from '../utils/unitUtils';
 import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
-import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
+import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, isLedStripItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
 import { isRevisionOptionReadOnly } from '../utils/optionRevision';
 import { getFrameItemWeight, enrichSpecificationWithMaterials } from '../utils/productUtils';
@@ -717,9 +717,9 @@ export default function Step1Designer({
               currentItem.width = cVal;
               currentItem.curve_length = cVal;
               if (isSiliconCurveLengthItem(value)) {
-                currentItem.sqft = rawCVal > 0 ? calculateSiliconQty(rawCVal) : '';
+                currentItem.sqft = rawCVal > 0 ? multiplyMaterialMeasure(calculateSiliconQty(rawCVal), getMaterialPieceCount(currentItem)) : '';
               } else {
-                currentItem.sqft = rawCVal > 0 ? calculateGumQty(rawCVal) : '';
+                currentItem.sqft = rawCVal > 0 ? multiplyMaterialMeasure(calculateGumQty(rawCVal), getMaterialPieceCount(currentItem)) : '';
               }
             }
           }
@@ -733,6 +733,17 @@ export default function Step1Designer({
       currentItem.dim_unit = getDefaultDimUnit(value);
     }
 
+    if (field === 'description' && !isWireLetterWidthItem(currentItem.name) && !isSiliconCurveLengthItem(currentItem.name) && !isGumCurveLengthItem(currentItem.name) && isDimensionApplicable(currentItem.unit)) {
+      const parsed = parseDimensionsFromSpecs(value);
+      if (parsed) {
+        currentItem.width = parsed.width;
+        currentItem.height = parsed.height;
+        if (parsed.dimUnit) {
+          currentItem.dim_unit = parsed.dimUnit;
+        }
+      }
+    }
+
     // Auto-calculate Quantity and Total Amount based on standard equations
     const isWire = isWireLetterWidthItem(currentItem.name);
     const isSilicon = isSiliconCurveLengthItem(currentItem.name);
@@ -744,14 +755,17 @@ export default function Step1Designer({
     let updatedExpenses = quoteData.expenses;
     let expensesChanged = false;
 
-    if (isWire) {
+    if (field === 'piece_count') {
+      Object.assign(currentItem, changeMaterialPieceCount(updatedItems[index], value));
+      if (value === '') currentItem.piece_count = '';
+    } else if (isWire) {
       currentItem.unit = 'MTR';
       currentItem.height = '';
       if (field === 'width' || field === 'letter_width_in') {
         currentItem.width = value;
         currentItem.letter_width_in = value;
         const rawVal = value === '' ? 0 : (parseFloat(value) || 0);
-        currentItem.sqft = rawVal > 0 ? calculateWireMeters(rawVal) : 0;
+        currentItem.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateWireMeters(rawVal), getMaterialPieceCount(currentItem)) : 0;
       } else if (field === 'sqft') {
         currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
       }
@@ -774,9 +788,9 @@ export default function Step1Designer({
             it.dim_unit = 'm';
             it.height = '';
             if (itSilicon) {
-              it.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+              it.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateSiliconQty(rawVal), getMaterialPieceCount(it)) : '';
             } else if (itGum) {
-              it.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+              it.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateGumQty(rawVal), getMaterialPieceCount(it)) : '';
             }
             const itRate = parseFloat(it.rate) || 0;
             const itQty = (it.sqft !== '' && it.sqft !== undefined && it.sqft !== null) ? (parseFloat(it.sqft) || 0) : 0;
@@ -791,9 +805,9 @@ export default function Step1Designer({
         currentItem.dim_unit = 'm';
         currentItem.height = '';
         if (isSilicon) {
-          currentItem.sqft = rawVal > 0 ? calculateSiliconQty(rawVal) : '';
+          currentItem.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateSiliconQty(rawVal), getMaterialPieceCount(currentItem)) : '';
         } else if (isGum) {
-          currentItem.sqft = rawVal > 0 ? calculateGumQty(rawVal) : '';
+          currentItem.sqft = rawVal > 0 ? multiplyMaterialMeasure(calculateGumQty(rawVal), getMaterialPieceCount(currentItem)) : '';
         }
 
         // Auto-calculate channel bending charge in expenses
@@ -838,9 +852,9 @@ export default function Step1Designer({
       if (field === 'sqft') {
         currentItem.sqft = value === '' ? '' : (parseFloat(value) || 0);
       } else if (w > 0 && h > 0) {
-        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, dimUnit);
+        currentItem.sqft = calculateMaterialMeasure(currentItem);
       } else if (field === 'width' || field === 'height' || field === 'unit' || field === 'dim_unit') {
-        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, dimUnit);
+        currentItem.sqft = calculateMaterialMeasure(currentItem);
       }
     } else {
       // Non-dimensional unit (nos, Roll, pkt, LS, Kg, Ltr, PC): Clear width & height
@@ -1720,6 +1734,7 @@ export default function Step1Designer({
           </div>
         </div>
       </div>
+      </div>
 
       {!isAcpWorkCategory(currentProduct.category) && (
       <>
@@ -1755,8 +1770,8 @@ export default function Step1Designer({
                 </div>
 
                 <div
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => handleSingleDrop(e, cat.key)}
+                  onDragOver={(e) => { if (!readOnly) e.preventDefault(); }}
+                  onDrop={(e) => { if (!readOnly) handleSingleDrop(e, cat.key); }}
                   className="relative min-h-[160px] flex flex-col items-center justify-center rounded-2xl bg-white dark:bg-slate-900 transition group"
                 >
                   {imgUrl ? (
@@ -1792,21 +1807,26 @@ export default function Step1Designer({
                         </div>
 
                         {/* Sleek Delete Action */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleRemoveSingleImage(cat.key);
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition cursor-pointer"
-                          title="Remove Image"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveSingleImage(cat.key);
+                            }}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition cursor-pointer"
+                            title="Remove Image"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : (
-                    <label className="w-full h-44 flex flex-col items-center justify-center cursor-pointer p-4 text-center border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-amber-500 rounded-2xl bg-white dark:bg-slate-900 transition">
+                    <label
+                      inert={readOnly ? '' : undefined}
+                      className={`w-full h-44 flex flex-col items-center justify-center p-4 text-center border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl bg-white dark:bg-slate-900 transition ${readOnly ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:border-amber-500'}`}
+                    >
                       <input
                         type="file"
                         accept="image/*"
@@ -1846,17 +1866,19 @@ export default function Step1Designer({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 cursor-pointer transition hover:scale-[1.02] active:scale-95">
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleAddConsumptionImage}
-                className="hidden"
-              />
-              <Plus className="w-4 h-4" />
-              <span>Add Consumption Diagram(s)</span>
-            </label>
+            {!readOnly && (
+              <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 cursor-pointer transition hover:scale-[1.02] active:scale-95">
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleAddConsumptionImage}
+                  className="hidden"
+                />
+                <Plus className="w-4 h-4" />
+                <span>Add Consumption Diagram(s)</span>
+              </label>
+            )}
           </div>
 
           {/* Grid of Uploaded Consumption Images */}
@@ -1903,17 +1925,19 @@ export default function Step1Designer({
                       <span>CAD Diagram #{cIdx + 1}</span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemoveConsumptionImage(cIdx);
-                      }}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition cursor-pointer"
-                      title="Remove Diagram"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveConsumptionImage(cIdx);
+                        }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 dark:hover:bg-rose-500/20 transition cursor-pointer"
+                        title="Remove Diagram"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1929,6 +1953,7 @@ export default function Step1Designer({
       </>
       )}
 
+      <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
       {/* 3. MAIN SIGNAGE MATERIAL BOQ GRID */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl space-y-4 transition-colors">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700/80">
@@ -2170,20 +2195,21 @@ export default function Step1Designer({
                     <span className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-400 lowercase">unit selectable</span>
                   </div>
                 </th>
+                <th className="p-2.5 w-20 min-w-[72px] text-center">NO. OF PIECES</th>
+                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-44 min-w-[160px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">QTY / MEASURE</span>
                     <span className="text-[9.5px] font-semibold text-slate-500 lowercase">std equation</span>
                   </div>
                 </th>
-                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-24 text-center">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
               {currentMaterials.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="p-8 text-center text-slate-400">
+                  <td colSpan="9" className="p-8 text-center text-slate-400">
                     No items added yet. Click <span className="text-amber-600 dark:text-amber-400 font-semibold">"Add Item Row"</span>, <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Custom Material"</span>, <span className="text-cyan-600 dark:text-cyan-400 font-semibold">"+ LED"</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">"+ Vinyl Print"</span>, <span className="text-blue-600 dark:text-blue-400 font-semibold">"+ Flex Print"</span>, or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
                   </td>
                 </tr>
@@ -2301,7 +2327,21 @@ export default function Step1Designer({
                       ) : (
                         <>
                           <td className="p-2 align-top">
-                            {isDimensionApplicable(item.unit) ? (
+                            {isLedStripItem(item) ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.watts !== undefined && item.watts !== null ? item.watts : ''}
+                                  onChange={(e) => handleGridChange(idx, 'watts', e.target.value)}
+                                  placeholder="Watts"
+                                  className="w-full h-[34px] px-2 py-1.5 pr-6 rounded-lg bg-amber-50/60 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-none"
+                                  title="Enter wattage (W) for this LED strip"
+                                />
+                                <span className="absolute right-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 pointer-events-none select-none">W</span>
+                              </div>
+                            ) : isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
                                   type="number"
@@ -2333,7 +2373,7 @@ export default function Step1Designer({
                             )}
                           </td>
                           <td className="p-2 align-top">
-                            {isDimensionApplicable(item.unit) ? (
+                            {!isLedStripItem(item) && isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
                                   type="number"
@@ -2366,7 +2406,32 @@ export default function Step1Designer({
                           </td>
                         </>
                       )}
-                      <td className="p-2 align-top text-center">
+                      <td className="p-2 align-top">
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          aria-label="Number of pieces"
+                          title="Multiply the measured quantity by this number"
+                          value={item.piece_count ?? 1}
+                          onChange={(e) => handleGridChange(idx, 'piece_count', e.target.value)}
+                          onBlur={(e) => { if (e.target.value === '') handleGridChange(idx, 'piece_count', '1'); }}
+                          className="w-full h-[34px] px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none"
+                        />
+                      </td>
+                      <td className="p-2 align-top">
+                      <select
+                        data-no-enter-nav="true"
+                        value={normalizeUnit(item.unit || 'SQFT')}
+                        onChange={(e) => handleGridChange(idx, 'unit', normalizeUnit(e.target.value))}
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold focus:border-amber-500 outline-none cursor-pointer"
+                      >
+                        {standardUnits.map(u => (
+                          <option key={u} value={u}>{u}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="p-2 align-top text-center">
                         <div className="w-full flex flex-col items-center justify-center gap-1">
                           <input
                             type="number"
@@ -2385,24 +2450,24 @@ export default function Step1Designer({
                           {isWire ? (
                             (item.letter_width_in || item.width) ? (
                               <div className="w-full text-center">
-                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, item.sqft)}>
-                                  {getWireEquationText(item.letter_width_in || item.width, item.sqft)}
+                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getWireEquationText(item.letter_width_in || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}>
+                                  {getWireEquationText(item.letter_width_in || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}
                                 </span>
                               </div>
                             ) : null
                           ) : isSilicon ? (
                             (item.curve_length || item.width) ? (
                               <div className="w-full text-center">
-                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, item.sqft)}>
-                                  {getSiliconEquationText(item.curve_length || item.width, item.sqft)}
+                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getSiliconEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}>
+                                  {getSiliconEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}
                                 </span>
                               </div>
                             ) : null
                           ) : isGum ? (
                             (item.curve_length || item.width) ? (
                               <div className="w-full text-center">
-                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getGumEquationText(item.curve_length || item.width, item.sqft)}>
-                                  {getGumEquationText(item.curve_length || item.width, item.sqft)}
+                                <span className="inline-block text-[9.5px] font-mono font-bold text-amber-600 dark:text-amber-400 truncate max-w-full text-center mt-0.5" title={getGumEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}>
+                                  {getGumEquationText(item.curve_length || item.width, (Number(item.sqft) || 0) / getMaterialPieceCount(item))}
                                 </span>
                               </div>
                             ) : null
@@ -2415,20 +2480,13 @@ export default function Step1Designer({
                               </div>
                             ) : null
                           )}
+                          {getMaterialPieceEquation(item) && (
+                            <span className="text-[10px] font-mono font-semibold text-amber-700 dark:text-amber-300" title={getMaterialPieceEquation(item)}>
+                              {getMaterialPieceEquation(item)}
+                            </span>
+                          )}
                         </div>
                       </td>
-                    <td className="p-2 align-top">
-                      <select
-                        data-no-enter-nav="true"
-                        value={normalizeUnit(item.unit || 'SQFT')}
-                        onChange={(e) => handleGridChange(idx, 'unit', normalizeUnit(e.target.value))}
-                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold focus:border-amber-500 outline-none cursor-pointer"
-                      >
-                        {standardUnits.map(u => (
-                          <option key={u} value={u}>{u}</option>
-                        ))}
-                      </select>
-                    </td>
                     <td className="p-2 align-top">
                       <div className="h-[34px] flex items-center justify-center gap-0.5">
                         <button
@@ -2473,7 +2531,7 @@ export default function Step1Designer({
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                      </div>
+                        </div>
                     </td>
                   </tr>
                 ); })

@@ -9,7 +9,7 @@ const summaryFields = ['id', 'quote_id', 'quote_number', 'category', 'category_r
 export function useQuoteList(endpoint) {
   const [quotes, setQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [unreadReviewCounts, setUnreadReviewCounts] = useState(new Map());
+  const [reviewSummaries, setReviewSummaries] = useState(new Map());
   const pending = useRef(null);
   const lastFetch = useRef(0);
   const pollDelay = useRef(2500);
@@ -61,8 +61,15 @@ export function useQuoteList(endpoint) {
       if (document.hidden || pendingRequest) return;
       pendingRequest = true;
       try {
-        const { data } = await axios.get('/api/quotation-reviews/notifications/unread-counts');
-        if (active) setUnreadReviewCounts(new Map(data.map(row => [String(row.quote_id), row.count])));
+        let data;
+        try {
+          ({ data } = await axios.get('/api/quotation-reviews/notifications/quote-summary'));
+        } catch (error) {
+          if (error.response?.status !== 404) throw error;
+          const legacy = await axios.get('/api/quotation-reviews/notifications/unread-counts');
+          data = legacy.data.map(row => ({ quote_id: row.quote_id, total: row.count, unread: row.count }));
+        }
+        if (active) setReviewSummaries(new Map(data.map(row => [String(row.quote_id), row])));
       } catch {
         // Existing quotations stay available while review notifications reconnect.
       } finally { pendingRequest = false; }
@@ -80,5 +87,5 @@ export function useQuoteList(endpoint) {
       document.removeEventListener('visibilitychange', loadCounts);
     };
   }, []);
-  return { quotes, setQuotes, loading, refresh, unreadReviewCounts };
+  return { quotes, setQuotes, loading, refresh, reviewSummaries };
 }

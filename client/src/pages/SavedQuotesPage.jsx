@@ -48,7 +48,7 @@ export default function SavedQuotesPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const { quotes: savedQuotes, setQuotes: setSavedQuotes, loading, refresh: fetchSavedQuotes, unreadReviewCounts } = useQuoteList('saved-quotes');
+  const { quotes: savedQuotes, setQuotes: setSavedQuotes, loading, refresh: fetchSavedQuotes, reviewSummaries } = useQuoteList('saved-quotes');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [membershipMessage, setMembershipMessage] = useState('');
@@ -329,8 +329,6 @@ export default function SavedQuotesPage({
                         <h3 className="font-mono font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-amber-500 transition-colors">
                           #{q.quote_number || `Q-${q.id}`}
                         </h3>
-                        <ReviewUnreadBadge count={unreadReviewCounts.get(String(q.quote_id))} quoteId={q.quote_id}
-                          onClick={() => onLoadQuote?.(q, currentUser?.department === 'Designers' ? 1 : q.approval_status === 'rejected' || currentUser?.department === 'Cost Managers' ? 2 : 3, true)} />
                         {q.category_ref_no && (
                           <span className="px-2 py-0.5 text-xs font-black font-mono bg-slate-900 text-amber-400 dark:bg-slate-950 rounded-md border border-amber-500/30">
                             {q.category_ref_no}
@@ -496,6 +494,8 @@ export default function SavedQuotesPage({
                     <FolderMinus className="w-3.5 h-3.5" />
                     Remove from Saved Quotes
                   </button>
+                        <ReviewUnreadBadge summary={reviewSummaries.get(String(q.quote_id))}
+                          quoteId={q.quote_id} />
                 </div>
               </div>
             );

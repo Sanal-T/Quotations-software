@@ -71,6 +71,7 @@ function concernedStaff(quote, options, users, revision) {
   const selected = [...find(designers), ...find(estimators)];
   if (revision && !find(estimators).length) selected.push(...users.filter(user => user.department === 'Cost Managers'));
   if (!selected.length) selected.push(...users.filter(user => ['Cost Managers', 'Designers'].includes(user.department)));
+  selected.push(...users.filter(user => user.department === 'Front Office'));
   return [...new Set(selected.map(user => String(user.id)))];
 }
 
@@ -201,6 +202,18 @@ for (const routes of [router, bridge]) {
 }
 
 router.get('/notifications/unread-counts', handle(unreadCounts));
+router.get('/notifications/quote-summary', handle(async req => {
+  const actor = req.reviewActor;
+  const { rows } = await db.pool.query(`SELECT m.quote_id, COUNT(*)::int AS total,
+    COUNT(n.id) FILTER (WHERE NOT n.is_read)::int AS unread,
+    BOOL_OR(m.state = 'required') AS revision_required
+    FROM quotation_review_messages m
+    JOIN quotations q ON q.quote_id = m.quote_id
+    LEFT JOIN quotation_review_notifications n ON n.message_id = m.id
+      AND n.recipient_system = $1 AND n.recipient_id = $2
+    GROUP BY m.quote_id`, [actor.system, actor.id]);
+  return rows;
+}));
 router.patch('/quotes/:quoteId/read', handle(markQuoteRead));
 
 module.exports = { router, bridge, concernedStaff };

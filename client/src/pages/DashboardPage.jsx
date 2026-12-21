@@ -42,7 +42,7 @@ export default function DashboardPage({
 }) {
   const navigate = useNavigate();
   const { confirm, alert } = useDialog();
-  const { quotes: allQuotes, loading, refresh: fetchQuotes, unreadReviewCounts } = useQuoteList('quotes');
+  const { quotes: allQuotes, loading, refresh: fetchQuotes, reviewSummaries } = useQuoteList('quotes');
   const [period, setPeriod] = useState('all');
   const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
   const quotes = useMemo(() => {
@@ -359,8 +359,6 @@ export default function DashboardPage({
                     <td className="p-3">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-mono font-bold text-amber-600 dark:text-amber-400">{q.quote_id}</span>
-                        <ReviewUnreadBadge count={unreadReviewCounts.get(String(q.quote_id))} quoteId={q.quote_id}
-                          onClick={() => handleOpenQuote(q.quote_id, `/quote/step${isDesigner ? 1 : q.approval_status === 'rejected' || currentUser?.department === 'Cost Managers' ? 2 : 3}?id=${encodeURIComponent(q.quote_id)}&review=1`)} />
                         {q.is_locked ? (
                           <span
                             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
@@ -472,6 +470,8 @@ export default function DashboardPage({
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
+                        <ReviewUnreadBadge summary={reviewSummaries.get(String(q.quote_id))}
+                          quoteId={q.quote_id} />
                       </div>
                     </td>
                   </tr>

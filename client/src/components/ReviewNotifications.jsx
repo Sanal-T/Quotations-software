@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
-import { Bell } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export default function ReviewNotifications({ currentUser, onLoadQuote }) {
@@ -9,26 +9,42 @@ export default function ReviewNotifications({ currentUser, onLoadQuote }) {
   const [error, setError] = useState('');
   const [opening, setOpening] = useState(false);
   const wrapper = useRef(null);
+  const seen = useRef(new Set());
+  const [notice, setNotice] = useState(null);
   const navigate = useNavigate();
   const endpoint = '/api/quotation-reviews/notifications';
 
   useEffect(() => {
     let active = true;
+    let loading = false;
     async function load() {
+      if (document.hidden || loading) return;
+      loading = true;
       try {
         const { data } = await axios.get(endpoint);
-        if (active) { setItems(data); setError(''); }
+        if (active) {
+          const incoming = data.filter(item => !item.is_read && !seen.current.has(item.id));
+          if (incoming.length) setNotice(incoming[0]);
+          else setNotice(previous => previous && data.some(item => item.id === previous.id && !item.is_read) ? previous : null);
+          data.forEach(item => seen.current.add(item.id));
+          setItems(data);
+          setError('');
+        }
       } catch (err) {
         if (active && open) setError(err.response?.data?.error || 'Could not load notifications.');
-      }
+      } finally { loading = false; }
     }
     load();
     const interval = window.setInterval(load, 15000);
     window.addEventListener('quotation-review-read', load);
+    window.addEventListener('focus', load);
+    document.addEventListener('visibilitychange', load);
     return () => {
       active = false;
       window.clearInterval(interval);
       window.removeEventListener('quotation-review-read', load);
+      window.removeEventListener('focus', load);
+      document.removeEventListener('visibilitychange', load);
     };
   }, [currentUser.id, open]);
 
@@ -69,6 +85,15 @@ export default function ReviewNotifications({ currentUser, onLoadQuote }) {
         <Bell className="w-5 h-5" />
         {unread > 0 && <span className="absolute -top-1 -right-1 min-w-4 h-4 text-[10px] bg-red-600 text-white rounded-full grid place-items-center px-1">{unread}</span>}
       </button>
+      {notice && !open && <div role="status" className="fixed bottom-5 right-5 z-[100] w-[min(23rem,calc(100vw-2.5rem))] rounded-xl border border-amber-500/40 bg-white p-4 text-slate-900 shadow-xl dark:bg-slate-900 dark:text-slate-100">
+        <div className="flex items-start justify-between gap-2">
+          <strong className="text-sm text-amber-700 dark:text-amber-400">{notice.kind === 'revision' ? 'Revision required' : 'New quotation review'} · #{notice.quote_number}</strong>
+          <button type="button" aria-label="Dismiss notification" className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" onClick={() => setNotice(null)}><X className="w-4 h-4" /></button>
+        </div>
+        <p className="mt-1 text-xs font-semibold">{notice.author_name} · {notice.project_name}</p>
+        <p className="mt-2 line-clamp-3 break-words text-sm">{notice.body}</p>
+        <button type="button" onClick={() => { setNotice(null); setOpen(true); }} className="mt-3 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white">View notifications ({unread})</button>
+      </div>}
       {open && <div className="absolute right-0 top-full z-50 w-[min(21rem,85vw)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl">
         <div className="flex items-center justify-between p-3 border-b border-slate-200 dark:border-slate-700">
           <strong className="text-sm">Quotation reviews</strong>
