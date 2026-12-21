@@ -69,6 +69,7 @@ export default function QuotationReviewPanel({ quoteId, openReview }) {
       setMessages(data);
       setBody('');
       pending.current = null;
+      window.dispatchEvent(new Event('quotation-review-read'));
     } catch (err) {
       setError(err.response?.data?.error || 'Could not send your reply.');
     } finally { setBusy(false); }

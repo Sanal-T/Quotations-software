@@ -3,7 +3,7 @@ import { X, Plus, Trash2, Edit3, Save, Layers, AlertCircle, Check, FileText, Wre
 import axios from 'axios';
 import SearchableSelect from './SearchableSelect';
 import PresetExcelImportModal from './PresetExcelImportModal';
-import { isAreaUnit, isDimensionApplicable, calculateQuantity, getUnitEquationText, STANDARD_UNITS, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, convertSheetRateOnUnitChange, normalizeUnit, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText } from '../utils/unitUtils';
+import { isAreaUnit, isDimensionApplicable, calculateMaterialMeasure, getUnitEquationText, STANDARD_UNITS, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, convertSheetRateOnUnitChange, normalizeUnit, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText } from '../utils/unitUtils';
 import { PRESET_CATEGORIES, getCategoryInfo } from '../utils/presetUtils';
 import { PRODUCTION_LABOUR_PRESETS, CNC_CUTTING_THICKNESS_PRESETS, isCncCuttingCharge, matchCncPreset, STANDARD_OPERATIONAL_CHARGES, labourUnitOptions } from './Step2Manager';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, matchPowerSupply } from '../utils/powerSupplyUtils';
@@ -221,11 +221,11 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
       const dimUnit = currentItem.dim_unit || getDefaultDimUnit(currentItem.unit);
       currentItem.dim_unit = dimUnit;
       if (w > 0 || h > 0) {
-        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, dimUnit);
+        currentItem.sqft = calculateMaterialMeasure({ ...currentItem, dim_unit: dimUnit });
       } else if (field === 'sqft') {
         currentItem.sqft = val === '' ? '' : (parseFloat(val) || 0);
       } else if (field === 'width' || field === 'height' || field === 'unit' || field === 'dim_unit') {
-        currentItem.sqft = calculateQuantity(w, h, currentItem.unit, currentItem.sqft, dimUnit);
+        currentItem.sqft = calculateMaterialMeasure({ ...currentItem, dim_unit: dimUnit });
       } else {
         currentItem.sqft = 1;
       }

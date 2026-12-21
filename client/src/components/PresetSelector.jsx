@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Sparkles, Layers, Save, Check, Settings, ChevronDown, ExternalLink } from 'lucide-react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { isAreaUnit, calculateQuantity } from '../utils/unitUtils';
+import { isAreaUnit, calculateMaterialMeasure } from '../utils/unitUtils';
 import { getCategoryInfo } from '../utils/presetUtils';
 import { STANDARD_OPERATIONAL_CHARGES } from './Step2Manager';
 import { useDialog } from '../context/DialogContext';
@@ -84,7 +84,7 @@ export default function PresetSelector({ quoteData, updateQuoteData, mode = 'des
           let w = parseFloat(m.width) || '';
           let h = parseFloat(m.height) || '';
           if (w > 0 && h > 0) {
-            const sqft = calculateQuantity(w, h, m.unit, m.sqft, m.dim_unit);
+            const sqft = calculateMaterialMeasure({ ...m, width: w, height: h });
             return {
               ...m,
               id: Date.now() + idx,
