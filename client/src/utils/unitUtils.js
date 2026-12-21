@@ -45,7 +45,14 @@ export function isLinearUnit(unit = '') {
   );
 }
 
+export function isMeterUnit(unit = '') {
+  if (!unit) return false;
+  const u = unit.toString().toLowerCase().trim().replace(/[\s._-]/g, '');
+  return u === 'mtr' || u === 'meter' || u === 'metre' || u === 'meters' || u === 'metres' || u === 'rmtr' || u === 'm';
+}
+
 export function isDimensionApplicable(unit = '') {
+  if (isMeterUnit(unit)) return false;
   return isAreaUnit(unit) || isLinearUnit(unit);
 }
 
@@ -480,11 +487,45 @@ export function calculateQuantity(width, height, unit = 'Sq.Ft', manualQty = '',
   return 1;
 }
 
+export function getMaterialPieceCount(item) {
+  const count = Number(item.piece_count);
+  return Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+}
+
+export function multiplyMaterialMeasure(measure, count) {
+  return measure === '' ? '' : Number(((Number(measure) || 0) * count).toFixed(6));
+}
+
+export function changeMaterialPieceCount(item, value) {
+  const count = getMaterialPieceCount({ piece_count: value });
+  return {
+    piece_count: count,
+    sqft: multiplyMaterialMeasure(item.sqft, count / getMaterialPieceCount(item))
+  };
+}
+
+export function calculateMaterialMeasure(item) {
+  const count = getMaterialPieceCount(item);
+  const perPiece = item.sqft === '' ? '' : (Number(item.sqft) || 0) / count;
+  return multiplyMaterialMeasure(
+    calculateQuantity(item.width, item.height, item.unit, perPiece, item.dim_unit),
+    count
+  );
+}
+
+export function getMaterialPieceEquation(item) {
+  const count = getMaterialPieceCount(item);
+  if (count === 1) return '';
+  const total = Number(item.sqft) || 0;
+  return `${Number((total / count).toFixed(6))} × ${count} = ${total} ${item.unit || ''}`.trim();
+}
+
 /**
  * Returns human-readable equation description or formula hint according to material unit & dimension unit.
  */
 export function getUnitEquationText(unit = 'SQFT', width = '', height = '', dimUnit = null) {
   const norm = normalizeUnit(unit);
+  if (!isDimensionApplicable(norm)) return '';
   const effectiveDimUnit = dimUnit || getDefaultDimUnit(norm);
   const w = parseFloat(width) || 0;
   const h = parseFloat(height) || 0;
@@ -588,5 +629,33 @@ export function getUnitEquationText(unit = 'SQFT', width = '', height = '', dimU
   }
 
   return '';
+}
+
+function mapSpecUnitToken(token = '') {
+  const t = token.toLowerCase().trim();
+  if (!t) return null;
+  if (t === '"' || t === "''" || t === 'in' || t === 'inch' || t === 'inches') return 'in';
+  if (t === "'" || t === 'ft' || t === 'feet') return 'ft';
+  if (t === 'mm') return 'mm';
+  if (t === 'cm') return 'cm';
+  if (t === 'm') return 'm';
+  return null;
+}
+
+/**
+ * Extracts width, height, and optional dimension unit from free-text SIZE / SPECS
+ * such as "48 x 48", "48\" x 12\"", "8' x 4'", "1200mm x 600mm".
+ */
+export function parseDimensionsFromSpecs(specs = '') {
+  if (!specs || typeof specs !== 'string') return null;
+  const match = specs.match(
+    /(\d+(?:\.\d+)?)\s*("|''|inches|inch|in|feet|ft|mm|cm|m|')?\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*("|''|inches|inch|in|feet|ft|mm|cm|m|')?/i
+  );
+  if (!match) return null;
+  const width = parseFloat(match[1]);
+  const height = parseFloat(match[3]);
+  if (!isFinite(width) || !isFinite(height) || width <= 0 || height <= 0) return null;
+  const dimUnit = mapSpecUnitToken(match[2]) || mapSpecUnitToken(match[4]) || null;
+  return { width, height, dimUnit };
 }
 

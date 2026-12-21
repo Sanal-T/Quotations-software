@@ -348,6 +348,15 @@ export function matchPowerSupply(name, desc, rate) {
 /**
  * Detects if an item is a lighting / LED component that consumes electrical wattage
  */
+export function isLedStripItem(itemOrName = '') {
+  const text = typeof itemOrName === 'string'
+    ? itemOrName
+    : `${itemOrName?.name || ''} ${itemOrName?.custom_dropdown_name || ''}`;
+  const n = text.toLowerCase().trim();
+  if (!n || isPowerSupplyItem(n)) return false;
+  return n.includes('led strip') || (n.includes('led') && n.includes('strip'));
+}
+
 export function isLightingItem(item = {}) {
   if (!item) return false;
   const name = String(item.name || '').toLowerCase();
@@ -372,6 +381,8 @@ export function isLightingItem(item = {}) {
  */
 export function extractItemWattage(item = {}) {
   if (!item) return 0;
+  const manualWatts = parseFloat(item.watts);
+  if (!isNaN(manualWatts) && manualWatts > 0) return manualWatts;
   const name = String(item.name || '');
   const desc = String(item.description || '');
   const customOpt = String(item.custom_dropdown_option_name || '');

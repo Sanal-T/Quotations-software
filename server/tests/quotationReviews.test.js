@@ -9,13 +9,14 @@ const estimator = { system: 'quotation', id: '2', name: 'Cost Manager' };
 const users = [{ id: 1, name: 'Assigned Designer', department: 'Designers' },
   { id: 2, name: 'Cost Manager', department: 'Cost Managers' },
   { id: 3, name: 'Other Estimator', department: 'Cost Managers' },
-  { id: 4, name: 'Unrelated Staff', department: 'Sales' }];
+  { id: 4, name: 'Unrelated Staff', department: 'Sales' },
+  { id: 5, name: 'Front Officer', department: 'Front Office' }];
 
 test('review recipients follow quotation and option assignments', () => {
   const quote = { designer_name: 'Assigned Designer', estimator_name: 'Cost Manager' };
-  assert.deepEqual(concernedStaff(quote, [], users, true), ['1', '2']);
-  assert.deepEqual(concernedStaff({ designer_name: 'Assigned Designer' }, [], users, true), ['1', '2', '3']);
-  assert.deepEqual(concernedStaff(quote, [{ estimator_name: 'Other Estimator' }], users, true), ['1', '2', '3']);
+  assert.deepEqual(concernedStaff(quote, [], users, true), ['1', '2', '5']);
+  assert.deepEqual(concernedStaff({ designer_name: 'Assigned Designer' }, [], users, true), ['1', '2', '3', '5']);
+  assert.deepEqual(concernedStaff(quote, [{ estimator_name: 'Other Estimator' }], users, true), ['1', '2', '3', '5']);
 });
 
 test('AVORA review bridge rejects unauthenticated requests', () => {
@@ -77,6 +78,10 @@ test('PostgreSQL review workflow saves comments, revisions, replies and notifica
     assert.equal((await invoke(postManager, manager, params, comment)).code, 200);
     assert.equal((await invoke(postManager, manager, params, comment)).body.length, 1);
     assert.equal((await invoke(noticeStaff, estimator, {})).body.length, 1);
+    assert.equal((await invoke(noticeStaff, { ...estimator, id: '5' }, {})).body.length, 1);
+    const reviewSummary = endpoint(router, 'get', '/notifications/quote-summary');
+    assert.deepEqual((await invoke(reviewSummary, { ...estimator, id: '5' }, {})).body,
+      [{ quote_id: 'test', total: 1, unread: 1, revision_required: null }]);
     assert.equal((await invoke(noticeStaff, { ...estimator, id: '4' }, {})).body.length, 0);
     assert.deepEqual((await invoke(counts, estimator, {})).body, [{ quote_id: 'test', count: 1 }]);
     const request = { ...comment, message_id: randomUUID(), kind: 'revision', body: 'Fix the second option.', option_index: 1, row_revision: 'stale' };
