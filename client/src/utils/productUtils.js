@@ -20,9 +20,9 @@ export function createDefaultProduct(index = 1, title = '', designerName = '', e
     material_items: [],
     material_total: 0,
     expenses: {
+      production_labour: { name: 'Labour Charge (Default)', size: '-', unit: 'LS', qty: 0, rate: 0, amount: 0 },
       cnc_cutting_charge: { name: 'CNC Cutting Charge', size: '-', unit: 'Sq.Ft', qty: 0, rate: 15, amount: 0 },
       channel_bending_charge: { name: 'Channel Bending Charge', size: '-', unit: 'Mtr', qty: 0, rate: 10, amount: 0 },
-      production_labour: { name: 'Labour Charge (Default)', size: '-', unit: 'LS', qty: 0, rate: 0, amount: 0 },
       erection_labour: { name: 'Erection Labour', size: '-', unit: 'LS', qty: 0, rate: 1500, amount: 0 },
       transportation_charges: { name: 'Transportation', size: '-', unit: 'Km', qty: 0, rate: 40, amount: 0 }
     },
