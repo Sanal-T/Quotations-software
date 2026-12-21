@@ -2183,6 +2183,7 @@ export default function Step1Designer({
                 <th className="p-2.5 w-12 text-center">SL NO</th>
                 <th className="p-2.5 min-w-[280px]">ITEM / DESCRIPTION</th>
                 <th className="p-2.5 min-w-[150px]">SIZE / SPECS</th>
+                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-36 min-w-[135px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">W (DIM)</span>
@@ -2196,7 +2197,6 @@ export default function Step1Designer({
                   </div>
                 </th>
                 <th className="p-2.5 w-20 min-w-[72px] text-center">NO. OF PIECES</th>
-                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-44 min-w-[160px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">QTY / MEASURE</span>
@@ -2288,6 +2288,18 @@ export default function Step1Designer({
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-amber-500 outline-none"
                         />
                       </td>
+                      <td className="p-2 align-top">
+                      <select
+                        data-no-enter-nav="true"
+                        value={normalizeUnit(item.unit || 'SQFT')}
+                        onChange={(e) => handleGridChange(idx, 'unit', normalizeUnit(e.target.value))}
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold focus:border-amber-500 outline-none cursor-pointer"
+                      >
+                        {standardUnits.map(u => (
+                          <option key={u} value={u}>{u}</option>
+                        ))}
+                      </select>
+                    </td>
                       {isWire ? (
                         <td colSpan={2} className="p-2 align-top">
                           <div className="relative flex items-center h-[34px]">
@@ -2419,18 +2431,6 @@ export default function Step1Designer({
                           className="w-full h-[34px] px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none"
                         />
                       </td>
-                      <td className="p-2 align-top">
-                      <select
-                        data-no-enter-nav="true"
-                        value={normalizeUnit(item.unit || 'SQFT')}
-                        onChange={(e) => handleGridChange(idx, 'unit', normalizeUnit(e.target.value))}
-                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-mono font-bold focus:border-amber-500 outline-none cursor-pointer"
-                      >
-                        {standardUnits.map(u => (
-                          <option key={u} value={u}>{u}</option>
-                        ))}
-                      </select>
-                    </td>
                     <td className="p-2 align-top text-center">
                         <div className="w-full flex flex-col items-center justify-center gap-1">
                           <input

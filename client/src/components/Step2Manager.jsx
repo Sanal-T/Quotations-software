@@ -166,6 +166,16 @@ export const STANDARD_OPERATIONAL_CHARGES = [
   { id: 'transportation_charges', name: 'Transportation Charges', rate: 40, unit: 'Km', size: '-', hint: '40/km' }
 ];
 
+function isProductionLabourCharge(item) {
+  const name = (item.name || '').toLowerCase();
+  return Boolean(item.key?.startsWith('production_labour') || item.key === 'labor' ||
+    name.includes('production labour') || name.startsWith('labour charge') || name.includes('default'));
+}
+
+function productionLabourFirst(a, b) {
+  return Number(isProductionLabourCharge(b)) - Number(isProductionLabourCharge(a));
+}
+
 const LABOUR_CHARGE_GROUPS = [
   { label: 'Operational & Processing', charges: STANDARD_OPERATIONAL_CHARGES },
   {
@@ -2105,7 +2115,7 @@ export default function Step2Manager({
           rate: amt,
           amount: 0
         };
-      });
+      }).sort(productionLabourFirst);
     }
 
     if (typeof raw === 'object' && raw !== null) {
@@ -2137,7 +2147,7 @@ export default function Step2Manager({
           rate: amt,
           amount: 0
         };
-      });
+      }).sort(productionLabourFirst);
     }
 
     return [];
@@ -2776,6 +2786,7 @@ export default function Step2Manager({
                 <th className="p-2.5 w-12 text-center">SL NO</th>
                 <th className="p-2.5 min-w-[280px]">ITEM / DESCRIPTION</th>
                 <th className="p-2.5 min-w-[150px]">SIZE / SPECS</th>
+                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-36 min-w-[135px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">W (DIM)</span>
@@ -2789,7 +2800,6 @@ export default function Step2Manager({
                   </div>
                 </th>
                 <th className="p-2.5 w-20 min-w-[72px] text-center">NO. OF PIECES</th>
-                <th className="p-2.5 w-24 text-center">UNIT</th>
                 <th className="p-2.5 w-52 min-w-[200px] text-center">
                   <div className="flex flex-col items-center">
                     <span className="font-bold">QTY / MEASURE</span>
@@ -2886,6 +2896,18 @@ export default function Step2Manager({
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-amber-500"
                         />
                       </td>
+                      <td className="p-2 align-top">
+                      <select
+                        data-no-enter-nav="true"
+                        value={normalizeUnit(item.unit || 'SQFT')}
+                        onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
+                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
+                      >
+                        {standardUnits.map(u => (
+                          <option key={u} value={u}>{u}</option>
+                        ))}
+                      </select>
+                    </td>
 
                       {/* Dimension Columns or Curve Length / Wire Width Inputs */}
                       {isWire ? (
@@ -3020,18 +3042,6 @@ export default function Step2Manager({
                           className="w-full h-[34px] px-1.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-center font-mono text-xs font-bold focus:border-amber-500 outline-none"
                         />
                       </td>
-                      <td className="p-2 align-top">
-                      <select
-                        data-no-enter-nav="true"
-                        value={normalizeUnit(item.unit || 'SQFT')}
-                        onChange={(e) => handleMaterialChange(idx, 'unit', normalizeUnit(e.target.value))}
-                        className="w-full h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:border-amber-500 outline-none cursor-pointer"
-                      >
-                        {standardUnits.map(u => (
-                          <option key={u} value={u}>{u}</option>
-                        ))}
-                      </select>
-                    </td>
                       <td className="p-2 align-top text-center">
                         <div className="w-full flex flex-col items-center justify-center gap-1">
                           <div className="flex items-center gap-1.5 w-full">
@@ -3975,11 +3985,7 @@ export default function Step2Manager({
                 </tr>
               ) : (
                 expenseEntries.map((item, idx) => {
-                  const isProductionLabour = (item.key && item.key.startsWith('production_labour')) || 
-                    item.key === 'labor' ||
-                    (item.name && item.name.toLowerCase().includes('production labour')) ||
-                    (item.name && item.name.toLowerCase().startsWith('labour charge')) ||
-                    (item.name && item.name.toLowerCase().includes('default'));
+                  const isProductionLabour = isProductionLabourCharge(item);
 
                   const isCncCutting = !isProductionLabour && (
                     (item.key && item.key.includes('cnc')) ||
@@ -4354,7 +4360,7 @@ export default function Step2Manager({
                           <button
                             type="button"
                             onClick={() => handleMoveLaborRow(idx, 'up')}
-                            disabled={idx === 0}
+                            disabled={idx === 0 || isProductionLabour !== isProductionLabourCharge(expenseEntries[idx - 1])}
                             className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                             title="Move Charge Up"
                           >
@@ -4363,7 +4369,7 @@ export default function Step2Manager({
                           <button
                             type="button"
                             onClick={() => handleMoveLaborRow(idx, 'down')}
-                            disabled={idx === expenseEntries.length - 1}
+                            disabled={idx === expenseEntries.length - 1 || isProductionLabour !== isProductionLabourCharge(expenseEntries[idx + 1])}
                             className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                             title="Move Charge Down"
                           >
