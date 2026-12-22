@@ -1426,9 +1426,6 @@ router.post('/:id/options', async (req, res) => {
     if (row.is_locked) {
       return res.status(403).json({ error: 'Unlock the quotation before adding an option.' });
     }
-    if (row.revision_option_id) {
-      return res.status(409).json({ error: 'Finish or approve the current option revision before adding another option.' });
-    }
     if (row.edit_request) {
       return res.status(409).json({ error: 'Resolve the pending edit request before adding another option.' });
     }
@@ -1460,14 +1457,20 @@ router.post('/:id/options', async (req, res) => {
     nextOptions.splice(insertedIndex, 0, newOption);
 
     const wasApproved = row.approval_status === 'approved';
-    const nextRevisionOptionId = wasApproved ? optionId : null;
-    const nextApprovalStatus = wasApproved ? 'rejected' : row.approval_status;
-    const nextApprovedBy = wasApproved ? null : row.approved_by;
-    const nextApprovedAt = wasApproved ? null : row.approved_at;
-    const nextApprovalNotes = wasApproved
+    const hasOpenRevision = Boolean(row.revision_option_id);
+    const scopedRevision = wasApproved || hasOpenRevision;
+    const existingEditableIds = new Set([row.revision_option_id, ...(row.additional_revision_option_ids || [])].filter(Boolean));
+    const nextRevisionOptionId = scopedRevision ? (row.revision_option_id || optionId) : null;
+    const nextAdditionalRevisionOptionIds = scopedRevision
+      ? [...new Set([...existingEditableIds, optionId].filter(id => id && id !== nextRevisionOptionId))]
+      : (row.additional_revision_option_ids || []);
+    const nextApprovalStatus = scopedRevision ? 'rejected' : row.approval_status;
+    const nextApprovedBy = scopedRevision ? null : row.approved_by;
+    const nextApprovedAt = scopedRevision ? null : row.approved_at;
+    const nextApprovalNotes = scopedRevision
       ? `New option "${newOption.title}" added after approval. Forward for approval when ready.`
       : row.approval_notes;
-    const nextStatus = wasApproved
+    const nextStatus = (wasApproved || (hasOpenRevision && row.approval_status === 'pending'))
       ? (user?.department === 'Designers' ? 'Designer Part' : 'Estimator Part')
       : row.status;
 
@@ -1481,6 +1484,7 @@ router.post('/:id/options', async (req, res) => {
            approved_at = ?,
            approval_notes = ?,
            status = ?,
+           additional_revision_option_ids = ?::jsonb,
            updated_at = CURRENT_TIMESTAMP
        WHERE quote_id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0
        RETURNING *, xmin::text AS row_revision`,
@@ -1493,6 +1497,7 @@ router.post('/:id/options', async (req, res) => {
         nextApprovedAt,
         nextApprovalNotes,
         nextStatus,
+        JSON.stringify(nextAdditionalRevisionOptionIds),
         quoteId,
         String(revision)
       ],
@@ -1503,8 +1508,8 @@ router.post('/:id/options', async (req, res) => {
           quoteId,
           user,
           'OPTION_ADDED',
-          `Added Option ${insertedIndex + 1} (${newOption.title})${wasApproved ? ' after approval' : ''}`,
-          { option_id: optionId, after_approval: wasApproved }
+          `Added Option ${insertedIndex + 1} (${newOption.title})${scopedRevision ? ' after approval' : ''}`,
+          { option_id: optionId, after_approval: scopedRevision }
         );
         return res.json(formatFullQuotationRow(saved));
       }

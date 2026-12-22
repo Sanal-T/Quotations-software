@@ -48,7 +48,7 @@ export default function OptionTabs({
   const isApproved = quoteData.approval_status === 'approved';
   const locked = Boolean(isLocked || quoteData.is_locked);
   const canManageOptions = !readOnly && !quoteData.revision_option_id;
-  const canAddOption = canManageOptions || (isApproved && !locked && !quoteData.revision_option_id && !quoteData.edit_request && Boolean(quoteData.quote_id));
+  const canAddOption = canManageOptions || ((isApproved || Boolean(quoteData.revision_option_id)) && !locked && !quoteData.edit_request && Boolean(quoteData.quote_id));
 
   // Ensure all options display accurate live prices and counts
   const rawOptions = baseOptions.map((opt, idx) => {
@@ -158,7 +158,7 @@ export default function OptionTabs({
   };
 
   const persistNewOption = async (newOption, updatedOptions, insertAfterIndex, targetIndex, extraFields = {}) => {
-    if (isApproved && quoteData.quote_id) {
+    if ((isApproved || Boolean(quoteData.revision_option_id)) && quoteData.quote_id) {
       if (addingOption) return;
       try {
         setAddingOption(true);

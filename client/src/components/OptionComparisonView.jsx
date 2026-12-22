@@ -61,7 +61,7 @@ export default function OptionComparisonView({
       </div>
 
       {/* Options Cards Grid */}
-      <div className={`grid gap-4 mb-8 ${options.length === 2 ? 'grid-cols-1 md:grid-cols-2' : options.length >= 3 ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1'}`}>
+      <div className={`grid gap-4 mb-8 ${options.length === 2 ? 'grid-cols-1 md:grid-cols-2' : options.length === 4 ? 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4' : options.length >= 3 ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1'}`}>
         {options.map((opt, idx) => {
           const isActive = idx === activeIndex;
           const optTotal = parseFloat(opt.rounded_total) || 0;
