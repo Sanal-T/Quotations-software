@@ -614,7 +614,7 @@ test('quotation display choices affect preview, Excel and Word without editing a
     products: [{
       id: 'sample', title: 'Signage', specification: 'Brushed finish on stainless steel letters with concealed mounting', show_specification: false,
       profit_percent: 0, material_items: [{ total: 100 }], include_frame: true,
-      frame_margin_percent: 0, frame_items: [{ unit: 'NOS', rate: 200, qty: 1 }]
+      frame_margin_percent: 0, frame_items: [{ name: 'Square Pipe', description: '16 Gauge', unit: 'NOS', rate: 200, qty: 1 }]
     }]
   });
   const quotationDisplay = { msRateMode: 'combined', showSpecs: true };
@@ -648,11 +648,20 @@ test('quotation display choices affect preview, Excel and Word without editing a
   const xml = await zip.file('word/document.xml').async('string');
   for (const text of [JSON.stringify(workbook.worksheets[0].getSheetValues()), xml]) {
     assert.match(text, /Brushed finish/i);
+    assert.match(text, /Square Pipe.*16 Gauge/i);
     assert.doesNotMatch(text, /MS WORK/i);
+  }
+  quotationDisplay.msRateMode = 'separate';
+  const separateWorkbook = new ExcelJS.Workbook();
+  await separateWorkbook.xlsx.load(await download('excel'));
+  const separateWord = await JSZip.loadAsync(await download('docx'));
+  for (const text of [JSON.stringify(separateWorkbook.worksheets[0].getSheetValues()), await separateWord.file('word/document.xml').async('string')]) {
+    assert.match(text, /MS Work/i);
+    assert.match(text, /Square Pipe.*16 Gauge/i);
   }
   quotationDisplay.showSpecs = false;
   const hidden = await JSZip.loadAsync(await download('docx'));
-  assert.doesNotMatch(await hidden.file('word/document.xml').async('string'), /Brushed finish/i);
+  assert.doesNotMatch(await hidden.file('word/document.xml').async('string'), /Brushed finish|Square Pipe/i);
 });
 
 test('official export takes its content from the approved database revision', async t => {
