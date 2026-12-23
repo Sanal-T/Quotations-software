@@ -1076,7 +1076,7 @@ router.post('/sync-tally', async (req, res) => {
 // Upload and Parse Tally Excel (.xlsx) / CSV Export File
 const multer = require('multer');
 const ExcelJS = require('exceljs');
-const upload = multer({ dest: 'uploads/' });
+const upload = multer({ dest: require('node:os').tmpdir(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
 
 router.post('/upload-tally-excel', upload.single('tallyFile'), async (req, res) => {
   if (!req.file) {

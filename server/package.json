@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node --test tests/optionTotals.test.js tests/quotationReviews.test.js"
+    "test": "node --test tests/auth.test.js tests/optionTotals.test.js tests/quotationReviews.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -14,10 +14,18 @@
     "dotenv": "^17.4.2",
     "exceljs": "^4.4.0",
     "express": "^4.19.2",
-    "multer": "^1.4.5-lts.1",
-    "nodemailer": "^9.0.5",
+    "multer": "^2.4.0",
+    "nodemailer": "11.1.0",
     "pg": "^8.23.1",
     "pngjs": "^7.0.0",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "6.0.1"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1",
+      "unzipper": "0.12.5"
+    },
+    "tar": "8.1.12",
+    "qs": "6.17.2"
   }
 }

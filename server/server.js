@@ -25,7 +25,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 // Middleware
-app.set('trust proxy', process.env.TRUSTED_PROXY || false);
+app.set('trust proxy', process.env.TRUSTED_PROXY === '1' ? 1 : process.env.TRUSTED_PROXY || false);
 const allowedOrigins = process.env.STAFF_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean);
 app.use(cors({ origin: allowedOrigins || '*' }));
 app.use(express.json({ limit: '100mb' }));
@@ -37,7 +37,13 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 app.use(readSession);
-app.use('/uploads', requireStaff, express.static(uploadsDir));
+app.use('/uploads', requireStaff, express.static(uploadsDir, {
+  setHeaders(res) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Security-Policy', "script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+  }
+}));
 
 // API Routes
 app.use('/api/auth', require('./services/authLimit'), authRoutes);
