@@ -1,6 +1,23 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { setSession, logout } = require('../services/staffSession');
+
+test('HTTPS deployment marks session creation and removal secure behind the proxy', t => {
+  const previous = process.env.SECURE_COOKIES;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SECURE_COOKIES;
+    else process.env.SECURE_COOKIES = previous;
+  });
+  process.env.SECURE_COOKIES = 'true';
+  const req = { headers: {}, secure: false };
+  setSession(req, { cookie(name, token, options) {
+    assert.equal(options.secure, true);
+    assert.equal(options.httpOnly, true);
+    req.headers.cookie = name + '=' + token;
+  } }, { id: 1 });
+  logout(req, { clearCookie(name, options) { assert.equal(options.secure, true); }, sendStatus() {} });
+});
 const db = require('../db');
 const { router, bridge, concernedStaff } = require('../routes/quotationReviews');
 

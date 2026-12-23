@@ -244,12 +244,17 @@ export function getClientQuotationPricing(source, lines = getQuotationLineItems(
   });
 
   // Change the breakdown after pricing so manual prices and round-off stay intact.
-  if (display?.msRateMode === 'combined') {
-    const frames = rows.filter(row => row.is_frame_product && row.parent_product_id != null);
+  if ((display?.msRateMode ?? source.ms_rate_mode) === 'combined') {
+    const pricedFrames = rows.filter(row => row.is_frame_product && row.parent_product_id != null);
+    const frames = pricedFrames.length ? pricedFrames : getQuotationLineItems({ ...source, ms_rate_mode: 'separate', quotation_line_items: null })
+      .filter(row => row.is_frame_product && row.parent_product_id != null);
     rows = rows.flatMap(row => {
-      if (frames.includes(row) && rows.some(parent => parent.id === row.parent_product_id)) return [];
+      if (pricedFrames.includes(row) && rows.some(parent => parent.id === row.parent_product_id)) return [];
       const frame = frames.find(item => item.parent_product_id === row.id);
-      return frame ? [withAmount(row, Number(row.amount) + Number(frame.amount))] : [row];
+      if (!frame) return [row];
+      const combined = pricedFrames.includes(frame) ? withAmount(row, Number(row.amount) + Number(frame.amount)) : row;
+      const specifications = [row, frame].filter(item => (display?.showSpecs ?? item.show_specification) && item.specification?.trim());
+      return [{ ...combined, specification: specifications.map(item => item.specification).join(', '), show_specification: specifications.length > 0 }];
     });
   } else if (display?.msRateMode === 'separate' && source.ms_rate_mode === 'combined') {
     const frames = getQuotationLineItems({ ...source, ms_rate_mode: 'separate', quotation_line_items: null })
@@ -967,6 +972,16 @@ export function buildSpecificationFromMaterials(materialItems, includeConsumable
   return (filtered.length > 0 ? filtered : names).join(', ');
 }
 
+function buildFrameSpecification(frameItems) {
+  return getActiveMaterialNames(frameItems.map(item => {
+    const name = String(item?.name || item?.item || item?.title || '').trim();
+    const specs = String(item?.description || item?.specs || item?.gauge || '').trim();
+    const label = name && specs && specs !== '-' && !name.toLowerCase().includes(specs.toLowerCase())
+      ? `${name} — ${specs}` : name;
+    return { ...item, name: label };
+  })).join(', ');
+}
+
 export function enrichSpecificationWithMaterials(spec, materialItems) {
   const rawSpec = typeof spec === 'string' ? spec.trim() : '';
   const activeNames = getActiveMaterialNames(materialItems);
@@ -1104,13 +1119,18 @@ export function getQuotationLineItems(quoteData = {}) {
         // still describe the materials from before a preset or material change.
         const product = rawProducts.find((p, index) => String(p.id || `prod_${index + 1}`) === String(match.id));
         const useProductSpec = !isManual && !isFrameLine(match) && product?.specification?.trim();
-        const resolvedSpec = useProductSpec ? match.specification : (item.specification ?? match.specification ?? '');
+        const followsFrameSpec = !isManual && match.frame_specification !== undefined && (
+          item.frame_specification === undefined ? !item.specification?.trim() : item.specification === item.frame_specification
+        );
+        const resolvedSpec = useProductSpec || followsFrameSpec ? match.specification : (item.specification ?? match.specification ?? '');
         result.push({
           ...match,
           ...item,
           title: followsProductTitle ? match.title : item.title || match.title,
           follows_product_title: followsProductTitle,
           specification: resolvedSpec,
+          frame_specification: match.frame_specification,
+          show_specification: followsFrameSpec && !item.specification?.trim() ? match.show_specification : item.show_specification ?? match.show_specification,
           id: match.id,
           original_index: match.original_index,
           parent_product_id: match.parent_product_id,
@@ -1223,6 +1243,7 @@ export function getQuotationLineItems(quoteData = {}) {
       });
 
       // 2. MS Work Product (Structure & Frame)
+      const frameSpecification = buildFrameSpecification(frameItems);
       const combinedAmount = Number(prod.rounded_total ?? prod.amount);
       const frameAmt = Math.min(Math.round(totalFrameSection), Number.isFinite(combinedAmount) ? Math.max(0, combinedAmount) : Infinity);
       if (Number.isFinite(combinedAmount)) {
@@ -1237,8 +1258,9 @@ export function getQuotationLineItems(quoteData = {}) {
         original_index: pIdx,
         is_frame_product: true,
         title: 'MS Work',
-        specification: '',
-        show_specification: false,
+        specification: frameSpecification,
+        frame_specification: frameSpecification,
+        show_specification: Boolean(frameSpecification),
         units: 'LS',
         quantity: 1,
         rate: frameAmt,

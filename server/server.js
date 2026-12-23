@@ -25,7 +25,9 @@ process.on('unhandledRejection', (reason) => {
 });
 
 // Middleware
-app.use(cors());
+app.set('trust proxy', process.env.TRUSTED_PROXY || false);
+const allowedOrigins = process.env.STAFF_ORIGINS?.split(',').map(value => value.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins || '*' }));
 app.use(express.json({ limit: '100mb' }));
 app.use(express.urlencoded({ extended: true, limit: '100mb' }));
 
@@ -38,7 +40,7 @@ app.use(readSession);
 app.use('/uploads', requireStaff, express.static(uploadsDir));
 
 // API Routes
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', require('./services/authLimit'), authRoutes);
 app.use('/api/materials', requireStaff, materialsRoutes);
 app.use('/api/quotes', requireStaff, quotesRoutes);
 app.use('/api/saved-quotes', requireStaff, quotesRoutes);

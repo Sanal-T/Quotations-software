@@ -3,6 +3,12 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const { Pool } = require('pg');
 
+if (process.env.REQUIRE_POSTGRES === 'true') {
+  for (const key of ['PGHOST', 'PGDATABASE', 'PGUSER', 'PGPASSWORD']) {
+    if (!process.env[key]?.trim()) throw new Error(`${key} is required for PostgreSQL deployment.`);
+  }
+}
+
 const pool = new Pool({
   host: process.env.PGHOST || 'localhost',
   port: parseInt(process.env.PGPORT || '5432', 10),

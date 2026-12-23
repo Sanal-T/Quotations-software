@@ -89,6 +89,45 @@ test('only approvers can delete quotations with open revisions and locked quotat
   assert.equal(deletes, 1);
 });
 
+test('new options can be deleted during a revision without deleting approved options', async t => {
+  const options = ['original', 'copy1', 'copy2'].map(id => ({
+    id, title: id, products: [{ id: 'p-' + id, title: id, material_items: [], expenses: [] }]
+  }));
+  const approved = { id: 71, quote_id: 'CopyFixture', options: JSON.stringify([options[0]]), active_option_index: 0,
+    approval_status: 'approved', approved_by: 'Reviewer', status: 'Forwarded to Front Office' };
+  let row = { ...approved, options: JSON.stringify(options), active_option_index: 2, approval_status: 'rejected',
+    revision_option_id: 'copy1', additional_revision_option_ids: ['copy2'], row_revision: '1' };
+  t.mock.method(db.pool, 'query', async sql => ({ rows: [sql.includes('quotation_versions') ? { snapshot: approved } : row] }));
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    const keys = sql.slice(sql.indexOf('SET ') + 4, sql.indexOf(', updated_at')).split(', ').map(field => field.split(' = ')[0]);
+    const changes = Object.fromEntries(keys.map((key, index) => [key, args[index]]));
+    row = { ...row, ...changes, additional_revision_option_ids: JSON.parse(changes.additional_revision_option_ids),
+      edit_request: changes.edit_request && JSON.parse(changes.edit_request), row_revision: String(Number(row.row_revision) + 1) };
+    callback(null, row);
+  });
+  const get = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/options/deletable').route.stack[0].handle;
+  const remove = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/options/:optionId').route.stack[0].handle;
+  async function call(handler, optionId) {
+    const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+    await handler({ params: { id: row.quote_id, optionId }, body: { row_revision: row.row_revision }, staff: { id: 1, name: 'Designer', department: 'Designers' } }, res);
+    return res;
+  }
+  assert.deepEqual((await call(get)).data.ids, ['copy1', 'copy2']);
+  assert.equal((await call(remove, 'original')).code, 403);
+  row.is_locked = 1;
+  assert.equal((await call(remove, 'copy1')).code, 403);
+  row.is_locked = 0;
+  assert.equal((await call(remove, 'copy1')).code, 200);
+  assert.equal(row.revision_option_id, 'copy2');
+  assert.deepEqual(JSON.parse(row.options), [options[0], options[2]]);
+  assert.equal((await call(remove, 'copy2')).code, 200);
+  assert.equal(row.revision_option_id, null);
+  assert.equal(row.approval_status, 'approved');
+  assert.equal(row.approved_by, 'Reviewer');
+  assert.deepEqual(JSON.parse(row.options), [options[0]]);
+});
+
 test('revision requests limit saves to the selected option until approval', async t => {
   const options = ['first', 'second'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
   let row = {
@@ -321,11 +360,11 @@ test('approver edit requests grant immediately and employee requests still need 
   assert.deepEqual(JSON.parse(row.options), options);
 });
 
-test('approved quotation allows adding a new option scoped as a revision without altering existing options', async t => {
+test('approved quotation allows adding multiple options scoped as revisions without altering existing options', async t => {
   const existingOpt = { id: 'opt_1', title: 'Option 1', products: [{ id: 'p1', title: 'Approved Board' }] };
   let row = {
     id: 2, quote_id: 'AddOpt', quote_version: 2, quote_no: 'AddOpt-V2', row_revision: '10',
-    approval_status: 'approved', is_locked: 0, revision_option_id: null,
+    approval_status: 'approved', is_locked: 0, revision_option_id: null, additional_revision_option_ids: [],
     client_name: 'Client A', options: JSON.stringify([existingOpt])
   };
   const route = path => quoteRoutes.stack.find(layer => layer.route?.path === path && layer.route.methods.post).route.stack[0].handle;
@@ -343,31 +382,27 @@ test('approved quotation allows adding a new option scoped as a revision without
     if (sql.startsWith('SELECT')) return callback(null, row);
     if (sql.includes('SET options = ?')) {
       const updatedOpts = JSON.parse(args[0]);
-      assert.equal(updatedOpts.length, 2);
       assert.deepEqual(updatedOpts[0], existingOpt);
-      assert.equal(updatedOpts[1].title, 'Option 2');
-      assert.equal(args[1], 1);
-      assert.equal(args[2], updatedOpts[1].id);
       assert.equal(args[3], 'rejected');
       row = {
         ...row,
         options: args[0],
-        active_option_index: 1,
+        active_option_index: args[1],
         revision_option_id: args[2],
+        additional_revision_option_ids: JSON.parse(args[8]),
         approval_status: 'rejected',
-        row_revision: '11'
+        row_revision: String(Number(row.row_revision) + 1)
       };
       return callback(null, row);
     }
-    row = { ...row, revision_option_id: null, approval_status: 'approved', row_revision: '13' };
+    row = { ...row, revision_option_id: null, additional_revision_option_ids: [], approval_status: 'approved', row_revision: String(Number(row.row_revision) + 1) };
     return callback(null, row);
   });
   t.mock.method(db, 'run', (sql, args, callback) => {
     const value = field => args[(sql.slice(0, sql.indexOf(field + ' =')).match(/\?/g) || []).length];
     const updated = JSON.parse(value('options'));
     assert.equal(updated[0].products[0].title, 'Approved Board');
-    assert.equal(updated[1].products[0].title, 'New Option Board');
-    row = { ...row, options: JSON.stringify(updated), approval_status: 'pending', row_revision: '12' };
+    row = { ...row, options: JSON.stringify(updated), approval_status: 'pending', row_revision: String(Number(row.row_revision) + 1) };
     callback.call({ row, changes: 1 }, null);
   });
 
@@ -380,39 +415,58 @@ test('approved quotation allows adding a new option scoped as a revision without
   assert.equal((await addOption({ option: { title: 'Option 2' } })).code, 409);
   assert.equal((await addOption({ option: { title: 'Option 2' }, row_revision: '9' })).code, 409);
 
-  const added = await addOption({
+  const added2 = await addOption({
     option: { id: 'opt_1', title: 'Option 2', products: [{ id: 'p2', title: 'New Option Board' }] },
     row_revision: '10'
   });
-  assert.equal(added.code, 200);
-  assert.equal(added.data.options.length, 2);
-  assert.notEqual(added.data.options[1].id, 'opt_1');
-  assert.equal(added.data.revision_option_id, added.data.options[1].id);
-  assert.equal(added.data.approval_status, 'rejected');
+  assert.equal(added2.code, 200);
+  assert.equal(added2.data.options.length, 2);
+  assert.notEqual(added2.data.options[1].id, 'opt_1');
+  assert.equal(added2.data.revision_option_id, added2.data.options[1].id);
+  assert.deepEqual(added2.data.additional_revision_option_ids, []);
+  assert.equal(added2.data.approval_status, 'rejected');
 
-  // Cannot add another option while the new option revision is still open
-  assert.equal((await addOption({ option: { title: 'Option 3' }, row_revision: '11' })).code, 409);
+  // Adding Option 3 and Option 4 while Option 2 revision is open keeps Option 1 read-only and adds new IDs to additional_revision_option_ids
+  const added3 = await addOption({
+    option: { title: 'Option 3', products: [{ id: 'p3', title: 'Third Option Board' }] },
+    row_revision: row.row_revision
+  });
+  assert.equal(added3.code, 200);
+  assert.equal(added3.data.options.length, 3);
+  assert.equal(added3.data.revision_option_id, added2.data.options[1].id);
+  assert.deepEqual(added3.data.additional_revision_option_ids, [added3.data.options[2].id]);
 
-  // Existing approved option (0) cannot be saved, while new option (1) can be forwarded and approved
+  const added4 = await addOption({
+    option: { title: 'Option 4', products: [{ id: 'p4', title: 'Fourth Option Board' }] },
+    row_revision: row.row_revision
+  });
+  assert.equal(added4.code, 200);
+  assert.equal(added4.data.options.length, 4);
+  assert.equal(added4.data.revision_option_id, added2.data.options[1].id);
+  assert.deepEqual(added4.data.additional_revision_option_ids, [added3.data.options[2].id, added4.data.options[3].id]);
+
+  // Existing approved option (0) cannot be saved, while new options (1..3) can be saved and forwarded
   const saveRes0 = response();
-  await route('/')({ staff, body: { quote_id: 'AddOpt', row_revision: '11', options: JSON.parse(row.options), activeOptionIndex: 0 } }, saveRes0);
+  await route('/')({ staff, body: { quote_id: 'AddOpt', row_revision: row.row_revision, options: JSON.parse(row.options), activeOptionIndex: 0 } }, saveRes0);
   assert.equal(saveRes0.code, 403);
 
-  const saveRes1 = response();
+  const saveRes3 = response();
   await route('/')({
     staff,
     body: {
-      quote_id: 'AddOpt', row_revision: '11', options: JSON.parse(row.options),
-      products: [{ id: 'p2', title: 'New Option Board' }], activeOptionIndex: 1, is_estimator_forward: true
+      quote_id: 'AddOpt', row_revision: row.row_revision, options: JSON.parse(row.options),
+      products: [{ id: 'p4', title: 'Fourth Option Board Updated' }], activeOptionIndex: 3, is_estimator_forward: true
     }
-  }, saveRes1);
-  assert.equal(saveRes1.code, 200);
-  assert.equal(saveRes1.data.approval_status, 'pending');
+  }, saveRes3);
+  assert.equal(saveRes3.code, 200);
+  assert.equal(saveRes3.data.approval_status, 'pending');
+  assert.equal(saveRes3.data.options[3].products[0].title, 'Fourth Option Board Updated');
 
   const approveRes = response();
-  await route('/:id/approve')({ params: { id: 'AddOpt' }, staff: approver, body: { row_revision: '12' } }, approveRes);
+  await route('/:id/approve')({ params: { id: 'AddOpt' }, staff: approver, body: { row_revision: row.row_revision } }, approveRes);
   assert.equal(approveRes.code, 200);
   assert.equal(approveRes.data.revision_option_id, null);
+  assert.deepEqual(approveRes.data.additional_revision_option_ids, []);
   assert.equal(approveRes.data.approval_status, 'approved');
 });
 
@@ -519,6 +573,40 @@ test('Excel and Word use each option’s own subtotal and tax settings', async (
   assert.deepEqual(wordTotals, excelTotals);
 });
 
+test('quotation visual proofs include design and night images only for the displayed options', async () => {
+  const { recalculateQuoteTotals } = await import('../../client/src/utils/productUtils.js');
+  const { getQuotationProofs } = await import('../../client/src/utils/quotationProofs.js');
+  const { PNG } = require('pngjs');
+  const image = 'data:image/png;base64,' + PNG.sync.write(new PNG({ width: 4, height: 4 })).toString('base64');
+  const products = [
+    { id: 'first', title: 'First Sign', images: { signage: image } },
+    { id: 'second', title: 'Second Sign', images: { signage: image, day_view: image, night_view: image } }
+  ].map(product => ({ ...product, category: 'Signage (BS)', profit_percent: 0, material_items: [{ total: 100 }] }));
+  const quote = recalculateQuoteTotals({
+    quote_id: 'ProofTest', documentFormat: 'quotation', optionsViewMode: 'combined',
+    products: [products[0]], options: products.map((product, i) => ({ title: 'Option ' + (i + 1), products: [product] }))
+  });
+  const single = { ...quote, ...quote.options[1], optionsViewMode: 'single', activeOptionIndex: 1 };
+  assert.equal(getQuotationProofs(quote, true).length, 3);
+  assert.deepEqual(getQuotationProofs(single).map(proof => proof.title.split(' — ')[1]), ['Design Proof', 'Night View']);
+  for (const data of [quote, single]) {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await generateDocument('excel', data));
+    const worksheet = workbook.worksheets[0];
+    const cells = JSON.stringify(worksheet.getSheetValues());
+    const zip = await JSZip.loadAsync(await generateDocument('docx', data));
+    const xml = await zip.file('word/document.xml').async('string');
+    for (const output of [cells, xml]) {
+      assert.match(output, /Second Sign — Design Proof/i);
+      assert.match(output, /Second Sign — Night View/i);
+      assert.doesNotMatch(output, /Day View/i);
+      if (data === single) assert.doesNotMatch(output, /First Sign — Design Proof/i);
+      else assert.match(output, /First Sign — Design Proof/i);
+    }
+    assert.ok(worksheet.getImages().length >= (data === single ? 2 : 3));
+  }
+});
+
 test('quotation display choices affect preview, Excel and Word without editing approved prices', async t => {
   const { recalculateQuoteTotals, getClientQuotationPricing } = await import('../../client/src/utils/productUtils.js');
   const quote = recalculateQuoteTotals({
@@ -526,7 +614,7 @@ test('quotation display choices affect preview, Excel and Word without editing a
     products: [{
       id: 'sample', title: 'Signage', specification: 'Brushed finish on stainless steel letters with concealed mounting', show_specification: false,
       profit_percent: 0, material_items: [{ total: 100 }], include_frame: true,
-      frame_margin_percent: 0, frame_items: [{ unit: 'NOS', rate: 200, qty: 1 }]
+      frame_margin_percent: 0, frame_items: [{ name: 'Square Pipe', description: '16 Gauge', unit: 'NOS', rate: 200, qty: 1 }]
     }]
   });
   const quotationDisplay = { msRateMode: 'combined', showSpecs: true };
@@ -560,11 +648,20 @@ test('quotation display choices affect preview, Excel and Word without editing a
   const xml = await zip.file('word/document.xml').async('string');
   for (const text of [JSON.stringify(workbook.worksheets[0].getSheetValues()), xml]) {
     assert.match(text, /Brushed finish/i);
+    assert.match(text, /Square Pipe.*16 Gauge/i);
     assert.doesNotMatch(text, /MS WORK/i);
+  }
+  quotationDisplay.msRateMode = 'separate';
+  const separateWorkbook = new ExcelJS.Workbook();
+  await separateWorkbook.xlsx.load(await download('excel'));
+  const separateWord = await JSZip.loadAsync(await download('docx'));
+  for (const text of [JSON.stringify(separateWorkbook.worksheets[0].getSheetValues()), await separateWord.file('word/document.xml').async('string')]) {
+    assert.match(text, /MS Work/i);
+    assert.match(text, /Square Pipe.*16 Gauge/i);
   }
   quotationDisplay.showSpecs = false;
   const hidden = await JSZip.loadAsync(await download('docx'));
-  assert.doesNotMatch(await hidden.file('word/document.xml').async('string'), /Brushed finish/i);
+  assert.doesNotMatch(await hidden.file('word/document.xml').async('string'), /Brushed finish|Square Pipe/i);
 });
 
 test('official export takes its content from the approved database revision', async t => {

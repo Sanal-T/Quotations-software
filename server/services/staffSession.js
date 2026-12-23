@@ -18,7 +18,7 @@ function setSession(req, res, user) {
   sessions.delete(sessionToken(req));
   const token = randomBytes(32).toString('hex');
   sessions.set(token, { user, expiresAt: now + lifetime });
-  res.cookie(cookie, token, { ...cookieOptions, maxAge: lifetime, secure: req.secure });
+  res.cookie(cookie, token, { ...cookieOptions, maxAge: lifetime, secure: process.env.SECURE_COOKIES === 'true' || req.secure });
 }
 
 function revokeStaffSessions(id) {
@@ -50,7 +50,7 @@ function requireManager(req, res, next) {
 
 function logout(req, res) {
   sessions.delete(sessionToken(req));
-  res.clearCookie(cookie, { ...cookieOptions, secure: req.secure });
+  res.clearCookie(cookie, { ...cookieOptions, secure: process.env.SECURE_COOKIES === 'true' || req.secure });
   res.sendStatus(204);
 }
 

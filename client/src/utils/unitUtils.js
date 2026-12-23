@@ -7,6 +7,8 @@
 // - Ft: Linear/perimeter dimensions entered directly in FEET: 2 × (W_ft + H_ft) or W_ft
 // - Count / Bulk (nos, PC, Roll, pkt, Kg, Ltr, LS, Km): Direct quantity
 
+import { isLedStripItem } from './powerSupplyUtils.js';
+
 export const STANDARD_UNITS = [
   'SQFT',
   'MTR',
@@ -494,6 +496,25 @@ export function getMaterialPieceCount(item) {
 
 export function multiplyMaterialMeasure(measure, count) {
   return measure === '' ? '' : Number(((Number(measure) || 0) * count).toFixed(6));
+}
+
+export function syncLedStripMeasure(item, field, previousItem = item) {
+  if (!isLedStripItem(item) || !isMeterUnit(item.unit)) return {};
+  const count = getMaterialPieceCount(item);
+  const lengthPattern = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:m|mtr|met(?:er|re)s?)?\s*$/i;
+  let specs = String(item.description ?? '');
+  if (field === 'name' && isLedStripItem(previousItem) && isMeterUnit(previousItem.unit) && lengthPattern.test(String(previousItem.description ?? ''))) {
+    specs = String(previousItem.description);
+  }
+  if (field === 'description' && !specs.trim()) return { sqft: '' };
+  if (field === 'description' || field === 'piece_count' || field === 'name' || field === 'unit') {
+    const match = specs.match(lengthPattern);
+    if (match) return { description: specs, sqft: multiplyMaterialMeasure(Number(match[1]), count) };
+  }
+  if (field === 'sqft' || ((field === 'name' || field === 'unit') && Number(item.sqft) > 0)) {
+    return { description: item.sqft === '' ? '' : String(multiplyMaterialMeasure(item.sqft, 1 / count)) };
+  }
+  return {};
 }
 
 export function changeMaterialPieceCount(item, value) {

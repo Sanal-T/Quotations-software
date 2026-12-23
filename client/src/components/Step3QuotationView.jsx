@@ -897,6 +897,7 @@ export default function Step3QuotationView({
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           onWorkflowUpdate={onWorkflowUpdate}
+          saveBeforeApproval={saveBeforeApproval}
           isLocked={locked}
           readOnly={locked || isApproved || optionReadOnly}
           showComparisonToggle={true}

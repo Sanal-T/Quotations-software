@@ -47,12 +47,15 @@ import EstimateRevisionBar from './EstimateRevisionBar';
 import ProductTabs from './ProductTabs';
 import ImagePreviewModal from './ImagePreviewModal';
 import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
+import AddCustomMaterialModal from './AddCustomMaterialModal';
 import {
   isAreaUnit,
   isLinearUnit,
+  isMeterUnit,
   isDimensionApplicable,
   calculateMaterialMeasure,
   changeMaterialPieceCount,
+  syncLedStripMeasure,
   getMaterialPieceCount,
   multiplyMaterialMeasure,
   getMaterialPieceEquation,
@@ -172,8 +175,15 @@ function isProductionLabourCharge(item) {
     name.includes('production labour') || name.startsWith('labour charge') || name.includes('default'));
 }
 
+function labourOrder(item) {
+  if (isCncCuttingCharge(item.name) || item.key?.toLowerCase().includes('cnc')) return 0;
+  if (/channel[\s_]*bending/i.test(`${item.name || ''} ${item.key || ''}`) || item.key === 'bending') return 1;
+  if (isProductionLabourCharge(item)) return 2;
+  return 3;
+}
+
 function productionLabourFirst(a, b) {
-  return Number(isProductionLabourCharge(b)) - Number(isProductionLabourCharge(a));
+  return labourOrder(a) - labourOrder(b);
 }
 
 const LABOUR_CHARGE_GROUPS = [
@@ -200,6 +210,7 @@ export default function Step2Manager({
   quoteData,
   updateQuoteData,
   materialsList = [],
+  onRefreshMaterials,
   persistQuote,
   saveBeforeApproval,
   onWorkflowUpdate = null,
@@ -297,6 +308,7 @@ export default function Step2Manager({
 
   // Electrical Load & Power Supply Decision Engine (Watts * Meter * 2 -> Next 100W)
   const [showPowerSupplyModal, setShowPowerSupplyModal] = useState(false);
+  const [customMaterialInitialData, setCustomMaterialInitialData] = useState(null);
 
   const lightingLoad = useMemo(() => {
     return calculateTotalLightingLoad(currentMaterials);
@@ -558,6 +570,7 @@ export default function Step2Manager({
         if (newRate > 0) {
           curr.rate = newRate;
         }
+        Object.assign(curr, syncLedStripMeasure(curr, 'name', updatedItems[itemIdx]));
         const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
         const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
         curr.total = Number((qty * r).toFixed(2));
@@ -1106,6 +1119,7 @@ export default function Step2Manager({
       }
     }
 
+    Object.assign(currentItem, syncLedStripMeasure(currentItem, field, updatedItems[index]));
     const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     currentItem.total = Number((qty * rate).toFixed(2));
     updatedItems[index] = currentItem;
@@ -1153,19 +1167,21 @@ export default function Step2Manager({
     });
   };
 
-  const handleAddMaterialRow = () => {
+  const handleAddMaterialRow = (material = {}) => {
     const newItem = {
       id: Date.now(),
-      name: '',
-      description: '',
+      name: material.name || '',
+      description: material.description || '',
       width: '',
       height: '',
       dim_unit: 'in',
       sqft: '',
-      unit: 'SQFT',
-      rate: 0,
+      unit: material.unit || 'SQFT',
+      rate: material.rate ?? 0,
       total: 0
     };
+    Object.assign(newItem, syncLedStripMeasure(newItem, 'name'));
+    newItem.total = Number(((Number(newItem.sqft) || 0) * newItem.rate).toFixed(2));
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', true);
   };
@@ -2169,6 +2185,7 @@ export default function Step2Manager({
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           onWorkflowUpdate={onWorkflowUpdate}
+          saveBeforeApproval={saveBeforeApproval}
           editRequestAction={(quoteData.approval_status === 'approved' || isRevisionOptionReadOnly(quoteData)) && (!locked || quoteData.edit_request) && (
             <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
               updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
@@ -2680,7 +2697,7 @@ export default function Step2Manager({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs font-mono font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-full border border-amber-500/20">
               Total: ₹{(currentProduct.material_total || 0).toLocaleString()}
             </span>
@@ -2726,7 +2743,18 @@ export default function Step2Manager({
             </button>
 
             <button
-              onClick={handleAddMaterialRow}
+              type="button"
+              disabled={readOnly}
+              onClick={() => setCustomMaterialInitialData({})}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50"
+              title="Create a material in Materials Master and add it to this quotation"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Custom Item</span>
+            </button>
+
+            <button
+              onClick={() => handleAddMaterialRow()}
               className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-black shadow-md shadow-amber-500/20 transition hover:scale-[1.02] active:scale-95 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -2892,7 +2920,7 @@ export default function Step2Manager({
                           type="text"
                           value={item.description || ''}
                           onChange={(e) => handleMaterialChange(idx, 'description', e.target.value)}
-                          placeholder='e.g. 48" x 12"'
+                          placeholder={isLedStripItem(item) && isMeterUnit(item.unit) ? 'Length per piece (m)' : 'e.g. 48" x 12"'}
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-amber-500"
                         />
                       </td>
@@ -4360,7 +4388,7 @@ export default function Step2Manager({
                           <button
                             type="button"
                             onClick={() => handleMoveLaborRow(idx, 'up')}
-                            disabled={idx === 0 || isProductionLabour !== isProductionLabourCharge(expenseEntries[idx - 1])}
+                            disabled={idx === 0 || labourOrder(item) !== labourOrder(expenseEntries[idx - 1])}
                             className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                             title="Move Charge Up"
                           >
@@ -4369,7 +4397,7 @@ export default function Step2Manager({
                           <button
                             type="button"
                             onClick={() => handleMoveLaborRow(idx, 'down')}
-                            disabled={idx === expenseEntries.length - 1 || isProductionLabour !== isProductionLabourCharge(expenseEntries[idx + 1])}
+                            disabled={idx === expenseEntries.length - 1 || labourOrder(item) !== labourOrder(expenseEntries[idx + 1])}
                             className="p-1 rounded text-slate-400 hover:text-amber-600 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                             title="Move Charge Down"
                           >
@@ -4625,6 +4653,15 @@ export default function Step2Manager({
         onClose={() => setShowPowerSupplyModal(false)}
         materialItems={currentMaterials}
         onApplyPowerSupplies={handleApplyPowerSupplies}
+      />
+      <AddCustomMaterialModal
+        isOpen={customMaterialInitialData !== null && !readOnly}
+        initialData={customMaterialInitialData}
+        onClose={() => setCustomMaterialInitialData(null)}
+        onMaterialSaved={(material) => {
+          handleAddMaterialRow(material);
+          onRefreshMaterials?.();
+        }}
       />
     </div>
   );

@@ -145,6 +145,35 @@ test('linked specifications follow the BOQ through separate, combined and separa
   }
 });
 
+test('MS work shows current structural specifications even with a previously blank saved row', () => {
+  const product = {
+    ...first, specification: 'Acrylic sign', include_frame: true, frame_margin_percent: 0,
+    frame_items: [
+      { name: 'Square Pipe 2 inch', description: '16 Gauge (9.6 KG)', unit: 'NOS', qty: 1, rate: 200 },
+      { name: 'MS Plate', description: '3 mm', unit: 'NOS', qty: 1, rate: 100 },
+      { name: 'Unused Pipe', unit: 'NOS', qty: 0, rate: 0 }
+    ]
+  };
+  const quote = recalculateQuoteTotals({ products: [product], quotation_line_items: [
+    { id: 'first_ms_work', is_frame_product: true, title: 'MS Work', specification: '', show_specification: false }
+  ] });
+  const expected = 'Square Pipe 2 inch — 16 Gauge (9.6 KG), MS Plate — 3 mm';
+  const frame = getQuotationLineItems(quote).find(row => row.is_frame_product);
+  assert.equal(frame.specification, expected);
+  assert.equal(frame.show_specification, true);
+  assert.equal(getClientQuotationPricing(quote, undefined, { showSpecs: false }).lines.find(row => row.is_frame_product).show_specification, false);
+  const combined = getClientQuotationPricing(quote, undefined, { msRateMode: 'combined', showSpecs: true });
+  assert.equal(combined.lines.length, 1);
+  assert.equal(combined.lines[0].specification, `Acrylic sign, ${expected}`);
+  assert.equal(combined.lines[0].amount, quote.rounded_total);
+  const storedCombined = recalculateQuoteTotals({ ...quote, ms_rate_mode: 'combined' });
+  assert.equal(getClientQuotationPricing(storedCombined).lines[0].specification, `Acrylic sign, ${expected}`);
+  const changed = recalculateQuoteTotals({ ...quote, products: [{ ...product, frame_items: [{ ...product.frame_items[0], description: '18 Gauge' }] }] });
+  assert.equal(getQuotationLineItems(changed).find(row => row.is_frame_product).specification, 'Square Pipe 2 inch — 18 Gauge');
+  const custom = { ...quote, quotation_line_items: quote.quotation_line_items.map(row => row.is_frame_product ? { ...row, specification: 'Custom structural description' } : row) };
+  assert.equal(getQuotationLineItems(custom).find(row => row.is_frame_product).specification, 'Custom structural description');
+});
+
 
 test('option round-off adjusts one selling line while preserving the existing GST basis', () => {
   const lines = [

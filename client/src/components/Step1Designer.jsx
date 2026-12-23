@@ -40,7 +40,7 @@ import ProductTabs from './ProductTabs';
 import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
 import AddCustomMaterialModal from './AddCustomMaterialModal';
 import ImagePreviewModal from './ImagePreviewModal';
-import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateMaterialMeasure, changeMaterialPieceCount, getMaterialPieceCount, multiplyMaterialMeasure, getMaterialPieceEquation, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem, parseDimensionsFromSpecs } from '../utils/unitUtils';
+import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateMaterialMeasure, changeMaterialPieceCount, getMaterialPieceCount, multiplyMaterialMeasure, getMaterialPieceEquation, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem, parseDimensionsFromSpecs, syncLedStripMeasure, isMeterUnit } from '../utils/unitUtils';
 import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, isLedStripItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
@@ -363,6 +363,7 @@ export default function Step1Designer({
       if (opt.rate !== undefined && opt.rate > 0) {
         curr.rate = opt.rate;
       }
+      Object.assign(curr, syncLedStripMeasure(curr, 'name', updatedItems[itemIdx]));
       const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
       const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
       curr.total = Number((qty * r).toFixed(2));
@@ -379,6 +380,7 @@ export default function Step1Designer({
       curr.description = '';
       curr.rate = 0;
       curr.total = 0;
+      Object.assign(curr, syncLedStripMeasure(curr, 'name', updatedItems[itemIdx]));
       updatedItems[itemIdx] = curr;
       updateQuoteData({ material_items: updatedItems });
     };
@@ -867,6 +869,7 @@ export default function Step1Designer({
       }
     }
 
+    Object.assign(currentItem, syncLedStripMeasure(currentItem, field, updatedItems[index]));
     const qtyOrSqft = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     currentItem.total = Number((qtyOrSqft * rate).toFixed(2));
     updatedItems[index] = currentItem;
@@ -1446,6 +1449,7 @@ export default function Step1Designer({
           quoteData={quoteData}
           updateQuoteData={updateQuoteData}
           onWorkflowUpdate={onWorkflowUpdate}
+          saveBeforeApproval={saveBeforeApproval}
           editRequestAction={(quoteData.approval_status === 'approved' || isRevisionOptionReadOnly(quoteData)) && (!locked || quoteData.edit_request) && (
             <EstimateRevisionBar compact quoteData={quoteData} currentUser={currentUser}
               updateQuoteData={updateQuoteData} onWorkflowUpdate={onWorkflowUpdate} saveBeforeApproval={saveBeforeApproval} />
@@ -2117,7 +2121,7 @@ export default function Step1Designer({
               title="Add and save new custom material to system catalog"
             >
               <Plus className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>Custom Material</span>
+              <span>Add Custom Item</span>
             </button>
 
             {/* 3. Primary Add Material Row */}
@@ -2210,7 +2214,7 @@ export default function Step1Designer({
               {currentMaterials.length === 0 ? (
                 <tr>
                   <td colSpan="9" className="p-8 text-center text-slate-400">
-                    No items added yet. Click <span className="text-amber-600 dark:text-amber-400 font-semibold">"Add Item Row"</span>, <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Custom Material"</span>, <span className="text-cyan-600 dark:text-cyan-400 font-semibold">"+ LED"</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">"+ Vinyl Print"</span>, <span className="text-blue-600 dark:text-blue-400 font-semibold">"+ Flex Print"</span>, or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
+                    No items added yet. Click <span className="text-amber-600 dark:text-amber-400 font-semibold">"Add Item Row"</span>, <span className="text-amber-600 dark:text-amber-400 font-semibold">"Add Custom Item"</span>, <span className="text-cyan-600 dark:text-cyan-400 font-semibold">"+ LED"</span>, <span className="text-rose-600 dark:text-rose-400 font-semibold">"+ Vinyl Print"</span>, <span className="text-blue-600 dark:text-blue-400 font-semibold">"+ Flex Print"</span>, or <span className="text-amber-600 dark:text-amber-400 font-semibold">"+ Power Supply"</span> to start.
                   </td>
                 </tr>
               ) : (
@@ -2284,7 +2288,7 @@ export default function Step1Designer({
                           type="text"
                           value={item.description || ''}
                           onChange={(e) => handleGridChange(idx, 'description', e.target.value)}
-                          placeholder='e.g. 48" x 12"'
+                          placeholder={isLedStripItem(item) && isMeterUnit(item.unit) ? 'Length per piece (m)' : 'e.g. 48" x 12"'}
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-amber-500 outline-none"
                         />
                       </td>
