@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { isAcpWorkCategory } from '../utils/presetUtils';
+import { getQuotationProofs } from '../utils/quotationProofs';
 import { Plus, Trash2, Eye, EyeOff, RotateCcw, Layers, FileText } from 'lucide-react';
 import { numberToIndianRupeesWords, getQuotationLineItems, getClientQuotationPricing, getQuotationTerms, getTransportationCharges } from '../utils/productUtils';
 import { formatIndianDate } from '../utils/dateUtils';
@@ -74,12 +74,6 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
       } = optionPricing;
       const optAmountInWords = (optionPricing.roundOff ? null : opt.amount_in_words) || numberToIndianRupeesWords(optTotalWithGst);
 
-      // Mockup image for visual proofs
-      const primaryProd = optProducts.find(p => !isAcpWorkCategory(p.category || quoteData.category) && (p.images?.signage || p.mockup_image));
-      const mockupImg = primaryProd ? (primaryProd.images?.signage || primaryProd.mockup_image) : null;
-      const mainTitle = primaryProd?.title || optLineItems[0]?.title || `Product 1`;
-      const proofLabel = `${(opt.title || `OPTION ${optIdx + 1}`).toUpperCase()} : ${mainTitle.toUpperCase()}`;
-
       return {
         id: opt.id || `opt_${optIdx + 1}`,
         option_key: opt.option_key || `Option ${optIdx + 1}`,
@@ -93,12 +87,12 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         gstAmount: optGstAmount,
         totalWithGst: optTotalWithGst,
         adjustments: optionPricing.adjustments,
-        amountInWords: optAmountInWords,
-        mockupImage: mockupImg,
-        proofLabel
+        amountInWords: optAmountInWords
       };
     });
   }, [editMode, rawOptions, quoteData, activeIndex, display]);
+
+  const visualProofs = getQuotationProofs(quoteData, isCombinedMode);
 
   // Combined mode line item update handler
   const handleCombinedLineItemChange = (optIdx, itemIdx, field, value) => {
@@ -2139,132 +2133,36 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
           </div>
         </div>
 
-        {/* 7. VISUAL DESIGN PROOFS (EXACT 2-COLUMN SIDE-BY-SIDE MATCHING PDF / EXCEL) */}
-        {isCombinedMode ? (
-          combinedOptionsData.some(o => !!o.mockupImage) && (
-            <div
-              className="pt-1 space-y-2 pdf-proofs-section"
-              style={{ pageBreakInside: 'auto', breakInside: 'auto' }}
-            >
-              <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                <tbody>
-                  <tr>
-                    <td
-                      className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider"
-                      style={{
-                        height: '22px',
-                        lineHeight: '22px',
-                        verticalAlign: 'middle',
-                        padding: '0px',
-                        margin: '0px',
-                        textAlign: 'center'
-                      }}
-                    >
-                      VISUAL DESIGN PROOFS
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-
-              {/* STRICT 2-COLUMN SIDE-BY-SIDE GRID FOR COMBINED OPTIONS */}
-              <div className={`grid gap-3 ${combinedOptionsData.filter(o => !!o.mockupImage).length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                {combinedOptionsData.map((optItem, oIdx) => {
-                  const img = optItem.mockupImage;
-                  if (!img) return null;
-                  return (
-                    <div
-                      key={optItem.id || oIdx}
-                      className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
-                      style={{
-                        pageBreakInside: 'avoid',
-                        breakInside: 'avoid',
-                        minHeight: '260px'
-                      }}
-                    >
-                      <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2 truncate">
-                        {optItem.proofLabel}
-                      </div>
-                      <div
-                        className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden"
-                        style={{ minHeight: '210px', height: '210px' }}
-                      >
-                        <img
-                          src={img}
-                          alt={optItem.proofLabel || 'Design Proof'}
-                          className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm"
-                          style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+        {/* 7. VISUAL DESIGN PROOFS */}
+        {visualProofs.length > 0 && (
+          <div className="pt-1 space-y-2 pdf-proofs-section" style={{ pageBreakInside: 'auto', breakInside: 'auto' }}>
+            <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+              <tbody>
+                <tr>
+                  <td className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider" style={{ height: '22px', lineHeight: '22px', verticalAlign: 'middle', padding: '0px' }}>
+                    VISUAL DESIGN PROOFS
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div className={`grid gap-3 ${visualProofs.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {visualProofs.map(proof => (
+                <div key={proof.id} className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
+                  style={{ pageBreakInside: 'avoid', breakInside: 'avoid', minHeight: '260px' }}>
+                  <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2">
+                    {proof.title}
+                  </div>
+                  <div className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden cursor-zoom-in group"
+                    style={{ minHeight: '210px', height: '210px' }} title="Click to preview & zoom in high resolution"
+                    onClick={() => setPreviewImage({ isOpen: true, url: proof.url, title: proof.title })}>
+                    <img src={proof.url} alt={proof.title}
+                      className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm group-hover:scale-105 transition-transform duration-200"
+                      style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }} />
+                  </div>
+                </div>
+              ))}
             </div>
-          )
-        ) : (
-          products.some(p => !isAcpWorkCategory(p.category || quoteData.category) && (p.images?.signage || p.mockup_image)) && (
-            <div
-              className="pt-1 space-y-2 pdf-proofs-section"
-              style={{ pageBreakInside: 'auto', breakInside: 'auto' }}
-            >
-              <table className="pdf-avoid-break w-full border-collapse border border-black box-border" style={{ tableLayout: 'fixed', pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                <tbody>
-                  <tr>
-                    <td
-                      className="w-full bg-[#FEF3C7] text-amber-900 text-center font-bold text-[10px] uppercase tracking-wider"
-                      style={{
-                        height: '22px',
-                        lineHeight: '22px',
-                        verticalAlign: 'middle',
-                        padding: '0px',
-                        margin: '0px',
-                        textAlign: 'center'
-                      }}
-                    >
-                      VISUAL DESIGN PROOFS
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div className={`grid gap-3 ${products.filter(p => p.images?.signage || p.mockup_image).length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                {products.map((prod, pIdx) => {
-                  const img = prod.images?.signage || prod.mockup_image;
-                  if (!img || isAcpWorkCategory(prod.category || quoteData.category)) return null;
-                  const matchingLine = displayLineItems.find((l, lIdx) => l.original_index === pIdx || (l.id && l.id === prod.id) || lIdx === pIdx);
-                  const displayTitle = matchingLine?.title || prod.title || `Product ${pIdx + 1}`;
-                  return (
-                    <div
-                      key={prod.id || pIdx}
-                      className="pdf-avoid-break pdf-proof-card border border-black p-2 bg-white flex flex-col items-center justify-between rounded box-border"
-                      style={{
-                        pageBreakInside: 'avoid',
-                        breakInside: 'avoid',
-                        minHeight: '260px'
-                      }}
-                    >
-                      <div className="text-[10px] font-bold uppercase text-black text-center pb-1 border-b border-slate-300 w-full mb-2 truncate">
-                        Item {pIdx + 1}: {displayTitle}
-                      </div>
-                      <div
-                        className="w-full flex-1 flex items-center justify-center bg-slate-50 border border-slate-200 rounded p-2 overflow-hidden cursor-zoom-in group"
-                        style={{ minHeight: '210px', height: '210px' }}
-                        title="Click to preview & zoom in high resolution"
-                        onClick={() => setPreviewImage({ isOpen: true, url: img, title: displayTitle })}
-                      >
-                        <img
-                          src={img}
-                          alt={displayTitle || 'Design Proof'}
-                          className="max-h-full max-w-full w-auto h-auto object-contain block mx-auto drop-shadow-sm group-hover:scale-105 transition-transform duration-200"
-                          style={{ maxHeight: '200px', maxWidth: '100%', objectFit: 'contain' }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )
+          </div>
         )}
 
       </div>

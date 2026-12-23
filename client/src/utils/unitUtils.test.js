@@ -4,6 +4,7 @@ import {
   parseDimensionsFromSpecs,
   calculateMaterialMeasure,
   changeMaterialPieceCount,
+  syncLedStripMeasure,
   getMaterialPieceEquation,
   isDimensionApplicable,
   getUnitEquationText
@@ -46,4 +47,21 @@ test('isLedStripItem and extractItemWattage support manual watts on LED strips',
   assert.equal(isLedStripItem({ name: '3mm Acrylic Sheet' }), false);
   assert.equal(extractItemWattage({ name: 'led strip white', watts: 14 }), 14);
   assert.equal(extractItemWattage({ name: 'led strip white' }), 10);
+});
+
+test('meter LED strip specs and total quantity sync in both directions', () => {
+  const strip = { name: 'LED Strip Blue 6.48 W', unit: 'MTR', description: '10', sqft: 8, rate: 64 };
+  const fromLength = { ...strip, ...syncLedStripMeasure(strip, 'description') };
+  assert.equal(fromLength.sqft, 10);
+  assert.equal(fromLength.sqft * strip.rate, 640);
+  assert.deepEqual(syncLedStripMeasure(strip, 'sqft'), { description: '8' });
+  assert.equal(syncLedStripMeasure({ ...strip, description: '2.5 m', piece_count: 3 }, 'description').sqft, 7.5);
+  assert.equal(syncLedStripMeasure({ ...fromLength, piece_count: 3 }, 'piece_count').sqft, 30);
+  assert.equal(syncLedStripMeasure({ ...strip, sqft: 12, piece_count: 3 }, 'sqft').description, '4');
+  assert.deepEqual(syncLedStripMeasure({ ...strip, description: 'White 9W' }, 'name', fromLength), { description: '10', sqft: 10 });
+  assert.deepEqual(syncLedStripMeasure({ ...strip, description: '' }, 'description'), { sqft: '' });
+  assert.deepEqual(syncLedStripMeasure({ ...strip, sqft: '' }, 'sqft'), { description: '' });
+  assert.deepEqual(syncLedStripMeasure({ ...strip, description: '6.48 W' }, 'description'), {});
+  assert.deepEqual(syncLedStripMeasure({ ...strip, name: 'Wire', description: '10' }, 'description'), {});
+  assert.deepEqual(syncLedStripMeasure({ ...strip, unit: '5 MTR' }, 'description'), {});
 });

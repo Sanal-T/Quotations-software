@@ -10,6 +10,7 @@ export default function OptionTabs({
   quoteData = {},
   updateQuoteData,
   onWorkflowUpdate = null,
+  saveBeforeApproval,
   editRequestAction = null,
   isLocked = false,
   readOnly = false,
@@ -27,6 +28,8 @@ export default function OptionTabs({
   const tabsContainerRef = useRef(null);
   const { alert } = useDialog();
   const [addingOption, setAddingOption] = useState(false);
+  const [removableRevisionIds, setRemovableRevisionIds] = useState([]);
+  const [deletingOption, setDeletingOption] = useState(false);
 
   const baseOptions = Array.isArray(quoteData.options) && quoteData.options.length > 0
     ? quoteData.options
@@ -49,6 +52,16 @@ export default function OptionTabs({
   const locked = Boolean(isLocked || quoteData.is_locked);
   const canManageOptions = !readOnly && !quoteData.revision_option_id;
   const canAddOption = canManageOptions || ((isApproved || Boolean(quoteData.revision_option_id)) && !locked && !quoteData.edit_request && Boolean(quoteData.quote_id));
+  const scopedRevision = Boolean(quoteData.revision_option_id);
+  useEffect(() => {
+    setRemovableRevisionIds([]);
+    if (!scopedRevision || locked || !quoteData.quote_id) return;
+    const controller = new AbortController();
+    axios.get(`/api/quotes/${encodeURIComponent(quoteData.quote_id)}/options/deletable`, { signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setRemovableRevisionIds(data.ids || []); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [scopedRevision, locked, quoteData.quote_id, quoteData.row_revision]);
 
   // Ensure all options display accurate live prices and counts
   const rawOptions = baseOptions.map((opt, idx) => {
@@ -91,7 +104,10 @@ export default function OptionTabs({
   const [copyMode, setCopyMode] = useState('all'); // 'all' | 'specs_only' | 'blank'
 
   // Confirm delete modal state
-  const [deleteCandidateIndex, setDeleteCandidateIndex] = useState(null);
+  const [deleteCandidateId, setDeleteCandidateId] = useState(null);
+  const deleteCandidateIndex = deleteCandidateId === null ? null : rawOptions.findIndex(option => String(option.id) === deleteCandidateId);
+  const canDeleteOption = option => rawOptions.length > 1 && !locked &&
+    (canManageOptions || (scopedRevision && removableRevisionIds.includes(String(option?.id))));
 
   const scrollToTab = (index) => {
     requestAnimationFrame(() => {
@@ -294,10 +310,27 @@ export default function OptionTabs({
     await persistNewOption(newOption, updated, idx, idx + 1);
   };
 
-  const handleConfirmDelete = () => {
-    if (deleteCandidateIndex === null) return;
-    if (rawOptions.length <= 1) {
-      setDeleteCandidateIndex(null);
+  const handleConfirmDelete = async () => {
+    if (deletingOption || deleteCandidateIndex === null || deleteCandidateIndex < 0) return;
+    if (!canDeleteOption(rawOptions[deleteCandidateIndex])) {
+      setDeleteCandidateId(null);
+      return;
+    }
+
+    if (scopedRevision) {
+      setDeletingOption(true);
+      try {
+        const rowRevision = saveBeforeApproval ? await saveBeforeApproval() : quoteData.row_revision;
+        const { data } = await axios.delete(`/api/quotes/${encodeURIComponent(quoteData.quote_id)}/options/${encodeURIComponent(deleteCandidateId)}`, {
+          data: { row_revision: rowRevision }
+        });
+        onWorkflowUpdate(data);
+        setDeleteCandidateId(null);
+      } catch (error) {
+        await alert({ title: 'Unable to delete option', message: error.response?.data?.error || error.message, type: 'danger' });
+      } finally {
+        setDeletingOption(false);
+      }
       return;
     }
 
@@ -319,7 +352,7 @@ export default function OptionTabs({
       quotation_line_items: targetOpt?.quotation_line_items || null
     });
 
-    setDeleteCandidateIndex(null);
+    setDeleteCandidateId(null);
   };
 
   // Dismiss modals on Escape key
@@ -327,14 +360,14 @@ export default function OptionTabs({
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (isAddModalOpen) setIsAddModalOpen(false);
-        if (deleteCandidateIndex !== null) setDeleteCandidateIndex(null);
+        if (deleteCandidateId !== null && !deletingOption) setDeleteCandidateId(null);
       }
     };
     if (isAddModalOpen || deleteCandidateIndex !== null) {
       window.addEventListener('keydown', handleKeyDown);
       return () => window.removeEventListener('keydown', handleKeyDown);
     }
-  }, [isAddModalOpen, deleteCandidateIndex]);
+  }, [isAddModalOpen, deleteCandidateId, deletingOption]);
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 shadow-sm mb-3 text-slate-800 dark:text-slate-100 transition-colors">
@@ -494,11 +527,11 @@ export default function OptionTabs({
               )}
 
               {/* Action Buttons: Duplicate & Delete */}
-              {canAddOption && !isEditing && (
+              {(canAddOption || canDeleteOption(opt)) && !isEditing && (
                 <div className={`flex items-center gap-1 pl-1 ml-1 border-l opacity-60 group-hover:opacity-100 transition-opacity ${
                   isActive ? 'border-amber-500/30 dark:border-amber-400/30' : 'border-slate-200 dark:border-white/[0.08]'
                 }`}>
-                  <button
+                  {canAddOption && <button
                     type="button"
                     disabled={addingOption}
                     onClick={e => handleQuickDuplicate(idx, e)}
@@ -506,14 +539,14 @@ export default function OptionTabs({
                     title="Quick Duplicate (Copy all specs & materials)"
                   >
                     <Copy className="w-3 h-3" />
-                  </button>
+                  </button>}
 
-                  {canManageOptions && rawOptions.length > 1 && (
+                  {canDeleteOption(opt) && (
                     <button
                       type="button"
                       onClick={e => {
                         e.stopPropagation();
-                        setDeleteCandidateIndex(idx);
+                        setDeleteCandidateId(String(opt.id));
                       }}
                       className="p-1 rounded-md hover:bg-rose-100 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 transition-colors"
                       title="Delete Option"
@@ -695,11 +728,11 @@ export default function OptionTabs({
       )}
 
       {/* CONFIRM DELETE MODAL (PORTALED TO BODY) */}
-      {canManageOptions && deleteCandidateIndex !== null && typeof document !== 'undefined' && createPortal(
+      {deleteCandidateIndex !== null && deleteCandidateIndex >= 0 && canDeleteOption(rawOptions[deleteCandidateIndex]) && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-150"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setDeleteCandidateIndex(null);
+            if (e.target === e.currentTarget && !deletingOption) setDeleteCandidateId(null);
           }}
         >
           <div
@@ -716,7 +749,8 @@ export default function OptionTabs({
             <div className="flex items-center justify-end gap-2 mt-5">
               <button
                 type="button"
-                onClick={() => setDeleteCandidateIndex(null)}
+                disabled={deletingOption}
+                onClick={() => setDeleteCandidateId(null)}
                 className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
               >
                 Keep Option
@@ -724,6 +758,7 @@ export default function OptionTabs({
               <button
                 type="button"
                 onClick={handleConfirmDelete}
+                disabled={deletingOption}
                 className="px-4 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/30"
               >
                 Delete Option

@@ -1520,6 +1520,107 @@ router.post('/:id/options', async (req, res) => {
   }
 });
 
+// Only options added since the last approval may be removed during a scoped revision.
+async function getRevisionDeletionScope(row) {
+  const options = formatFullQuotationRow(row).options;
+  if (row.is_locked || !row.revision_option_id || options.length <= 1) return { ids: [] };
+  const { rows: [version] } = await db.pool.query(
+    `SELECT snapshot FROM quotation_versions WHERE quotation_id = $1
+     AND operation <> 'DELETE' AND snapshot->>'approval_status' = 'approved'
+     ORDER BY version DESC LIMIT 1`, [row.id]
+  );
+  if (!version?.snapshot) return { ids: [] };
+  const approved = formatFullQuotationRow(version.snapshot);
+  const approvedIds = new Set(approved.options.map(option => String(option.id)));
+  const editableIds = new Set([row.revision_option_id, ...(row.additional_revision_option_ids || [])]);
+  return {
+    approved: version.snapshot,
+    ids: options.map(option => String(option.id)).filter(id => editableIds.has(id) && !approvedIds.has(id))
+  };
+}
+
+router.get('/:id/options/deletable', async (req, res) => {
+  try {
+    const { rows: [row] } = await db.pool.query('SELECT * FROM quotations WHERE quote_id = $1', [req.params.id]);
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    const { ids } = await getRevisionDeletionScope(row);
+    return res.json({ ids });
+  } catch (error) {
+    console.error('Error checking removable options:', error);
+    return res.status(500).json({ error: 'Unable to check removable options.' });
+  }
+});
+
+router.delete('/:id/options/:optionId', async (req, res) => {
+  const { id, optionId } = req.params;
+  try {
+    const { rows: [row] } = await db.pool.query(
+      'SELECT *, xmin::text AS row_revision FROM quotations WHERE quote_id = $1', [id]
+    );
+    if (!row) return res.status(404).json({ error: 'Quotation not found.' });
+    if (!req.body?.row_revision || String(req.body.row_revision) !== row.row_revision) {
+      return res.status(409).json({ error: 'Reload the quotation before deleting an option.' });
+    }
+    const { ids, approved } = await getRevisionDeletionScope(row);
+    if (!ids.includes(optionId)) {
+      return res.status(403).json({ error: 'Only unapproved new options can be deleted during a revision.' });
+    }
+    const quote = formatFullQuotationRow(row);
+    const removed = quote.options.find(option => String(option.id) === optionId);
+    const options = quote.options.filter(option => String(option.id) !== optionId);
+    const storedOptions = readStoredOptions(row.options);
+    const remainingOptions = storedOptions.filter(option => String(option.id) !== optionId);
+    const remainingRevisionIds = [row.revision_option_id, ...(row.additional_revision_option_ids || [])].filter(id => id && id !== optionId);
+    const restoreApproval = remainingRevisionIds.length === 0;
+    const activeId = restoreApproval
+      ? formatFullQuotationRow(approved).options[approved.active_option_index || 0]?.id
+      : remainingRevisionIds[0];
+    const activeIndex = Math.max(0, options.findIndex(option => String(option.id) === String(activeId)));
+    const { viewQuoteOption } = await import('../../client/src/utils/optionRevision.js');
+    const selected = viewQuoteOption({ ...quote, options }, activeIndex);
+    const changes = {
+      options: JSON.stringify(remainingOptions),
+      active_option_index: activeIndex,
+      revision_option_id: remainingRevisionIds[0] || null,
+      additional_revision_option_ids: JSON.stringify(remainingRevisionIds.slice(1)),
+      edit_request: !row.edit_request || row.edit_request.option_id === optionId ? null : JSON.stringify(row.edit_request),
+      approval_status: restoreApproval ? 'approved' : 'rejected',
+      approved_by: restoreApproval ? approved.approved_by : null,
+      approved_at: restoreApproval ? approved.approved_at : null,
+      approval_notes: restoreApproval ? approved.approval_notes : row.approval_notes,
+      status: restoreApproval ? approved.status : row.approval_status === 'pending' ? 'Estimator Part' : row.status,
+      ms_rate_mode: selected.ms_rate_mode || 'separate',
+      tax_percent: selected.gst_percent ?? 18,
+      tax_amount: selected.gst_amount ?? 0
+    };
+    for (const key of ['products', 'material_items', 'expenses', 'images', 'frame_items', 'frame_images', 'quotation_line_items']) {
+      if (key in row) changes[key] = JSON.stringify(selected[key] ?? (key === 'expenses' || key === 'images' ? {} : []));
+    }
+    for (const key of ['material_total', 'expenses_total', 'subtotal', 'profit_percent', 'profit_amount', 'pre_tax_total', 'frame_total', 'grand_total', 'rounded_total', 'mockup_image']) {
+      if (key in row) changes[key] = selected[key] ?? row[key];
+    }
+    const assignments = Object.keys(changes).map(key => `${key} = ?`).join(', ');
+    return db.get(
+      `UPDATE quotations SET ${assignments}, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND xmin::text = ? AND COALESCE(is_locked, 0) = 0
+       RETURNING *, xmin::text AS row_revision`,
+      [...Object.values(changes), row.id, row.row_revision],
+      (error, saved) => {
+        if (error) {
+          console.error('Error deleting option:', error);
+          return res.status(500).json({ error: 'Unable to delete quotation option.' });
+        }
+        if (!saved) return res.status(409).json({ error: 'Quotation changed. Reload before deleting an option.' });
+        logQuotationActivity(id, req.staff, 'OPTION_DELETED', `Deleted unapproved option "${removed.title}"`, { option_id: optionId });
+        return res.json(formatFullQuotationRow(saved));
+      }
+    );
+  } catch (error) {
+    console.error('Error deleting option:', error);
+    return res.status(500).json({ error: 'Unable to delete quotation option.' });
+  }
+});
+
 router.get('/:id/versions', quoteVersions.versions);
 router.get('/:id/versions/:version', (req, res) => quoteVersions.savedVersion(req, res, formatFullQuotationRow));
 router.get('/:id/history/:eventId', (req, res) => quoteVersions.eventVersion(req, res, formatFullQuotationRow));

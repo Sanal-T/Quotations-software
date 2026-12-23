@@ -89,6 +89,45 @@ test('only approvers can delete quotations with open revisions and locked quotat
   assert.equal(deletes, 1);
 });
 
+test('new options can be deleted during a revision without deleting approved options', async t => {
+  const options = ['original', 'copy1', 'copy2'].map(id => ({
+    id, title: id, products: [{ id: 'p-' + id, title: id, material_items: [], expenses: [] }]
+  }));
+  const approved = { id: 71, quote_id: 'CopyFixture', options: JSON.stringify([options[0]]), active_option_index: 0,
+    approval_status: 'approved', approved_by: 'Reviewer', status: 'Forwarded to Front Office' };
+  let row = { ...approved, options: JSON.stringify(options), active_option_index: 2, approval_status: 'rejected',
+    revision_option_id: 'copy1', additional_revision_option_ids: ['copy2'], row_revision: '1' };
+  t.mock.method(db.pool, 'query', async sql => ({ rows: [sql.includes('quotation_versions') ? { snapshot: approved } : row] }));
+  t.mock.method(db, 'all', () => {});
+  t.mock.method(db, 'get', (sql, args, callback) => {
+    const keys = sql.slice(sql.indexOf('SET ') + 4, sql.indexOf(', updated_at')).split(', ').map(field => field.split(' = ')[0]);
+    const changes = Object.fromEntries(keys.map((key, index) => [key, args[index]]));
+    row = { ...row, ...changes, additional_revision_option_ids: JSON.parse(changes.additional_revision_option_ids),
+      edit_request: changes.edit_request && JSON.parse(changes.edit_request), row_revision: String(Number(row.row_revision) + 1) };
+    callback(null, row);
+  });
+  const get = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/options/deletable').route.stack[0].handle;
+  const remove = quoteRoutes.stack.find(layer => layer.route?.path === '/:id/options/:optionId').route.stack[0].handle;
+  async function call(handler, optionId) {
+    const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+    await handler({ params: { id: row.quote_id, optionId }, body: { row_revision: row.row_revision }, staff: { id: 1, name: 'Designer', department: 'Designers' } }, res);
+    return res;
+  }
+  assert.deepEqual((await call(get)).data.ids, ['copy1', 'copy2']);
+  assert.equal((await call(remove, 'original')).code, 403);
+  row.is_locked = 1;
+  assert.equal((await call(remove, 'copy1')).code, 403);
+  row.is_locked = 0;
+  assert.equal((await call(remove, 'copy1')).code, 200);
+  assert.equal(row.revision_option_id, 'copy2');
+  assert.deepEqual(JSON.parse(row.options), [options[0], options[2]]);
+  assert.equal((await call(remove, 'copy2')).code, 200);
+  assert.equal(row.revision_option_id, null);
+  assert.equal(row.approval_status, 'approved');
+  assert.equal(row.approved_by, 'Reviewer');
+  assert.deepEqual(JSON.parse(row.options), [options[0]]);
+});
+
 test('revision requests limit saves to the selected option until approval', async t => {
   const options = ['first', 'second'].map(id => ({ id, title: id, products: [{ id: 'product-' + id, title: id }] }));
   let row = {
@@ -532,6 +571,40 @@ test('Excel and Word use each option’s own subtotal and tax settings', async (
   const wordTotals = [...document.matchAll(/TOTAL AMOUNT \(INCLUDING TAX\)\s*₹([\d,]+\.\d{2})/g)]
     .map(match => match[1].replaceAll(',', ''));
   assert.deepEqual(wordTotals, excelTotals);
+});
+
+test('quotation visual proofs include design and night images only for the displayed options', async () => {
+  const { recalculateQuoteTotals } = await import('../../client/src/utils/productUtils.js');
+  const { getQuotationProofs } = await import('../../client/src/utils/quotationProofs.js');
+  const { PNG } = require('pngjs');
+  const image = 'data:image/png;base64,' + PNG.sync.write(new PNG({ width: 4, height: 4 })).toString('base64');
+  const products = [
+    { id: 'first', title: 'First Sign', images: { signage: image } },
+    { id: 'second', title: 'Second Sign', images: { signage: image, day_view: image, night_view: image } }
+  ].map(product => ({ ...product, category: 'Signage (BS)', profit_percent: 0, material_items: [{ total: 100 }] }));
+  const quote = recalculateQuoteTotals({
+    quote_id: 'ProofTest', documentFormat: 'quotation', optionsViewMode: 'combined',
+    products: [products[0]], options: products.map((product, i) => ({ title: 'Option ' + (i + 1), products: [product] }))
+  });
+  const single = { ...quote, ...quote.options[1], optionsViewMode: 'single', activeOptionIndex: 1 };
+  assert.equal(getQuotationProofs(quote, true).length, 3);
+  assert.deepEqual(getQuotationProofs(single).map(proof => proof.title.split(' — ')[1]), ['Design Proof', 'Night View']);
+  for (const data of [quote, single]) {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await generateDocument('excel', data));
+    const worksheet = workbook.worksheets[0];
+    const cells = JSON.stringify(worksheet.getSheetValues());
+    const zip = await JSZip.loadAsync(await generateDocument('docx', data));
+    const xml = await zip.file('word/document.xml').async('string');
+    for (const output of [cells, xml]) {
+      assert.match(output, /Second Sign — Design Proof/i);
+      assert.match(output, /Second Sign — Night View/i);
+      assert.doesNotMatch(output, /Day View/i);
+      if (data === single) assert.doesNotMatch(output, /First Sign — Design Proof/i);
+      else assert.match(output, /First Sign — Design Proof/i);
+    }
+    assert.ok(worksheet.getImages().length >= (data === single ? 2 : 3));
+  }
 });
 
 test('quotation display choices affect preview, Excel and Word without editing approved prices', async t => {

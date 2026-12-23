@@ -907,38 +907,12 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
         });
       });
 
-      // 7. VISUAL DESIGN PROOFS (EXACT 2-COLUMN SIDE-BY-SIDE GRID MATCHING BROWSER SCREENSHOT!)
-      const isAcpWork = (data.category || '').toLowerCase().includes('acp') ||
-                        (data.category_ref_no || '').startsWith('AW') ||
-                        (data.project_title || '').toLowerCase().includes('acp work') ||
-                        (data.title || '').toLowerCase().includes('acp work');
-
-      if (!isAcpWork) {
-        let productsWithImages = [];
-
-        if (isCombinedExcel) {
-          productsWithImages = data.options.map((opt, oIdx) => {
-            const optProds = Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : [];
-            const primaryP = optProds.find(p => p.images?.signage || p.mockup_image);
-            const imgPath = primaryP?.images?.signage || primaryP?.mockup_image || opt.mockup_image;
-            const buf = getImageBuffer(imgPath);
-            const prodTitle = (primaryP?.title || opt.title || `Product 1`).trim().toUpperCase();
-            const displayTitle = `${(opt.title || `OPTION ${oIdx + 1}`).toUpperCase()} : ${prodTitle}`;
-            return { prod: primaryP || opt, idx: oIdx, buf, title: displayTitle };
-          }).filter(item => !!item.buf);
-        } else {
-          const visualProducts = (Array.isArray(data.products) && data.products.length > 0)
-            ? data.products
-            : [{ title: data.project_name || 'Product 1', images: data.images, mockup_image: data.mockup_image }];
-
-          productsWithImages = visualProducts.map((p, idx) => {
-            const imgPath = p.images?.signage || p.mockup_image || (idx === 0 ? (data.images?.signage || data.mockup_image) : null);
-            const buf = getImageBuffer(imgPath);
-            const matchingLine = (Array.isArray(data.quotation_line_items) ? data.quotation_line_items : []).find((l, lIdx) => l.original_index === idx || lIdx === idx);
-            const displayTitle = matchingLine?.title || p.title || p.product_name || `PRODUCT ${idx + 1}`;
-            return { prod: p, idx, buf, title: String(displayTitle).trim().toUpperCase() };
-          }).filter(item => !!item.buf);
-        }
+      // 7. VISUAL DESIGN PROOFS
+      {
+        const { getQuotationProofs } = await import('../../client/src/utils/quotationProofs.js');
+        const productsWithImages = getQuotationProofs(data, isCombinedExcel)
+          .map(proof => ({ ...proof, buf: getImageBuffer(proof.url) }))
+          .filter(proof => Boolean(proof.buf));
 
         if (productsWithImages.length > 0) {
           sheet.addRow([]); // Blank spacer
@@ -967,7 +941,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
             sheet.getRow(sheet.rowCount).height = 8;
 
             const p1 = productsWithImages[0];
-            const headerRow = sheet.addRow([isCombinedExcel ? p1.title : `ITEM 1: ${p1.title}`, '', '', '', '', '']);
+            const headerRow = sheet.addRow([p1.title, '', '', '', '', '']);
             headerRow.height = 24;
             const hRowNum = headerRow.number;
             sheet.mergeCells(`A${hRowNum}:F${hRowNum}`);
@@ -1024,7 +998,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
               // Card 1 Header (Cols A..C)
               sheet.mergeCells(`A${hRowNum}:C${hRowNum}`);
               const h1Cell = sheet.getCell(`A${hRowNum}`);
-              h1Cell.value = isCombinedExcel ? p1.title : `ITEM ${p1.idx + 1}: ${p1.title}`;
+              h1Cell.value = p1.title;
               h1Cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
               h1Cell.alignment = { horizontal: 'center', vertical: 'middle' };
               ['A', 'B', 'C'].forEach(c => {
@@ -1040,7 +1014,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
               if (p2) {
                 sheet.mergeCells(`D${hRowNum}:F${hRowNum}`);
                 const h2Cell = sheet.getCell(`D${hRowNum}`);
-                h2Cell.value = isCombinedExcel ? p2.title : `ITEM ${p2.idx + 1}: ${p2.title}`;
+                h2Cell.value = p2.title;
                 h2Cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF000000' } };
                 h2Cell.alignment = { horizontal: 'center', vertical: 'middle' };
                 ['D', 'E', 'F'].forEach(c => {
@@ -2188,68 +2162,23 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
         new Paragraph({ text: '', spaceAfter: 80 })
       );
 
-      // 7. Embed Approved Signage Design Proof Images in Word (Unless ACP Work)
-      const isWordAcpWork = (data.category || '').toLowerCase().includes('acp') || (data.category_ref_no || '').startsWith('AW');
-      if (!isWordAcpWork) {
-        if (docxIsCombined) {
-          data.options.forEach((opt, oIdx) => {
-            const optProds = Array.isArray(opt.products) && opt.products.length > 0 ? opt.products : [];
-            const primaryP = optProds.find(p => p.images?.signage || p.mockup_image);
-            const imgPath = primaryP?.images?.signage || primaryP?.mockup_image || opt.mockup_image;
-            const signageBuf = getImageBuffer(imgPath);
-            if (signageBuf) {
-              const prodTitle = (primaryP?.title || opt.title || `Product 1`).trim().toUpperCase();
-              const label = `${(opt.title || `OPTION ${oIdx + 1}`).toUpperCase()} : ${prodTitle}`;
-              docChildren.push(
-                new Paragraph({ text: '', spaceBefore: 120 }),
-                new Paragraph({
-                  children: [new TextRun({ text: label, bold: true, size: 20, color: '0F2C59' })],
-                  alignment: AlignmentType.CENTER,
-                  spaceAfter: 80
-                }),
-                new Paragraph({
-                  children: [
-                    new ImageRun({
-                      data: signageBuf,
-                      transformation: { width: 380, height: 240 }
-                    })
-                  ],
-                  alignment: AlignmentType.CENTER
-                })
-              );
-            }
-          });
-        } else {
-          const visualProducts = (Array.isArray(data.products) && data.products.length > 0)
-            ? data.products
-            : [{ title: data.project_name || 'Product 1', images: data.images, mockup_image: data.mockup_image }];
-
-          visualProducts.forEach((prod, pIdx) => {
-            const signageImg = prod.images?.signage || prod.mockup_image || (pIdx === 0 ? (data.images?.signage || data.mockup_image) : null);
-            const signageBuf = getImageBuffer(signageImg);
-            if (signageBuf) {
-              docChildren.push(
-                new Paragraph({ text: '' }),
-                new Paragraph({
-                  children: [new TextRun({ text: `Item ${pIdx + 1}: ${prod.title || 'Product'} — Design Proof`, bold: true, size: 19, color: '0F2C59' })],
-                  alignment: AlignmentType.CENTER
-                }),
-                new Paragraph({
-                  children: [
-                    new ImageRun({
-                      data: signageBuf,
-                      transformation: {
-                        width: 380,
-                        height: 240
-                      }
-                    })
-                  ],
-                  alignment: AlignmentType.CENTER
-                })
-              );
-            }
-          });
-        }
+      // 7. Embed approved visual design proofs in Word.
+      const { getQuotationProofs } = await import('../../client/src/utils/quotationProofs.js');
+      for (const proof of getQuotationProofs(data, docxIsCombined)) {
+        const buffer = getImageBuffer(proof.url);
+        if (!buffer) continue;
+        docChildren.push(
+          new Paragraph({ text: '', spaceBefore: 120 }),
+          new Paragraph({
+            children: [new TextRun({ text: proof.title, bold: true, size: 20, color: '0F2C59' })],
+            alignment: AlignmentType.CENTER,
+            spaceAfter: 80
+          }),
+          new Paragraph({
+            children: [new ImageRun({ data: buffer, transformation: getScaledDimensions(buffer, 380, 240) })],
+            alignment: AlignmentType.CENTER
+          })
+        );
       }
 
     } else {
