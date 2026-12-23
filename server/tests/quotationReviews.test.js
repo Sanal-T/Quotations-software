@@ -3,6 +3,22 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { setSession, logout } = require('../services/staffSession');
 
+test('OTP throttle rejects a burst without blocking another client', () => {
+  const limit = require('../services/authLimit');
+  function attempt(ip) {
+    let status;
+    const response = {
+      set(name, value) { assert.equal(name, 'Retry-After'); assert.ok(Number(value) > 0); },
+      status(code) { status = code; return this; }, json() {}
+    };
+    limit({ ip, method: 'POST', path: '/send-otp' }, response, () => { status = 200; });
+    return status;
+  }
+  for (let i = 0; i < 10; i++) assert.equal(attempt('client-a'), 200);
+  assert.equal(attempt('client-a'), 429);
+  assert.equal(attempt('client-b'), 200);
+});
+
 test('HTTPS deployment marks session creation and removal secure behind the proxy', t => {
   const previous = process.env.SECURE_COOKIES;
   t.after(() => {

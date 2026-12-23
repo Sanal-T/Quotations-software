@@ -41,6 +41,7 @@ function getTransporter() {
 
 // Helper to send real OTP Email
 async function sendOtpEmail(targetEmail, employeeName, otpCode) {
+  employeeName = employeeName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const htmlContent = `
     <div style="font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
       <div style="text-align: center; padding-bottom: 16px; border-bottom: 1px solid #f1f5f9;">
@@ -83,8 +84,8 @@ async function sendOtpEmail(targetEmail, employeeName, otpCode) {
       });
       return { success: true };
     } catch (err) {
-      console.error('[SMTP ERROR]', err.message);
-      return { success: false, error: err.message };
+      console.error('[SMTP ERROR] Delivery failed');
+      return { success: false, error: 'Request failed.' };
     }
   } else {
     console.log(`=================================================`);
@@ -121,7 +122,7 @@ function getDepartmentForDesignation(designation, customDepartment = null) {
 router.get('/designations', (req, res) => {
   db.all("SELECT id, title, department, created_at FROM designations ORDER BY department ASC, title ASC", [], (err, rows) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: 'Request failed.' });
     }
 
     // Also include any custom designations already assigned to registered users
@@ -145,13 +146,14 @@ router.get('/designations', (req, res) => {
 
 // Add new designation
 router.post('/designations', requireManager, (req, res) => {
-  const { title, department } = req.body;
-  if (!title || !title.trim()) {
+  const { title, department } = req.body || {};
+  if (typeof title !== 'string' || !title.trim() || (department != null && typeof department !== 'string')) {
     return res.status(400).json({ error: 'Designation / Role title is required.' });
   }
 
   const cleanTitle = title.trim();
   const cleanDept = (department || '').trim() || getDepartmentForDesignation(cleanTitle);
+  if (req.staff.department !== 'Admin' && cleanDept === 'Admin') return res.sendStatus(403);
 
   db.run(
     "INSERT INTO designations (title, department) VALUES (?, ?)",
@@ -161,7 +163,7 @@ router.post('/designations', requireManager, (req, res) => {
         if (err.message && err.message.includes('UNIQUE constraint failed')) {
           return res.status(400).json({ error: `Designation "${cleanTitle}" already exists.` });
         }
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: 'Request failed.' });
       }
       res.status(201).json({
         id: this.lastID,
@@ -176,16 +178,18 @@ router.post('/designations', requireManager, (req, res) => {
 // Edit / Update existing designation
 router.put('/designations/:id', requireManager, (req, res) => {
   const { id } = req.params;
-  const { title, department } = req.body;
-  if (!title || !title.trim()) {
+  const { title, department } = req.body || {};
+  if (typeof title !== 'string' || !title.trim() || (department != null && typeof department !== 'string')) {
     return res.status(400).json({ error: 'Designation / Role title is required.' });
   }
 
   const cleanTitle = title.trim();
   const cleanDept = (department || '').trim() || getDepartmentForDesignation(cleanTitle);
+  if (req.staff.department !== 'Admin' && cleanDept === 'Admin') return res.sendStatus(403);
 
-  db.get("SELECT title FROM designations WHERE id = ?", [id], (fErr, oldRow) => {
-    if (fErr) return res.status(500).json({ error: fErr.message });
+  db.get("SELECT title, department FROM designations WHERE id = ?", [id], (fErr, oldRow) => {
+    if (fErr) return res.status(500).json({ error: 'Request failed.' });
+    if (req.staff.department !== 'Admin' && oldRow?.department === 'Admin') return res.sendStatus(403);
     const oldTitle = oldRow ? oldRow.title : null;
 
     db.run(
@@ -196,14 +200,14 @@ router.put('/designations/:id', requireManager, (req, res) => {
           if (err.message && err.message.includes('UNIQUE constraint failed')) {
             return res.status(400).json({ error: `Designation "${cleanTitle}" already exists.` });
           }
-          return res.status(500).json({ error: err.message });
+          return res.status(500).json({ error: 'Request failed.' });
         }
 
         // Also cascade update users who held the old designation title
         if (oldTitle && oldTitle !== cleanTitle) {
           db.run(
-            "UPDATE users SET designation = ?, department = ? WHERE designation = ?",
-            [cleanTitle, cleanDept, oldTitle],
+            "UPDATE users SET designation = ?, department = ? WHERE designation = ? AND (department IS NULL OR department != 'Admin' OR ? = 'Admin')",
+            [cleanTitle, cleanDept, oldTitle, req.staff.department],
             () => {}
           );
         }
@@ -222,8 +226,9 @@ router.put('/designations/:id', requireManager, (req, res) => {
 // Delete a designation
 router.delete('/designations/:id', requireManager, (req, res) => {
   const { id } = req.params;
-  db.run("DELETE FROM designations WHERE id = ?", [id], function(err) {
-    if (err) return res.status(500).json({ error: err.message });
+  db.run("DELETE FROM designations WHERE id = ? AND (department IS NULL OR department != 'Admin' OR ? = 'Admin')", [id, req.staff.department], function(err) {
+    if (!err && !this.changes) return res.sendStatus(404);
+    if (err) return res.status(500).json({ error: 'Request failed.' });
     res.json({ message: 'Designation deleted successfully.' });
   });
 });
@@ -232,7 +237,7 @@ router.delete('/designations/:id', requireManager, (req, res) => {
 router.get('/employees', (req, res) => {
   db.all("SELECT id, name, designation, department, phone, email FROM users ORDER BY name ASC", [], (err, rows) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: 'Request failed.' });
     }
     res.json(req.staff ? rows : rows.map(({ id, name, designation, department }) => ({ id, name, designation, department })));
   });
@@ -249,9 +254,10 @@ function normalizePersonKey(str) {
 
 // Register new employee profile with Mobile Number & Email (Case-insensitive check)
 router.post('/register', (req, res) => {
-  const { name, designation, department: customDept, phone, email, password } = req.body;
+  const { name, designation, department: customDept, phone, email, password } = req.body || {};
 
-  if (!name || !designation || !password) {
+  if (![name, designation, password].every(value => typeof value === 'string' && value.trim()) ||
+      (customDept != null && typeof customDept !== 'string')) {
     return res.status(400).json({ error: 'Name, Designation, and Password are required.' });
   }
 
@@ -262,7 +268,7 @@ router.post('/register', (req, res) => {
   const inputKey = normalizePersonKey(name);
 
   db.all("SELECT id, name FROM users", [], (chkErr, existingUsers) => {
-    if (chkErr) return res.status(500).json({ error: chkErr.message });
+    if (chkErr) return res.status(500).json({ error: 'Request failed.' });
 
     if ((existingUsers || []).length && !['Admin', 'Front Office'].includes(req.staff?.department)) {
       return res.status(403).json({ error: 'Staff administration requires management access.' });
@@ -282,7 +288,7 @@ router.post('/register', (req, res) => {
         if (err.message && err.message.includes('UNIQUE constraint failed')) {
           return res.status(400).json({ error: 'An employee account with this name already exists.' });
         }
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: 'Request failed.' });
       }
 
       const userObj = {
@@ -301,9 +307,9 @@ router.post('/register', (req, res) => {
 
 // Employee Login using Name & Password (Case-insensitive & whitespace/dot tolerant)
 router.post('/login', (req, res) => {
-  const { name, password } = req.body;
+  const { name, password } = req.body || {};
 
-  if (!name || !password) {
+  if (typeof name !== 'string' || typeof password !== 'string' || !name || !password) {
     return res.status(400).json({ error: 'Please select an employee and enter your password.' });
   }
 
@@ -311,14 +317,11 @@ router.post('/login', (req, res) => {
 
   db.all("SELECT id, name, designation, department, phone, email, password FROM users", [], (err, rows) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: 'Request failed.' });
     }
 
     // Find matching employee by exact name OR case-insensitive / normalized name
-    const row = (rows || []).find(r => {
-      const uKey = normalizePersonKey(r.name);
-      return uKey === inputKey || (inputKey && uKey.includes(inputKey)) || (inputKey && inputKey.includes(uKey));
-    });
+    const row = (rows || []).find(r => inputKey && normalizePersonKey(r.name) === inputKey);
 
     if (!row) {
       return res.status(404).json({ error: 'Employee profile not found.' });
@@ -351,26 +354,23 @@ router.post('/login', (req, res) => {
 
 // Request 6-Digit Security OTP Endpoint (via Email SMTP - Case-insensitive match)
 router.post('/send-otp', async (req, res) => {
-  const { name } = req.body;
+  const { name } = req.body || {};
 
-  if (!name) {
+  if (typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'Please select staff profile name.' });
   }
 
   const inputKey = normalizePersonKey(name);
 
-  db.all("SELECT id, name, phone, email FROM users", [], async (err, rows) => {
-    if (err) return res.status(500).json({ error: err.message });
+  db.all("SELECT id, name, designation, department, email FROM users", [], async (err, rows) => {
+    if (err) return res.status(500).json({ error: 'Request failed.' });
 
-    const row = (rows || []).find(r => {
-      const uKey = normalizePersonKey(r.name);
-      return uKey === inputKey || (inputKey && uKey.includes(inputKey)) || (inputKey && inputKey.includes(uKey));
-    });
+    const row = (rows || []).find(r => inputKey && normalizePersonKey(r.name) === inputKey);
 
     if (!row) return res.status(404).json({ error: 'Employee account not found.' });
 
     const targetEmail = (row.email || '').trim();
-    if (!targetEmail) {
+    if (!/^[^\s@,;<>:]+@[^\s@,;<>:]+$/.test(targetEmail)) {
       return res.status(400).json({
         error: `No registered email address found for "${row.name}". Please ask System Admin to add an email for this profile.`
       });
@@ -382,12 +382,8 @@ router.post('/send-otp', async (req, res) => {
       return res.status(429).json({ error: 'Wait one minute before requesting another code.' });
     }
     const generatedOtp = String(randomInt(100000, 1000000));
-    otpStore.set(inputKey, {
-      sentAt: Date.now(),
-      attempts: 0,
-      otp: generatedOtp,
-      expiresAt: Date.now() + 10 * 60 * 1000 // 10 minutes expiry
-    });
+    const record = { user: row, sentAt: Date.now(), attempts: 0, expiresAt: Date.now() + 600000 };
+    otpStore.set(inputKey, record);
 
     // Mask email for privacy (e.g., ab*****k@company.com)
     const maskEmail = (emailStr) => {
@@ -404,7 +400,9 @@ router.post('/send-otp', async (req, res) => {
     // Send Real Email exclusively to registered email on file
     const mailResult = await sendOtpEmail(targetEmail, row.name, generatedOtp);
 
+    if (otpStore.get(inputKey) !== record) return res.status(409).json({ error: 'Request a new code.' });
     if (mailResult.success) {
+      record.otp = generatedOtp;
       res.json({
         message: `Security OTP code dispatched to registered email (${maskedTargetEmail}). Please check your inbox.`,
         sentEmail: true,
@@ -419,9 +417,9 @@ router.post('/send-otp', async (req, res) => {
 
 // Verify Security OTP & Reset Password Endpoint (Case-insensitive)
 router.post('/reset-password', (req, res) => {
-  const { name, otp, newPassword } = req.body;
+  const { name, otp, newPassword } = req.body || {};
 
-  if (!name || !otp || !newPassword) {
+  if (![name, otp, newPassword].every(value => typeof value === 'string' && value.trim())) {
     return res.status(400).json({ error: 'Employee Name, Security OTP, and New Password are required.' });
   }
 
@@ -436,36 +434,29 @@ router.post('/reset-password', (req, res) => {
     otpStore.delete(inputKey);
     return res.status(400).json({ error: 'Request a new verification code.' });
   }
-  if (record.otp !== String(otp).trim()) {
+  if (!record.otp) return res.status(400).json({ error: 'Delivery pending.' });
+  if (record.otp !== otp.trim()) {
     record.attempts += 1;
     if (record.attempts >= 5) otpStore.delete(inputKey);
     return res.status(400).json({ error: 'Invalid verification code.' });
   }
   otpStore.delete(inputKey);
 
-  db.all("SELECT id, name, designation, department FROM users", [], (err, rows) => {
-    if (err) return res.status(500).json({ error: err.message });
-    const row = (rows || []).find(r => normalizePersonKey(r.name) === inputKey);
-    if (!row) return res.status(404).json({ error: 'Employee account not found.' });
-
-    db.run("UPDATE users SET password = ? WHERE id = ?", [hashPassword(newPassword), row.id], function(uErr) {
-      if (uErr) return res.status(500).json({ error: uErr.message });
-
-      revokeStaffSessions(row.id);
-
-      res.json({
-        message: `Password reset successfully verified for ${row.name}. You can now log in with your new password.`,
-        user: row
-      });
+  const { email, ...user } = record.user;
+  db.run("UPDATE users SET password = ? WHERE id = ? AND name = ? AND email = ?",
+    [hashPassword(newPassword), user.id, user.name, email], function(err) {
+      if (err) return res.status(500).json({ error: 'Password reset failed.' });
+      if (this.changes !== 1) return res.status(400).json({ error: 'Account changed. Request a new code.' });
+      revokeStaffSessions(user.id);
+      res.json({ message: 'Password reset successfully. You can now log in with your new password.', user });
     });
-  });
 });
 
 // Change Password Endpoint (Case-insensitive user match)
 router.post('/change-password', requireStaff, (req, res) => {
-  const { name, currentPassword, newPassword } = req.body;
+  const { name, currentPassword, newPassword } = req.body || {};
 
-  if (!name || !currentPassword || !newPassword) {
+  if (![name, currentPassword, newPassword].every(value => typeof value === 'string' && value)) {
     return res.status(400).json({ error: 'Current password and new password are required.' });
   }
 
@@ -476,7 +467,7 @@ router.post('/change-password', requireStaff, (req, res) => {
   const inputKey = normalizePersonKey(name);
 
   db.all("SELECT id, name, password FROM users", [], (err, rows) => {
-    if (err) return res.status(500).json({ error: err.message });
+    if (err) return res.status(500).json({ error: 'Request failed.' });
     const row = (rows || []).find(r => normalizePersonKey(r.name) === inputKey);
     if (!row) return res.status(404).json({ error: 'Employee account not found.' });
 
@@ -485,7 +476,7 @@ router.post('/change-password', requireStaff, (req, res) => {
     }
 
     db.run("UPDATE users SET password = ? WHERE id = ?", [hashPassword(newPassword), row.id], function(uErr) {
-      if (uErr) return res.status(500).json({ error: uErr.message });
+      if (uErr) return res.status(500).json({ error: 'Request failed.' });
       revokeStaffSessions(row.id);
       res.json({ message: 'Password changed successfully.' });
     });
@@ -506,7 +497,7 @@ router.delete('/employees/:id', requireManager, protectAdministrator, (req, res)
   const { id } = req.params;
   db.run("DELETE FROM users WHERE id = ?", [id], function(err) {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: 'Request failed.' });
     }
     revokeStaffSessions(id);
     res.json({ message: 'Employee account deleted successfully.' });
@@ -516,9 +507,10 @@ router.delete('/employees/:id', requireManager, protectAdministrator, (req, res)
 // Update Employee Profile Details (Name, Designation, Department, Phone, Email, Password)
 router.put('/employees/:id', requireManager, protectAdministrator, (req, res) => {
   const { id } = req.params;
-  const { name, designation, department: customDept, phone, email, password } = req.body;
+  const { name, designation, department: customDept, phone, email, password } = req.body || {};
 
-  if (!name || !designation) {
+  if (![name, designation].every(value => typeof value === 'string' && value.trim()) ||
+      (password != null && typeof password !== 'string') || (customDept != null && typeof customDept !== 'string')) {
     return res.status(400).json({ error: 'Staff Name and Designation are required.' });
   }
 
@@ -526,7 +518,7 @@ router.put('/employees/:id', requireManager, protectAdministrator, (req, res) =>
 
   // Check if another employee already has the normalized name
   db.all("SELECT id, name FROM users WHERE id != ?", [id], (chkErr, otherUsers) => {
-    if (chkErr) return res.status(500).json({ error: chkErr.message });
+    if (chkErr) return res.status(500).json({ error: 'Request failed.' });
 
     const duplicate = (otherUsers || []).find(u => normalizePersonKey(u.name) === inputKey);
     if (duplicate) {
@@ -545,7 +537,7 @@ router.put('/employees/:id', requireManager, protectAdministrator, (req, res) =>
           if (err.message && err.message.includes('UNIQUE constraint failed')) {
             return res.status(400).json({ error: 'An employee account with this name already exists.' });
           }
-          return res.status(500).json({ error: err.message });
+          return res.status(500).json({ error: 'Request failed.' });
         }
         revokeStaffSessions(id);
         res.json({ message: 'Employee profile updated successfully.', user: { id: parseInt(id), name: name.trim(), designation, department, phone, email } });
@@ -557,7 +549,7 @@ router.put('/employees/:id', requireManager, protectAdministrator, (req, res) =>
           if (err.message && err.message.includes('UNIQUE constraint failed')) {
             return res.status(400).json({ error: 'An employee account with this name already exists.' });
           }
-          return res.status(500).json({ error: err.message });
+          return res.status(500).json({ error: 'Request failed.' });
         }
         revokeStaffSessions(id);
         res.json({ message: 'Employee profile updated successfully.', user: { id: parseInt(id), name: name.trim(), designation, department, phone, email } });
@@ -586,9 +578,9 @@ router.get('/smtp-config', requireManager, (req, res) => {
 
 // Save SMTP Credentials & Persist to server/.env with Automatic Test Verification
 router.post('/smtp-config', requireManager, async (req, res) => {
-  const { smtpHost, smtpPort, smtpUser, smtpPass } = req.body;
+  const { smtpHost, smtpPort, smtpUser, smtpPass } = req.body || {};
 
-  if (!smtpUser || !smtpPass) {
+  if (typeof smtpUser !== 'string' || typeof smtpPass !== 'string' || !smtpUser.trim() || !smtpPass.trim()) {
     return res.status(400).json({ error: 'Gmail Address (SMTP_USER) and 16-letter App Password (SMTP_PASS) are required.' });
   }
 
@@ -618,7 +610,7 @@ router.post('/smtp-config', requireManager, async (req, res) => {
     const nextContent = [...preserved, ...Object.entries(nextSettings).map(([key, value]) => key + '=' + value)].join('\n').trim() + '\n';
     const temp = envPath + '.' + randomBytes(8).toString('hex') + '.tmp';
     try {
-      fs.writeFileSync(temp, nextContent, { flag: 'wx' });
+      fs.writeFileSync(temp, nextContent, { flag: 'wx', mode: 0o600 });
       fs.renameSync(temp, envPath);
     } finally {
       if (fs.existsSync(temp)) fs.unlinkSync(temp);
@@ -626,7 +618,7 @@ router.post('/smtp-config', requireManager, async (req, res) => {
     Object.assign(process.env, nextSettings);
     res.json({ message: 'SMTP connection verified and saved.', configured: true });
   } catch (err) {
-    console.error('Error saving SMTP config:', err);
+    console.error('SMTP verification or save failed.');
     res.status(verified ? 500 : 400).json({ error: verified ? 'Failed to save SMTP configuration.' : 'Could not verify the candidate SMTP configuration.' });
   }
 });
