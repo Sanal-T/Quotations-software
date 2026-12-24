@@ -343,7 +343,7 @@ async function requireApprovedClientExport(req, res, next) {
 router.post('/excel', requireApprovedClientExport, async (req, res) => {
   try {
     let data = req.body;
-    const { getClientQuotationPricing, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
+    const { getClientQuotationPricing, getQuotationTaxLabel, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
     const pricing = getClientQuotationPricing(data, undefined, isQuotation ? data.quotationDisplay : undefined);
@@ -597,7 +597,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 
           // D. Option Subtotal
           const {
-            subtotal: optSubtotal, isTaxEnabled: optIsTax, gstPercent: optGstPercent,
+            subtotal: optSubtotal, isTaxEnabled: optIsTax,
             gstAmount: optGstAmount, total: optTotalTax
           } = optPricing;
           const subtotalRow = sheet.addRow(['TOTAL AMOUNT', '', '', '', '', `₹${optSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
@@ -618,7 +618,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 
           // E. Option GST
           if (optIsTax) {
-            const gstRow = sheet.addRow([`ADD ${optGstPercent}% GST`, '', '', '', '', `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+            const gstRow = sheet.addRow([getQuotationTaxLabel(optPricing, { ...data, ...opt }), '', '', '', '', `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
             gstRow.height = 20;
             const gstRowNum = gstRow.number;
             sheet.mergeCells(`A${gstRowNum}:E${gstRowNum}`);
@@ -754,12 +754,10 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 
         // Calculate Subtotal, GST, Custom Adjustments, and Total
         const {
-          subtotal: subtotalAmount, isTaxEnabled, gstPercent, gstAmount,
+          subtotal: subtotalAmount, isTaxEnabled, gstAmount,
           adjustments: customAdjustments, total: totalWithGst
         } = pricing;
 
-        const taxPrefix = data.tax_prefix || 'ADD';
-        const taxLabel = data.tax_label || 'GST';
         const showSubtotal = data.show_subtotal !== false;
         const subtotalLabel = data.subtotal_label || 'TOTAL AMOUNT';
         const grandTotalLabel = data.grand_total_label || (isTaxEnabled ? 'TOTAL AMOUNT (INCLUDING TAX)' : 'TOTAL AMOUNT (INCLUDING TAX)');
@@ -786,7 +784,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 
         // 5B. ADD GST ROW
         if (isTaxEnabled) {
-          const gstRow = sheet.addRow([`${taxPrefix} ${gstPercent}% ${taxLabel}`, '', '', '', '', `₹${gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
+          const gstRow = sheet.addRow([getQuotationTaxLabel(pricing, data), '', '', '', '', `₹${gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`]);
           gstRow.height = 20;
           const gstRowNum = gstRow.number;
           sheet.mergeCells(`A${gstRowNum}:E${gstRowNum}`);
@@ -1581,7 +1579,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 router.post('/docx', requireApprovedClientExport, async (req, res) => {
   try {
     let data = req.body;
-    const { getClientQuotationPricing, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
+    const { getClientQuotationPricing, getQuotationTaxLabel, getQuotationTerms } = await import('../../client/src/utils/productUtils.js');
     if (data.documentFormat === 'production') return res.status(400).json({ error: 'Use PDF for Production Estimate.' });
     const isQuotation = (data.documentFormat || 'quotation') === 'quotation';
     const pricing = getClientQuotationPricing(data, undefined, isQuotation ? data.quotationDisplay : undefined);
@@ -1827,7 +1825,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
 
           // Option Totals
           const {
-            subtotal: optSubtotal, isTaxEnabled: optIsTax, gstPercent: optGstPercent,
+            subtotal: optSubtotal, isTaxEnabled: optIsTax,
             gstAmount: optGstAmount, total: optTotalTax
           } = optPricing;
           const optWords = (!optPricing.roundOff && opt.amount_in_words) || numberToIndianRupeesWords(optTotalTax);
@@ -1847,7 +1845,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
             optTableRows.push(
               new TableRow({
                 children: [
-                  new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: `ADD ${optGstPercent}% GST`, bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })] }),
+                  new TableCell({ width: { size: 7600, type: WidthType.DXA }, columnSpan: 4, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 80, right: 80 }, children: [new Paragraph({ children: [new TextRun({ text: getQuotationTaxLabel(optPricing, { ...data, ...opt }), bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })] }),
                   new TableCell({ width: { size: 2400, type: WidthType.DXA }, columnSpan: 2, shading: { fill: 'F8FAFC' }, margins: { top: 50, bottom: 50, left: 60, right: 60 }, children: [new Paragraph({ children: [new TextRun({ text: `₹${optGstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, bold: true, color: '334155', size: 17, noProof: true })], alignment: AlignmentType.RIGHT, spaceAfter: 0 })] })
                 ]
               })
@@ -1966,12 +1964,10 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
 
       // Calculate Subtotal, GST, and Total With GST
       const {
-        subtotal: docxSubtotal, isTaxEnabled: docxIsTaxEnabled, gstPercent: docxGstPercent,
+        subtotal: docxSubtotal, isTaxEnabled: docxIsTaxEnabled,
         gstAmount: docxGstAmount, adjustments: docxAdjustments, total: docxTotalWithGst
       } = pricing;
 
-      const docxTaxPrefix = data.tax_prefix || 'ADD';
-      const docxTaxLabel = data.tax_label || 'GST';
       const docxShowSubtotal = data.show_subtotal !== false;
       const docxSubtotalLabel = data.subtotal_label || 'TOTAL AMOUNT';
       const docxGrandTotalLabel = data.grand_total_label || (docxIsTaxEnabled ? 'TOTAL AMOUNT (INCLUDING GST)' : 'TOTAL AMOUNT');
@@ -2012,7 +2008,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
                 shading: { fill: 'F8FAFC' },
                 margins: { top: 50, bottom: 50, left: 100, right: 100 },
                 borders: { top: { style: BorderStyle.SINGLE, size: 2, color: 'E2E8F0' }, bottom: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, left: { style: BorderStyle.SINGLE, size: 4, color: '000000' }, right: { style: BorderStyle.NONE } },
-                children: [new Paragraph({ children: [new TextRun({ text: `${docxTaxPrefix} ${docxGstPercent}% ${docxTaxLabel}`, bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })]
+                children: [new Paragraph({ children: [new TextRun({ text: getQuotationTaxLabel(pricing, data), bold: true, color: '334155', size: 17, noProof: true })], spaceAfter: 0 })]
               }),
               new TableCell({
                 width: { size: 2800, type: WidthType.DXA },

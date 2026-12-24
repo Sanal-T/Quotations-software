@@ -37,3 +37,15 @@ server/scratch_*.js
 server/clear_users.js
 server/uploads/*
 !server/uploads/.gitkeep
+
+# Local databases, backup copies and private settings
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.db-*
+*.db.*
+*.sqlite.*
+!*.sqlite.js
+.env.*
+!.env.example

@@ -20,9 +20,12 @@ export function createDefaultProduct(index = 1, title = '', designerName = '', e
     material_items: [],
     material_total: 0,
     expenses: {
-      production_labour: { name: 'Labour Charge (Default)', size: '-', unit: 'LS', qty: 0, rate: 0, amount: 0 },
       cnc_cutting_charge: { name: 'CNC Cutting Charge', size: '-', unit: 'Sq.Ft', qty: 0, rate: 15, amount: 0 },
       channel_bending_charge: { name: 'Channel Bending Charge', size: '-', unit: 'Mtr', qty: 0, rate: 10, amount: 0 },
+      fiber_laser_cutting_charge: { name: 'Fiber Laser Cutting Charge', size: '-', unit: 'Sq.Ft', qty: 0, rate: 75, amount: 0 },
+      ss_titanium_bending: { name: 'SS Titanium Bending', size: '-', unit: 'Mtr', qty: 0, rate: 15, amount: 0 },
+      ss_titanium_welding: { name: 'SS Titanium Welding', size: '-', unit: 'Mtr', qty: 0, rate: 250, amount: 0 },
+      production_labour: { name: 'Labour Charge (Default)', size: '-', unit: 'LS', qty: 0, rate: 0, amount: 0 },
       erection_labour: { name: 'Erection Labour', size: '-', unit: 'LS', qty: 0, rate: 1500, amount: 0 },
       transportation_charges: { name: 'Transportation', size: '-', unit: 'Km', qty: 0, rate: 40, amount: 0 }
     },
@@ -216,22 +219,30 @@ export function getQuotationTerms(data = {}) {
   ];
 }
 
+export function calculateQuotationGst(subtotal, rate) {
+  return Math.round(Math.max(0, subtotal) * rate / 100);
+}
+
 export function getQuotationTotals(source, lineSubtotal) {
   const subtotal = getQuotationSubtotal(source, lineSubtotal);
   const gstPercent = parseFloat(source.gst_percent ?? 18);
   const isTaxEnabled = source.include_tax ?? source.tax_enabled ?? (!source.hide_tax && gstPercent !== 0);
-  const transport = source.gst_basis === 'full_quote' ? 0 : getTransportationCharges(source);
-  const taxable = Math.max(0, subtotal - transport);
   const customGst = source._customGstAmount ? parseFloat(source.gst_amount) : NaN;
+  const hasCustomGst = Number.isFinite(customGst);
   const gstAmount = isTaxEnabled
-    ? (Number.isFinite(customGst) ? customGst : Math.round(taxable * gstPercent / 100))
+    ? (hasCustomGst ? customGst : calculateQuotationGst(subtotal, gstPercent))
     : 0;
   const adjustments = Array.isArray(source.custom_adjustments) ? source.custom_adjustments : [];
   const adjustmentsTotal = adjustments.reduce((sum, adjustment) => {
     const amount = parseFloat(adjustment.amount) || 0;
     return sum + (adjustment.type === 'subtract' ? -amount : amount);
   }, 0);
-  return { subtotal, gstPercent, isTaxEnabled, gstAmount, adjustments, adjustmentsTotal, total: subtotal + gstAmount + adjustmentsTotal };
+  return { subtotal, gstPercent, isTaxEnabled, gstAmount, hasCustomGst, adjustments, adjustmentsTotal, total: subtotal + gstAmount + adjustmentsTotal };
+}
+
+export function getQuotationTaxLabel(pricing, { tax_prefix = 'ADD', tax_label = 'GST' } = {}) {
+  if (pricing.hasCustomGst) return `${tax_prefix} ${tax_label} (manual amount)`.trim();
+  return `${tax_prefix} ${pricing.gstPercent}% ${tax_label}`.trim();
 }
 
 // Document pricing is derived from the saved estimate. Never store the
@@ -288,12 +299,11 @@ function priceQuotationLines(source, lines) {
   const target = Math.ceil(originalTotal / 10000) * 10000;
   if (target === originalTotal) return result;
 
-  const exempt = source.gst_basis === 'full_quote' ? 0 : cents(getTransportationCharges(source));
-  const rate = totals.isTaxEnabled && !source._customGstAmount ? totals.gstPercent / 100 : 0;
+  const rate = totals.isTaxEnabled && !totals.hasCustomGst ? totals.gstPercent / 100 : 0;
   const fixedTax = rate === 0 ? cents(totals.gstAmount) : 0;
   const adjustment = cents(totals.adjustmentsTotal);
   const balance = target - adjustment - fixedTax;
-  const proposed = balance > exempt ? Math.round((balance + exempt * rate) / (1 + rate)) : balance;
+  const proposed = Math.round(balance / (1 + rate));
   // At some rates, a one-paise increase can increase GST by one paise too.
   // Keep the exact hundred by showing the residual paise in GST rounding.
   if (!Number.isSafeInteger(proposed) || proposed < subtotal) return result;
@@ -514,119 +524,6 @@ export function recalculateProductTotals(source = {}) {
     custom_rate_override: isCustomRateOverride,
     custom_rounded_total: isCustomAmountOverride ? (parseFloat(source.custom_rounded_total) || roundedTotal) : undefined
   };
-}
-
-/**
- * Extract total transportation charges from quotation options, line items, or product expenses
- */
-export function getTransportationCharges(container = {}) {
-  if (!container || typeof container !== 'object') return 0;
-
-  // 1. If explicit quotation_line_items exist, check for any transportation row first
-  const lineItems = container.quotation_line_items || container.lineItems;
-  if (Array.isArray(lineItems) && lineItems.length > 0) {
-    let lineItemTransport = 0;
-    let foundLineItem = false;
-    lineItems.forEach(it => {
-      const t = (it.title || it.name || '').toLowerCase();
-      if (t.includes('transport')) {
-        foundLineItem = true;
-        const q = parseFloat(it.quantity !== undefined ? it.quantity : 1) || 1;
-        const r = parseFloat(it.rate !== undefined ? it.rate : 0) || 0;
-        const amt = it.amount !== undefined && it.amount !== null && it.amount !== ''
-          ? (parseFloat(it.amount) || 0)
-          : Math.round(q * r);
-        lineItemTransport += amt;
-      }
-    });
-    if (foundLineItem) {
-      return Number(lineItemTransport.toFixed(2));
-    }
-  }
-
-  // 2. Scan all products' expenses
-  let expensesTransport = 0;
-  const products = Array.isArray(container.products) ? container.products : [];
-  products.forEach(p => {
-    const exp = p.expenses;
-    if (Array.isArray(exp)) {
-      exp.forEach(item => {
-        if (typeof item === 'object' && item !== null) {
-          const k = (item.key || '').toLowerCase();
-          const n = (item.name || item.title || '').toLowerCase();
-          if (k.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(item.qty !== undefined ? item.qty : 0) || 0;
-            const r = parseFloat(item.rate !== undefined ? item.rate : 0) || 0;
-            const amt = item.amount !== undefined && item.amount !== null && item.amount !== ''
-              ? (parseFloat(item.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        }
-      });
-    } else if (typeof exp === 'object' && exp !== null) {
-      Object.entries(exp).forEach(([k, val]) => {
-        const key = k.toLowerCase();
-        if (typeof val === 'object' && val !== null) {
-          const n = (val.name || val.title || '').toLowerCase();
-          if (key.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(val.qty !== undefined ? val.qty : 0) || 0;
-            const r = parseFloat(val.rate !== undefined ? val.rate : 0) || 0;
-            const amt = val.amount !== undefined && val.amount !== null && val.amount !== ''
-              ? (parseFloat(val.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        } else if (key.includes('transport')) {
-          expensesTransport += (parseFloat(val) || 0);
-        }
-      });
-    }
-  });
-
-  if (expensesTransport > 0) {
-    return Number(expensesTransport.toFixed(2));
-  }
-
-  // 3. Fallback: Check top-level expenses
-  const topExp = container.expenses;
-  if (topExp) {
-    if (Array.isArray(topExp)) {
-      topExp.forEach(item => {
-        if (typeof item === 'object' && item !== null) {
-          const k = (item.key || '').toLowerCase();
-          const n = (item.name || item.title || '').toLowerCase();
-          if (k.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(item.qty !== undefined ? item.qty : 0) || 0;
-            const r = parseFloat(item.rate !== undefined ? item.rate : 0) || 0;
-            const amt = item.amount !== undefined && item.amount !== null && item.amount !== ''
-              ? (parseFloat(item.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        }
-      });
-    } else if (typeof topExp === 'object') {
-      Object.entries(topExp).forEach(([k, val]) => {
-        const key = k.toLowerCase();
-        if (typeof val === 'object' && val !== null) {
-          const n = (val.name || val.title || '').toLowerCase();
-          if (key.includes('transport') || n.includes('transport')) {
-            const q = parseFloat(val.qty !== undefined ? val.qty : 0) || 0;
-            const r = parseFloat(val.rate !== undefined ? val.rate : 0) || 0;
-            const amt = val.amount !== undefined && val.amount !== null && val.amount !== ''
-              ? (parseFloat(val.amount) || 0)
-              : Number((q * r).toFixed(2));
-            expensesTransport += amt;
-          }
-        } else if (key.includes('transport')) {
-          expensesTransport += (parseFloat(val) || 0);
-        }
-      });
-    }
-  }
-
-  return Number(expensesTransport.toFixed(2));
 }
 
 export function getQuotationSubtotal(source, calculatedTotal) {

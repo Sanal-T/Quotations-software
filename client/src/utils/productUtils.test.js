@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getClientQuotationPricing, cloneOptionWithSpecs, getQuotationLineItems, getQuotationSubtotal, getQuotationTotals, recalculateProductTotals, recalculateQuoteTotals } from './productUtils.js';
+import { getClientQuotationPricing, getQuotationTaxLabel, cloneOptionWithSpecs, getQuotationLineItems, getQuotationSubtotal, getQuotationTotals, recalculateProductTotals, recalculateQuoteTotals } from './productUtils.js';
 
 test('refreshes a stale copied title by product ID and preserves a custom label', () => {
   const quote = {
@@ -117,11 +117,11 @@ test('copied options clear manual totals and calculate GST on their own lines', 
 
   assert.equal(firstTotals.total, 137089);
   assert.equal(secondTotals.subtotal, 129672);
-  assert.equal(secondTotals.gstAmount, 22909);
-  assert.equal(secondTotals.total, 152581);
+  assert.equal(secondTotals.gstAmount, 23341);
+  assert.equal(secondTotals.total, 153013);
   assert.equal(copied.amount_in_words, undefined);
   assert.equal(getQuotationTotals({ ...copied, include_tax: false }, 129672).total, 129672);
-  assert.equal(getQuotationTotals({ ...copied, gst_percent: 5, custom_adjustments: [{ type: 'subtract', amount: 100 }] }, 129672).total, 135936);
+  assert.equal(getQuotationTotals({ ...copied, gst_percent: 5, custom_adjustments: [{ type: 'subtract', amount: 100 }] }, 129672).total, 136056);
 });
 
 test('linked specifications follow the BOQ through separate, combined and separate MS work', () => {
@@ -175,7 +175,7 @@ test('MS work shows current structural specifications even with a previously bla
 });
 
 
-test('option round-off adjusts one selling line while preserving the existing GST basis', () => {
+test('option round-off adjusts one selling line and taxes the full subtotal including transportation', () => {
   const lines = [
     { id: 'primary', quantity: 1, amount: 65402 },
     { id: 'secondary', quantity: 1, amount: 64077 }
@@ -187,14 +187,27 @@ test('option round-off adjusts one selling line while preserving the existing GS
     expenses: { transportation_charges: { amount: 12000 } }
   };
   const pricing = getClientQuotationPricing(option, lines);
-  assert.equal(pricing.subtotal, 129542.37);
-  assert.equal(pricing.gstAmount, 21157.63);
-  assert.equal(pricing.total, 150700);
-  assert.equal(pricing.roundOff, 63.37);
-  assert.deepEqual(pricing.lines.map(line => line.amount), [65465.37, 64077]);
+  assert.equal(pricing.subtotal, 129491.53);
+  assert.equal(pricing.gstAmount, 23308.47);
+  assert.equal(getQuotationTaxLabel(pricing), 'ADD 18% GST');
+  assert.equal(pricing.total, 152800);
+  assert.equal(pricing.roundOff, 12.53);
+  assert.deepEqual(pricing.lines.map(line => line.amount), [65414.53, 64077]);
   assert.deepEqual(lines.map(line => line.amount), [65402, 64077]);
-  assert.equal(getClientQuotationPricing({ ...option, round_client_total: false }, lines).total, 150625);
+  assert.equal(getClientQuotationPricing({ ...option, round_client_total: false }, lines).total, 152785);
   assert.equal(getClientQuotationPricing({ round_client_total: true, include_tax: false }, [
     { id: 'whole', quantity: 1, amount: 1500 }
   ]).roundOff, 0);
+});
+
+test('quote 485 taxes all ₹4,36,000 even when transportation is listed separately', () => {
+  const lines = [{ amount: 430000 }, { title: 'Transportation', amount: 6000 }];
+  const source = { quotation_line_items: lines, gst_amount: 77400 };
+  const pricing = getClientQuotationPricing(source, lines);
+  assert.equal(pricing.gstAmount, 78480);
+  assert.equal(pricing.total, 514480);
+  assert.equal(getQuotationTaxLabel(pricing), 'ADD 18% GST');
+
+  const manual = getQuotationTotals({ ...source, _customGstAmount: true }, 436000);
+  assert.equal(getQuotationTaxLabel(manual), 'ADD GST (manual amount)');
 });
