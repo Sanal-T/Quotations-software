@@ -95,7 +95,6 @@ export default function ExportButtons({ quoteData, customRef = null, className =
       setExportingExcel(true);
       const payload = {
         ...quoteData,
-        _customGstAmount: quoteData._customGstAmount || quoteData.gst_basis === 'full_quote',
         documentFormat: documentFormat || quoteData.documentFormat || 'quotation'
       };
       const res = await axios.post('/api/export/excel', payload, {
@@ -123,7 +122,6 @@ export default function ExportButtons({ quoteData, customRef = null, className =
       setExportingWord(true);
       const payload = {
         ...quoteData,
-        _customGstAmount: quoteData._customGstAmount || quoteData.gst_basis === 'full_quote',
         documentFormat: documentFormat || quoteData.documentFormat || 'quotation'
       };
       const res = await axios.post('/api/export/docx', payload, {

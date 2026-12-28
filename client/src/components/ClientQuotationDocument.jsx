@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { getQuotationProofs } from '../utils/quotationProofs';
 import { Plus, Trash2, Eye, EyeOff, RotateCcw, Layers, FileText } from 'lucide-react';
-import { numberToIndianRupeesWords, getQuotationLineItems, getClientQuotationPricing, getQuotationTerms, getTransportationCharges } from '../utils/productUtils';
+import { numberToIndianRupeesWords, getQuotationLineItems, getClientQuotationPricing, getQuotationTaxLabel, getQuotationTerms, calculateQuotationGst } from '../utils/productUtils';
 import { formatIndianDate } from '../utils/dateUtils';
 import { useDialog } from '../context/DialogContext';
 import ImagePreviewModal from './ImagePreviewModal';
@@ -84,6 +84,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
         subtotal: effectiveSubtotal,
         isTaxEnabled: optIsTaxEnabled,
         gstPercent: optGstPercent,
+        taxSummary: getQuotationTaxLabel(optionPricing, { ...quoteData, ...opt }),
         gstAmount: optGstAmount,
         totalWithGst: optTotalWithGst,
         adjustments: optionPricing.adjustments,
@@ -134,9 +135,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     });
 
     const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const optTransportAmt = getTransportationCharges({ ...targetOpt, quotation_line_items: updatedLineItems });
-    const optTaxable = Math.max(0, newSubtotal - optTransportAmt);
-    const newGst = isTaxEnabled ? Math.round(optTaxable * (gstPercent / 100)) : 0;
+    const newGst = optData.isTaxEnabled ? calculateQuotationGst(newSubtotal, optData.gstPercent) : 0;
     const optAdjustments = Array.isArray(targetOpt.custom_adjustments) ? targetOpt.custom_adjustments : [];
     const optAdjTotal = optAdjustments.reduce((sum, adj) => {
       const amt = parseFloat(adj.amount) || 0;
@@ -331,9 +330,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
 
     const updatedLineItems = currentItems.filter((_, i) => i !== itemIdx);
     const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const optTransportAmt = getTransportationCharges({ ...targetOpt, quotation_line_items: updatedLineItems });
-    const optTaxable = Math.max(0, newSubtotal - optTransportAmt);
-    const newGst = isTaxEnabled ? Math.round(optTaxable * (gstPercent / 100)) : 0;
+    const newGst = optData.isTaxEnabled ? calculateQuotationGst(newSubtotal, optData.gstPercent) : 0;
     const optAdjustments = Array.isArray(targetOpt.custom_adjustments) ? targetOpt.custom_adjustments : [];
     const optAdjTotal = optAdjustments.reduce((sum, adj) => {
       const amt = parseFloat(adj.amount) || 0;
@@ -399,9 +396,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
       setEditingSubtotal(null);
       return;
     }
-    const transportAmt = getTransportationCharges(quoteData);
-    const taxableVal = Math.max(0, val - transportAmt);
-    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGst = isTaxEnabled ? calculateQuotationGst(val, gstPercent) : 0;
     const newGrand = val + newGst + adjustmentsTotal;
 
     updateQuoteData(syncWithActiveOption({
@@ -508,9 +503,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     });
 
     const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: updatedLineItems });
-    const taxableVal = Math.max(0, newSubtotal - transportAmt);
-    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGst = isTaxEnabled ? calculateQuotationGst(newSubtotal, gstPercent) : 0;
     const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
 
     // Sync product title or specification with original product if this line item corresponds to it
@@ -670,9 +663,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     };
     const updatedLineItems = [...displayLineItems, newItem];
     const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: updatedLineItems });
-    const taxableVal = Math.max(0, newSubtotal - transportAmt);
-    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGst = isTaxEnabled ? calculateQuotationGst(newSubtotal, gstPercent) : 0;
     const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
 
     updateQuoteData(syncWithActiveOption({
@@ -697,9 +688,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     if (!updateQuoteData || displayLineItems.length <= 1) return;
     const updatedLineItems = displayLineItems.filter((_, i) => i !== index);
     const newSubtotal = updatedLineItems.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: updatedLineItems });
-    const taxableVal = Math.max(0, newSubtotal - transportAmt);
-    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGst = isTaxEnabled ? calculateQuotationGst(newSubtotal, gstPercent) : 0;
     const newGrandTotal = newSubtotal + newGst + adjustmentsTotal;
 
     updateQuoteData(syncWithActiveOption({
@@ -724,9 +713,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     if (!isConfirmed) return;
     const base = getQuotationLineItems({ ...quoteData, quotation_line_items: undefined });
     const newSubtotal = base.reduce((acc, it) => acc + (parseFloat(it.amount) || 0), 0);
-    const transportAmt = getTransportationCharges({ ...quoteData, quotation_line_items: base });
-    const taxableVal = Math.max(0, newSubtotal - transportAmt);
-    const newGst = isTaxEnabled ? Math.round(taxableVal * (gstPercent / 100)) : 0;
+    const newGst = isTaxEnabled ? calculateQuotationGst(newSubtotal, gstPercent) : 0;
     const newGrandTotal = newSubtotal + newGst;
 
     updateQuoteData(syncWithActiveOption({
@@ -784,9 +771,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
   const handleAddTax = () => {
     if (!updateQuoteData) return;
     const pct = quoteData.gst_percent !== undefined && quoteData.gst_percent > 0 ? parseFloat(quoteData.gst_percent) : 18;
-    const transportAmt = getTransportationCharges(quoteData);
-    const taxableVal = Math.max(0, overallRoundedTotal - transportAmt);
-    const newGstAmt = Math.round(taxableVal * (pct / 100));
+    const newGstAmt = calculateQuotationGst(overallRoundedTotal, pct);
     updateQuoteData(syncWithActiveOption({
       include_tax: true,
       tax_enabled: true,
@@ -802,9 +787,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
     if (!updateQuoteData) return;
     const pct = parseFloat(newPercent) || 0;
     const isEnabled = pct > 0;
-    const transportAmt = getTransportationCharges(quoteData);
-    const taxableVal = Math.max(0, overallRoundedTotal - transportAmt);
-    const newGstAmt = isEnabled ? Math.round(taxableVal * (pct / 100)) : 0;
+    const newGstAmt = isEnabled ? calculateQuotationGst(overallRoundedTotal, pct) : 0;
     updateQuoteData(syncWithActiveOption({
       gst_percent: pct,
       gst_amount: newGstAmt,
@@ -898,7 +881,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
   return (
     <div className="w-full flex flex-col items-center gap-3 font-['Plus_Jakarta_Sans',sans-serif]">
       {/* On-screen quick settings dock: MS Work rate mode & Specifications visibility (hidden in print & PDF export) */}
-      <div className="w-[800px] max-w-full flex flex-col md:flex-row items-center justify-between gap-2.5 p-2 px-3.5 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 shadow-sm no-print">
+      {!editMode && <div className="w-[800px] max-w-full flex flex-col md:flex-row items-center justify-between gap-2.5 p-2 px-3.5 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-800 shadow-sm no-print">
         {/* MS Work Rate Option */}
         <div className="flex flex-wrap items-center justify-between w-full md:w-auto gap-2">
           <div className="flex items-center gap-1.5">
@@ -972,7 +955,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
       <div className="printable-area w-[800px] bg-white text-black p-5 space-y-3 font-['Plus_Jakarta_Sans',sans-serif]">
         
@@ -1368,7 +1351,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                     {optItem.isTaxEnabled && (
                       <tr className="border-t border-black bg-[#F8FAFC]">
                         <td colSpan={5} className="p-1.5 text-left font-bold text-slate-700 text-[10px] border-r border-black uppercase tracking-wider">
-                          {taxPrefix} {optItem.gstPercent}% {taxLabel}
+                          {optItem.taxSummary}
                         </td>
                         <td className="p-1.5 text-right font-mono font-bold text-slate-700 text-[10.5px]">
                           ₹{optItem.gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1760,9 +1743,7 @@ export default function ClientQuotationDocument({ quoteData = {}, updateQuoteDat
                         className="font-bold text-slate-700 text-[10.5px] tracking-wide inline-flex items-center gap-1.5 align-middle"
                         style={{ verticalAlign: 'middle' }}
                       >
-                        <span>{taxPrefix}</span>
-                        <span>{gstPercent}%</span>
-                        <span>{taxLabel}</span>
+                        {getQuotationTaxLabel(pricing, quoteData)}
                       </span>
                     )}
                   </td>

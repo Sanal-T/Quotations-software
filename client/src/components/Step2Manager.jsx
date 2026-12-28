@@ -177,12 +177,16 @@ function isProductionLabourCharge(item) {
 
 function labourOrder(item) {
   if (isCncCuttingCharge(item.name) || item.key?.toLowerCase().includes('cnc')) return 0;
-  if (/channel[\s_]*bending/i.test(`${item.name || ''} ${item.key || ''}`) || item.key === 'bending') return 1;
-  if (isProductionLabourCharge(item)) return 2;
-  return 3;
+  const charge = `${item.name || ''} ${item.key || ''}`.replaceAll('_', ' ');
+  if (/channel\s*bending/i.test(charge) || item.key === 'bending') return 1;
+  if (/fib(?:er|re)\s*laser/i.test(charge)) return 2;
+  if (/titanium\s*bending/i.test(charge)) return 3;
+  if (/titanium\s*welding/i.test(charge)) return 4;
+  if (isProductionLabourCharge(item)) return 5;
+  return 6;
 }
 
-function productionLabourFirst(a, b) {
+function compareLabourCharges(a, b) {
   return labourOrder(a) - labourOrder(b);
 }
 
@@ -2131,7 +2135,7 @@ export default function Step2Manager({
           rate: amt,
           amount: 0
         };
-      }).sort(productionLabourFirst);
+      }).sort(compareLabourCharges);
     }
 
     if (typeof raw === 'object' && raw !== null) {
@@ -2163,7 +2167,7 @@ export default function Step2Manager({
           rate: amt,
           amount: 0
         };
-      }).sort(productionLabourFirst);
+      }).sort(compareLabourCharges);
     }
 
     return [];
@@ -3304,11 +3308,15 @@ export default function Step2Manager({
                   {showFrameQuickAddMenu && (
                     <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-30">
                       {[
+                        { label: 'Custom Item', onClick: handleAddCustomFrameRow },
                         { label: 'Aluminium Section', dot: 'bg-cyan-500', onClick: handleAddAluminiumSectionFrameRow },
                         { label: 'Aluminium Angle', dot: 'bg-amber-500', onClick: handleAddAluminiumAngleFrameRow },
                         { label: 'Square Pipe', dot: 'bg-indigo-500', onClick: () => handleAddFramePipeRow() },
                         { label: 'Framework (LS)', dot: 'bg-emerald-500', onClick: handleAddFrameworkRow },
-                        { label: 'Labour Charge (LS)', dot: 'bg-rose-500', onClick: handleAddFrameLabourChargeRow }
+                        { label: 'Labour Charge (LS)', dot: 'bg-rose-500', onClick: handleAddFrameLabourChargeRow },
+                        ...['Painting Work', 'ACP Labour', 'CNC Labour', 'Welding Labour'].map(label => ({
+                          label, dot: 'bg-rose-500', onClick: () => handleAddFrameLumpSumRow(label)
+                        }))
                       ].map((opt) => (
                         <button
                           key={opt.label}
@@ -3319,7 +3327,7 @@ export default function Step2Manager({
                           }}
                           className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/70 flex items-center gap-2 cursor-pointer transition"
                         >
-                          <span className={`w-2 h-2 rounded-full ${opt.dot}`} />
+                          {opt.dot ? <span className={`w-2 h-2 rounded-full ${opt.dot}`} /> : <Plus className="w-3.5 h-3.5 text-indigo-500" />}
                           <span>{opt.label}</span>
                         </button>
                       ))}

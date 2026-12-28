@@ -1,0 +1,12 @@
+# Exclude private runtime data from git archive, even when already tracked.
+server/uploads export-ignore
+server/whatsapp_auth export-ignore
+*.db export-ignore
+*.db.* export-ignore
+*.sqlite export-ignore
+*.sqlite.* export-ignore
+*.sqlite.js -export-ignore
+*.sqlite3 export-ignore
+.env export-ignore
+.env.* export-ignore
+.env.example -export-ignore

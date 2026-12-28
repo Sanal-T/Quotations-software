@@ -553,21 +553,25 @@ test('Excel and Word use each option’s own subtotal and tax settings', async (
     products: [products[0]],
     options
   });
-  assert.deepEqual(quote.options.map(option => option.grand_total), [137089, 135936]);
+  assert.deepEqual(quote.options.map(option => option.grand_total), [137521, 136056]);
 
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await generateDocument('excel', quote));
+  const taxLabels = ['ADD 18% GST', 'ADD 5% GST'];
+  const labelColumn = workbook.worksheets[0].getColumn(1).values;
+  taxLabels.forEach(label => assert.ok(labelColumn.includes(label)));
   const excelTotals = [];
   workbook.worksheets[0].eachRow(row => {
     if (row.getCell(1).value === 'TOTAL AMOUNT (INCLUDING TAX)') {
       excelTotals.push(row.getCell(6).text.replace(/[^0-9.]/g, ''));
     }
   });
-  assert.deepEqual(excelTotals, ['137089.00', '135936.00']);
+  assert.deepEqual(excelTotals, ['137521.00', '136056.00']);
 
   const zip = await JSZip.loadAsync(await generateDocument('docx', quote));
   const xml = await zip.file('word/document.xml').async('string');
   const document = xml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  taxLabels.forEach(label => assert.ok(document.includes(label)));
   const wordTotals = [...document.matchAll(/TOTAL AMOUNT \(INCLUDING TAX\)\s*₹([\d,]+\.\d{2})/g)]
     .map(match => match[1].replaceAll(',', ''));
   assert.deepEqual(wordTotals, excelTotals);

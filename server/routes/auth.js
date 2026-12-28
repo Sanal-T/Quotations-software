@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const nodemailer = require('nodemailer');
+if (process.env.SMTP_CONFIG_FILE) {
+  require('dotenv').config({ path: process.env.SMTP_CONFIG_FILE, quiet: true });
+}
 const fs = require('fs');
 const path = require('path');
 const db = require('../db');
@@ -603,7 +606,7 @@ router.post('/smtp-config', requireManager, async (req, res) => {
       auth: { user: cleanUser, pass: cleanPass }
     }).verify();
     verified = true;
-    const envPath = path.join(__dirname, '../.env');
+    const envPath = process.env.SMTP_CONFIG_FILE || path.join(__dirname, '../.env');
     const nextSettings = { SMTP_HOST: host, SMTP_PORT: String(port), SMTP_SECURE: String(port === 465), SMTP_USER: cleanUser, SMTP_PASS: cleanPass };
     const entries = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : [];
     const preserved = entries.filter(line => !Object.hasOwn(nextSettings, line.split('=')[0]));

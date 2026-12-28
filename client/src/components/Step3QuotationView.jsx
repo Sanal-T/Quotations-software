@@ -207,7 +207,7 @@ export default function Step3QuotationView({
   const [quotationDisplay, setQuotationDisplay] = useState({});
   useEffect(() => {
     setQuotationDisplay({});
-  }, [quoteData.quote_id, quoteData.row_revision]);
+  }, [quoteData.quote_id]);
 
   const [exporting, setExporting] = useState(false);
   const [isComparisonActive, setIsComparisonActive] = useState(false);
