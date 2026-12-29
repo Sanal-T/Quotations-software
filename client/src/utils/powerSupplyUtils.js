@@ -357,6 +357,12 @@ export function isLedStripItem(itemOrName = '') {
   return n.includes('led strip') || (n.includes('led') && n.includes('strip'));
 }
 
+export function estimateMaterialName(item) {
+  const layers = Number(item.layer_count);
+  if (!isLedStripItem(item) || !Number.isSafeInteger(layers) || layers < 1) return item.name || '-';
+  return `${item.name || 'LED strip'}\n(${layers} ${layers === 1 ? 'layer' : 'layers'})`;
+}
+
 export function isLightingItem(item = {}) {
   if (!item) return false;
   const name = String(item.name || '').toLowerCase();

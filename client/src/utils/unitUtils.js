@@ -498,13 +498,17 @@ export function multiplyMaterialMeasure(measure, count) {
   return measure === '' ? '' : Number(((Number(measure) || 0) * count).toFixed(6));
 }
 
-export function syncLedStripMeasure(item, field, previousItem = item) {
-  if (!isLedStripItem(item) || !isMeterUnit(item.unit)) return {};
+export function usesMeterLength(item) {
+  return isMeterUnit(item.unit) && !isLedStripItem(item) && !/\bwire\b/i.test(item.name) && !isWireLetterWidthItem(item.name);
+}
+
+export function syncMeterMeasure(item, field, previousItem = item) {
+  if (!usesMeterLength(item)) return {};
   const count = getMaterialPieceCount(item);
   const lengthPattern = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:m|mtr|met(?:er|re)s?)?\s*$/i;
-  let specs = String(item.description ?? '');
-  if (field === 'name' && isLedStripItem(previousItem) && isMeterUnit(previousItem.unit) && lengthPattern.test(String(previousItem.description ?? ''))) {
-    specs = String(previousItem.description);
+  const specs = String(item.description ?? '');
+  if (specs.trim() && !lengthPattern.test(specs)) {
+    return field === 'description' && lengthPattern.test(previousItem.description) ? { sqft: '' } : {};
   }
   if (field === 'description' && !specs.trim()) return { sqft: '' };
   if (field === 'description' || field === 'piece_count' || field === 'name' || field === 'unit') {

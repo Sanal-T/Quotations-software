@@ -528,6 +528,19 @@ async function generateDocument(format, data) {
   return Buffer.concat(chunks);
 }
 
+test('estimate downloads include LED strip layers alongside the material name', async () => {
+  const item = { name: 'LED Strip White', layer_count: 3, unit: 'MTR', sqft: 10, rate: 56, total: 560 };
+  const data = { documentFormat: 'estimate', products: [{ title: 'Sign', material_items: [item] }] };
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await generateDocument('excel', data));
+  const name = workbook.worksheets[0].getCell('B15');
+  assert.equal(name.value, 'LED Strip White\n(3 layers)');
+  assert.equal(name.alignment.wrapText, true);
+  const zip = await JSZip.loadAsync(await generateDocument('docx', data));
+  const xml = await zip.file('word/document.xml').async('string');
+  assert.ok(/LED Strip White<\/w:t><\/w:r><\/w:p><w:p>.*?\(3 layers\)/.test(xml));
+});
+
 test('Excel and Word use each option’s own subtotal and tax settings', async () => {
   const { recalculateQuoteTotals } = await import('../../client/src/utils/productUtils.js');
   const products = [116543, 129672].map((subtotal, index) => ({

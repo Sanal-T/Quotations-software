@@ -1,6 +1,7 @@
 import React from 'react';
 import { isAcpWorkCategory } from '../utils/presetUtils';
 import { enrichSpecificationWithMaterials } from '../utils/productUtils';
+import { estimateMaterialName } from '../utils/powerSupplyUtils';
 import { Grid, Layers, Trash2 } from 'lucide-react';
 
 export default function ProductionEstimateDocument({
@@ -282,7 +283,7 @@ export default function ProductionEstimateDocument({
                     {pMats.map((item, idx) => (
                       <tr key={idx} className="hover:bg-slate-50">
                         <td className="p-1.5 text-center font-mono border-r border-slate-300">{idx + 1}</td>
-                        <td className="p-1.5 font-bold border-r border-slate-300">{item.name || '-'}</td>
+                        <td className="p-1.5 font-bold border-r border-slate-300 whitespace-pre-line">{estimateMaterialName(item)}</td>
                         <td className="p-1.5 text-center font-mono border-r border-slate-300 text-[10.5px]">
                           {item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '-')}
                         </td>
@@ -538,7 +539,7 @@ export default function ProductionEstimateDocument({
                               className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
                             />
                           ) : (
-                            item.name || '-'
+                            <span className="whitespace-pre-line">{estimateMaterialName(item)}</span>
                           )}
                         </td>
                         <td className="p-1 text-center font-mono border-r border-slate-400 text-[10px] text-slate-700 align-middle break-words">
