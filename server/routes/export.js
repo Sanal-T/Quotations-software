@@ -1239,14 +1239,17 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
       cadHead.border = { top: { style: 'medium' }, bottom: { style: 'medium' }, left: { style: 'thin' }, right: { style: 'thin' } };
 
       // 4. Material BOQ Rows (Starting at Row 15)
+      const { estimateMaterialName } = await import('../../client/src/utils/powerSupplyUtils.js');
       let currRow = 15;
       let mIdx = 1;
       materialItems.forEach(item => {
         const sz = item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '-');
         const r = sheet.getRow(currRow);
-        r.height = 20;
+        const materialName = estimateMaterialName(item);
+        const multiline = materialName.includes('\n');
+        r.height = multiline ? 36 : 20;
         r.getCell(1).value = mIdx++;
-        r.getCell(2).value = item.name;
+        r.getCell(2).value = materialName;
         r.getCell(3).value = sz;
         r.getCell(4).value = item.unit || 'SQFT';
         r.getCell(5).value = item.sqft || 0;
@@ -1254,7 +1257,7 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
         r.getCell(7).value = item.total || 0;
 
         r.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
-        r.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
+        r.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', wrapText: multiline, shrinkToFit: !multiline };
         r.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
         r.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
         r.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' };
@@ -2189,6 +2192,7 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
         activeProd = data;
       }
 
+      const { estimateMaterialName } = await import('../../client/src/utils/powerSupplyUtils.js');
       let materialItems = activeProd.material_items || data.material_items || [];
       if (typeof materialItems === 'string') {
         try { materialItems = JSON.parse(materialItems); } catch (e) { materialItems = []; }
@@ -2358,7 +2362,12 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
           new TableRow({
             children: [
               new TableCell({ width: { size: 350, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(idx + 1, { size: 15 })], alignment: AlignmentType.CENTER })] }),
-              new TableCell({ width: { size: 2200, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(item.name, { bold: true, size: 15 })] })] }),
+              new TableCell({
+                width: { size: 2200, type: WidthType.DXA }, margins: defaultCellMargins,
+                children: estimateMaterialName(item).split('\n').map(line =>
+                  new Paragraph({ children: [createRun(line, { bold: true, size: 15 })], spacing: { after: 0 } })
+                )
+              }),
               new TableCell({ width: { size: 700, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(item.description || (item.width > 0 && item.height > 0 ? `${item.width}"x${item.height}"` : '-'), { size: 14 })], alignment: AlignmentType.CENTER })] }),
               new TableCell({ width: { size: 450, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(item.unit || 'SQFT', { size: 15 })], alignment: AlignmentType.CENTER })] }),
               new TableCell({ width: { size: 450, type: WidthType.DXA }, margins: defaultCellMargins, children: [new Paragraph({ children: [createRun(item.sqft || 0, { bold: true, size: 15 })], alignment: AlignmentType.CENTER })] }),

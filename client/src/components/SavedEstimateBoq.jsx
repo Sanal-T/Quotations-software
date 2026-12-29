@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { getClientQuotationPricing, getFrameItemWeight } from '../utils/productUtils';
+import { estimateMaterialName } from '../utils/powerSupplyUtils';
 import { getEstimateExpenses, getEstimateMaterials, getEstimateTotals } from '../utils/estimateBoq';
 
 const money = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -24,7 +25,7 @@ export default function SavedEstimateBoq({ quotation }) {
   const roundOff = String(pricing.roundOffProductId) === String(product.id) ? pricing.roundOff : 0;
   const rows = [
     ...getEstimateMaterials(product).filter(item => item?.name?.trim()).map(item => ({
-      name: item.name,
+      name: estimateMaterialName(item),
       size: item.description || (item.width > 0 && item.height > 0 ? `${item.width}" x ${item.height}"` : '–'),
       unit: item.unit || 'SQFT',
       qty: item.sqft || 0,
@@ -103,7 +104,7 @@ export default function SavedEstimateBoq({ quotation }) {
 function EstimateRow({ row, number }) {
   return <tr>
     <td className={`${cell} text-center`}>{number}</td>
-    <td className={cell}>{row.name || '–'}</td>
+    <td className={cell}><span className="whitespace-pre-line">{row.name || '–'}</span></td>
     <td className={cell}>{row.size}</td>
     <td className={cell}>{row.unit}</td>
     <td className={`${cell} text-right`}>{row.qty}</td>

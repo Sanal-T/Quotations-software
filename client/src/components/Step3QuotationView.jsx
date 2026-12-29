@@ -48,6 +48,7 @@ import OptionTabs from './OptionTabs';
 import OptionComparisonView from './OptionComparisonView';
 import ExportButtons from './ExportButtons';
 import { getClientQuotationPricing, getFrameItemWeight } from '../utils/productUtils';
+import { estimateMaterialName } from '../utils/powerSupplyUtils';
 import { canUnlockQuote, canLockQuote, canApproveQuote, DESIGNATED_APPROVERS } from '../utils/authUtils';
 import { useDialog } from '../context/DialogContext';
 import { formatIndianDateTime } from '../utils/dateUtils';
@@ -1625,7 +1626,7 @@ export default function Step3QuotationView({
                                 className="w-full px-1 py-0.5 font-bold text-xs text-slate-900 bg-amber-50/80 border border-dashed border-amber-400 rounded outline-none focus:border-amber-600 focus:bg-white"
                               />
                             ) : (
-                              item.name || '-'
+                              <span className="whitespace-pre-line">{estimateMaterialName(item)}</span>
                             )}
                           </td>
                           <td className="p-0.5 text-center border-r border-slate-400 text-[9.5px] leading-tight text-slate-700 align-middle break-words">

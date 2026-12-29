@@ -40,7 +40,7 @@ import ProductTabs from './ProductTabs';
 import PowerSupplyCalculatorModal from './PowerSupplyCalculatorModal';
 import AddCustomMaterialModal from './AddCustomMaterialModal';
 import ImagePreviewModal from './ImagePreviewModal';
-import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateMaterialMeasure, changeMaterialPieceCount, getMaterialPieceCount, multiplyMaterialMeasure, getMaterialPieceEquation, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem, parseDimensionsFromSpecs, syncLedStripMeasure, isMeterUnit } from '../utils/unitUtils';
+import { isAreaUnit, isLinearUnit, isDimensionApplicable, calculateMaterialMeasure, changeMaterialPieceCount, getMaterialPieceCount, multiplyMaterialMeasure, getMaterialPieceEquation, getUnitEquationText, normalizeUnit, getUnitDimensionConfig, DIMENSION_UNITS, getDefaultDimUnit, STANDARD_UNITS, is8x4SheetItem, convertSheetRateOnUnitChange, isWireLetterWidthItem, calculateWireMeters, getWireEquationText, isSiliconCurveLengthItem, calculateSiliconQty, getSiliconEquationText, isGumCurveLengthItem, calculateGumQty, getGumEquationText, isCurveLengthMaterialItem, parseDimensionsFromSpecs, syncMeterMeasure, usesMeterLength } from '../utils/unitUtils';
 import { PRESET_CATEGORIES, isAcpWorkCategory } from '../utils/presetUtils';
 import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPowerSupplyItem, isLightingItem, isLedStripItem, matchPowerSupply, calculateTotalLightingLoad, recommendPowerSupplies, createPowerSupplyMaterialRow } from '../utils/powerSupplyUtils';
 import { canUnlockQuote } from '../utils/authUtils';
@@ -363,7 +363,7 @@ export default function Step1Designer({
       if (opt.rate !== undefined && opt.rate > 0) {
         curr.rate = opt.rate;
       }
-      Object.assign(curr, syncLedStripMeasure(curr, 'name', updatedItems[itemIdx]));
+      Object.assign(curr, syncMeterMeasure(curr, 'name', updatedItems[itemIdx]));
       const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
       const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
       curr.total = Number((qty * r).toFixed(2));
@@ -380,7 +380,7 @@ export default function Step1Designer({
       curr.description = '';
       curr.rate = 0;
       curr.total = 0;
-      Object.assign(curr, syncLedStripMeasure(curr, 'name', updatedItems[itemIdx]));
+      Object.assign(curr, syncMeterMeasure(curr, 'name', updatedItems[itemIdx]));
       updatedItems[itemIdx] = curr;
       updateQuoteData({ material_items: updatedItems });
     };
@@ -869,7 +869,7 @@ export default function Step1Designer({
       }
     }
 
-    Object.assign(currentItem, syncLedStripMeasure(currentItem, field, updatedItems[index]));
+    Object.assign(currentItem, syncMeterMeasure(currentItem, field, updatedItems[index]));
     const qtyOrSqft = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     currentItem.total = Number((qtyOrSqft * rate).toFixed(2));
     updatedItems[index] = currentItem;
@@ -2224,6 +2224,7 @@ export default function Step1Designer({
                   const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
                   const isWire = isWireLetterWidthItem(item.name);
+                  const isStrip = isLedStripItem(item);
                   const isSilicon = isSiliconCurveLengthItem(item.name);
                   const isGum = isGumCurveLengthItem(item.name);
                   const isCurve = isSilicon || isGum;
@@ -2285,10 +2286,17 @@ export default function Step1Designer({
                       </td>
                       <td className="p-2 align-top">
                         <input
-                          type="text"
-                          value={item.description || ''}
-                          onChange={(e) => handleGridChange(idx, 'description', e.target.value)}
-                          placeholder={isLedStripItem(item) && isMeterUnit(item.unit) ? 'Length per piece (m)' : 'e.g. 48" x 12"'}
+                          type={isStrip ? 'number' : 'text'}
+                          min={isStrip ? 0 : undefined}
+                          step={isStrip ? 'any' : undefined}
+                          aria-label={isStrip ? 'Length per piece in metres' : undefined}
+                          value={isStrip ? multiplyMaterialMeasure(item.sqft || '', 1 / getMaterialPieceCount(item)) : (item.description || '')}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            if (!isStrip) handleGridChange(idx, 'description', value);
+                            else if (Number(value) >= 0) handleGridChange(idx, 'sqft', multiplyMaterialMeasure(value, getMaterialPieceCount(item)));
+                          }}
+                          placeholder={isStrip || usesMeterLength(item) ? 'Length' : 'e.g. 48" x 12"'}
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs focus:border-amber-500 outline-none"
                         />
                       </td>
@@ -2343,20 +2351,22 @@ export default function Step1Designer({
                       ) : (
                         <>
                           <td className="p-2 align-top">
-                            {isLedStripItem(item) ? (
-                              <div className="relative flex items-center h-[34px]">
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  value={item.watts !== undefined && item.watts !== null ? item.watts : ''}
-                                  onChange={(e) => handleGridChange(idx, 'watts', e.target.value)}
-                                  placeholder="Watts"
-                                  className="w-full h-[34px] px-2 py-1.5 pr-6 rounded-lg bg-amber-50/60 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold text-slate-900 dark:text-white focus:border-amber-500 outline-none"
-                                  title="Enter wattage (W) for this LED strip"
-                                />
-                                <span className="absolute right-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 pointer-events-none select-none">W</span>
-                              </div>
+                            {isStrip ? (
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                aria-label="Number of layers"
+                                placeholder="Layers"
+                                value={item.layer_count ?? ''}
+                                onChange={(e) => {
+                                  const value = e.target.value;
+                                  if (value === '' || /^[1-9]\d*$/.test(value)) {
+                                    handleGridChange(idx, 'layer_count', value === '' ? '' : Number(value));
+                                  }
+                                }}
+                                className="w-full h-[34px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-center outline-none focus:border-amber-500"
+                              />
                             ) : isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
@@ -2389,7 +2399,22 @@ export default function Step1Designer({
                             )}
                           </td>
                           <td className="p-2 align-top">
-                            {!isLedStripItem(item) && isDimensionApplicable(item.unit) ? (
+                            {isStrip ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.watts ?? ''}
+                                  onChange={(e) => handleGridChange(idx, 'watts', e.target.value)}
+                                  placeholder="Watts"
+                                  aria-label="LED strip watts per metre"
+                                  title="Watts per metre"
+                                  className="w-full h-[34px] px-2 py-1.5 pr-6 rounded-lg bg-amber-50/60 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-amber-500"
+                                />
+                                <span className="absolute right-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 pointer-events-none select-none">W</span>
+                              </div>
+                            ) : isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
                                   type="number"
@@ -2439,11 +2464,11 @@ export default function Step1Designer({
                         <div className="w-full flex flex-col items-center justify-center gap-1">
                           <input
                             type="number"
-                            step="any"
+                            step={isStrip ? 'any' : 'any'}
                             min="0"
                             value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
                             onChange={(e) => handleGridChange(idx, 'sqft', e.target.value)}
-                            placeholder="0"
+                            placeholder={isStrip ? 'Metres' : '0'}
                             className={`w-full h-[34px] px-2.5 py-1.5 rounded-lg border text-center font-mono text-xs font-bold focus:border-amber-500 outline-none ${
                               isWire || isCurve
                                 ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300' 

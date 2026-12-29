@@ -4,12 +4,14 @@ import {
   parseDimensionsFromSpecs,
   calculateMaterialMeasure,
   changeMaterialPieceCount,
-  syncLedStripMeasure,
+  multiplyMaterialMeasure,
+  getMaterialPieceCount,
+  syncMeterMeasure,
   getMaterialPieceEquation,
   isDimensionApplicable,
   getUnitEquationText
 } from './unitUtils.js';
-import { isLedStripItem, extractItemWattage } from './powerSupplyUtils.js';
+import { isLedStripItem, extractItemWattage, estimateMaterialName } from './powerSupplyUtils.js';
 
 test('parseDimensionsFromSpecs extracts width, height, and optional unit', () => {
   assert.deepEqual(parseDimensionsFromSpecs('48 x 48'), { width: 48, height: 48, dimUnit: null });
@@ -49,19 +51,37 @@ test('isLedStripItem and extractItemWattage support manual watts on LED strips',
   assert.equal(extractItemWattage({ name: 'led strip white' }), 10);
 });
 
-test('meter LED strip specs and total quantity sync in both directions', () => {
-  const strip = { name: 'LED Strip Blue 6.48 W', unit: 'MTR', description: '10', sqft: 8, rate: 64 };
-  const fromLength = { ...strip, ...syncLedStripMeasure(strip, 'description') };
-  assert.equal(fromLength.sqft, 10);
-  assert.equal(fromLength.sqft * strip.rate, 640);
-  assert.deepEqual(syncLedStripMeasure(strip, 'sqft'), { description: '8' });
-  assert.equal(syncLedStripMeasure({ ...strip, description: '2.5 m', piece_count: 3 }, 'description').sqft, 7.5);
-  assert.equal(syncLedStripMeasure({ ...fromLength, piece_count: 3 }, 'piece_count').sqft, 30);
-  assert.equal(syncLedStripMeasure({ ...strip, sqft: 12, piece_count: 3 }, 'sqft').description, '4');
-  assert.deepEqual(syncLedStripMeasure({ ...strip, description: 'White 9W' }, 'name', fromLength), { description: '10', sqft: 10 });
-  assert.deepEqual(syncLedStripMeasure({ ...strip, description: '' }, 'description'), { sqft: '' });
-  assert.deepEqual(syncLedStripMeasure({ ...strip, sqft: '' }, 'sqft'), { description: '' });
-  assert.deepEqual(syncLedStripMeasure({ ...strip, description: '6.48 W' }, 'description'), {});
-  assert.deepEqual(syncLedStripMeasure({ ...strip, name: 'Wire', description: '10' }, 'description'), {});
-  assert.deepEqual(syncLedStripMeasure({ ...strip, unit: '5 MTR' }, 'description'), {});
+test('trim cap channel length, pieces and quantity stay in sync without replacing text specs', () => {
+  const channel = { name: '60 mm trim cap aluminium channel', unit: 'MTR', description: '50', piece_count: 1, sqft: 0, rate: 68 };
+  const measured = syncMeterMeasure(channel, 'description');
+  assert.equal(measured.sqft, 50);
+  assert.equal(measured.sqft * channel.rate, 3400);
+  assert.equal(syncMeterMeasure({ ...channel, piece_count: 2 }, 'piece_count').sqft, 100);
+  assert.equal(syncMeterMeasure({ ...channel, piece_count: 2, sqft: 60 }, 'sqft').description, '30');
+  assert.deepEqual(syncMeterMeasure({ ...channel, description: '60 mm', sqft: 50 }, 'sqft'), {});
+  assert.deepEqual(syncMeterMeasure({ ...channel, description: '50 mm' }, 'description', channel), { sqft: '' });
+  assert.deepEqual(syncMeterMeasure({ ...channel, unit: 'SQ.MTR' }, 'description'), {});
+});
+
+test('LED layers and measured metres stay independent, including legacy length descriptions', () => {
+  const strip = { name: 'LED Strip Green 5.4 W', unit: 'MTR', description: '60', sqft: 60, rate: 64 };
+  const layered = { ...strip, layer_count: 3 };
+  assert.equal(estimateMaterialName(layered), 'LED Strip Green 5.4 W\n(3 layers)');
+  assert.equal(estimateMaterialName({ ...strip, layer_count: '1' }), 'LED Strip Green 5.4 W\n(1 layer)');
+  assert.equal(estimateMaterialName(strip), strip.name);
+  assert.equal(estimateMaterialName({ ...layered, name: 'Wire' }), 'Wire');
+  for (const field of ['layer_count', 'name', 'unit', 'piece_count', 'description']) {
+    assert.deepEqual(syncMeterMeasure(layered, field, strip), {});
+  }
+  const edited = { ...layered, sqft: 11.5 };
+  assert.deepEqual(syncMeterMeasure(edited, 'sqft', layered), {});
+  assert.equal(edited.sqft * edited.rate, 736);
+  assert.equal(edited.layer_count, 3);
+  const twoPieces = { ...edited, ...changeMaterialPieceCount(edited, 2) };
+  assert.equal(twoPieces.sqft, 23);
+  assert.equal(multiplyMaterialMeasure(twoPieces.sqft, 1 / getMaterialPieceCount(twoPieces)), 11.5);
+  assert.equal(multiplyMaterialMeasure('4.25', getMaterialPieceCount(twoPieces)), 8.5);
+  assert.equal(twoPieces.layer_count, 3);
+  assert.deepEqual(syncMeterMeasure({ ...strip, name: 'Wire' }, 'description'), {});
+  assert.deepEqual(syncMeterMeasure({ ...strip, name: 'Channel', unit: '5 MTR' }, 'description'), {});
 });

@@ -51,11 +51,11 @@ import AddCustomMaterialModal from './AddCustomMaterialModal';
 import {
   isAreaUnit,
   isLinearUnit,
-  isMeterUnit,
+  usesMeterLength,
   isDimensionApplicable,
   calculateMaterialMeasure,
   changeMaterialPieceCount,
-  syncLedStripMeasure,
+  syncMeterMeasure,
   getMaterialPieceCount,
   multiplyMaterialMeasure,
   getMaterialPieceEquation,
@@ -574,7 +574,7 @@ export default function Step2Manager({
         if (newRate > 0) {
           curr.rate = newRate;
         }
-        Object.assign(curr, syncLedStripMeasure(curr, 'name', updatedItems[itemIdx]));
+        Object.assign(curr, syncMeterMeasure(curr, 'name', updatedItems[itemIdx]));
         const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
         const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
         curr.total = Number((qty * r).toFixed(2));
@@ -1123,7 +1123,7 @@ export default function Step2Manager({
       }
     }
 
-    Object.assign(currentItem, syncLedStripMeasure(currentItem, field, updatedItems[index]));
+    Object.assign(currentItem, syncMeterMeasure(currentItem, field, updatedItems[index]));
     const qty = (currentItem.sqft !== '' && currentItem.sqft !== undefined && currentItem.sqft !== null) ? (parseFloat(currentItem.sqft) || 0) : 0;
     currentItem.total = Number((qty * rate).toFixed(2));
     updatedItems[index] = currentItem;
@@ -1184,7 +1184,7 @@ export default function Step2Manager({
       rate: material.rate ?? 0,
       total: 0
     };
-    Object.assign(newItem, syncLedStripMeasure(newItem, 'name'));
+    Object.assign(newItem, syncMeterMeasure(newItem, 'name'));
     newItem.total = Number(((Number(newItem.sqft) || 0) * newItem.rate).toFixed(2));
     updateQuoteData({ material_items: [...currentMaterials, newItem] });
     scrollToRowElement('tbody tr[data-material-row="true"]', true);
@@ -1677,6 +1677,10 @@ export default function Step2Manager({
 
   // 2. STRUCTURE & FRAME MATERIALS HANDLERS (TOGGLE, ADD, EDIT, DELETE, REORDER)
   const handleToggleIncludeFrame = (enabled) => {
+    if (enabled && currentFrameItems.length === 0) {
+      handleAddFrameworkRow();
+      return;
+    }
     updateQuoteData({ include_frame: Boolean(enabled) });
   };
 
@@ -1871,7 +1875,7 @@ export default function Step2Manager({
     scrollToRowElement('tbody tr[data-frame-row="true"]', false);
   };
 
-  const handleAddFrameworkRow = () => handleAddFrameLumpSumRow('Framework');
+  const handleAddFrameworkRow = () => handleAddFrameLumpSumRow('Frame Work');
   const handleAddFrameLabourChargeRow = () => handleAddFrameLumpSumRow('Labour Charge');
 
   const handleFrameImageUpload = async (e) => {
@@ -2857,6 +2861,7 @@ export default function Step2Manager({
                   const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
                   const matchedPs = isPs ? matchPowerSupply(item.name, item.description) : null;
                   const isWire = isWireLetterWidthItem(item.name);
+                  const isStrip = isLedStripItem(item);
                   const isSilicon = isSiliconCurveLengthItem(item.name);
                   const isGum = isGumCurveLengthItem(item.name);
                   const isCurve = isSilicon || isGum;
@@ -2921,10 +2926,17 @@ export default function Step2Manager({
                       </td>
                       <td className="p-2 align-top">
                         <input
-                          type="text"
-                          value={item.description || ''}
-                          onChange={(e) => handleMaterialChange(idx, 'description', e.target.value)}
-                          placeholder={isLedStripItem(item) && isMeterUnit(item.unit) ? 'Length per piece (m)' : 'e.g. 48" x 12"'}
+                          type={isStrip ? 'number' : 'text'}
+                          min={isStrip ? 0 : undefined}
+                          step={isStrip ? 'any' : undefined}
+                          aria-label={isStrip ? 'Length per piece in metres' : undefined}
+                          value={isStrip ? multiplyMaterialMeasure(item.sqft || '', 1 / getMaterialPieceCount(item)) : (item.description || '')}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            if (!isStrip) handleMaterialChange(idx, 'description', value);
+                            else if (Number(value) >= 0) handleMaterialChange(idx, 'sqft', multiplyMaterialMeasure(value, getMaterialPieceCount(item)));
+                          }}
+                          placeholder={isStrip || usesMeterLength(item) ? 'Length' : 'e.g. 48" x 12"'}
                           className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-300 text-xs outline-none focus:border-amber-500"
                         />
                       </td>
@@ -2981,20 +2993,22 @@ export default function Step2Manager({
                       ) : (
                         <>
                           <td className="p-2 align-top">
-                            {isLedStripItem(item) ? (
-                              <div className="relative flex items-center h-[34px]">
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  value={item.watts !== undefined && item.watts !== null ? item.watts : ''}
-                                  onChange={(e) => handleMaterialChange(idx, 'watts', e.target.value)}
-                                  placeholder="Watts"
-                                  className="w-full h-[34px] px-2 py-1.5 pr-6 rounded-lg bg-amber-50/60 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-amber-500"
-                                  title="Enter wattage (W) for this LED strip"
-                                />
-                                <span className="absolute right-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 pointer-events-none select-none">W</span>
-                              </div>
+                            {isStrip ? (
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                aria-label="Number of layers"
+                                placeholder="Layers"
+                                value={item.layer_count ?? ''}
+                                onChange={(e) => {
+                                  const value = e.target.value;
+                                  if (value === '' || /^[1-9]\d*$/.test(value)) {
+                                    handleMaterialChange(idx, 'layer_count', value === '' ? '' : Number(value));
+                                  }
+                                }}
+                                className="w-full h-[34px] px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-center outline-none focus:border-amber-500"
+                              />
                             ) : isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
@@ -3027,7 +3041,22 @@ export default function Step2Manager({
                             )}
                           </td>
                           <td className="p-2 align-top">
-                            {!isLedStripItem(item) && isDimensionApplicable(item.unit) ? (
+                            {isStrip ? (
+                              <div className="relative flex items-center h-[34px]">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0"
+                                  value={item.watts ?? ''}
+                                  onChange={(e) => handleMaterialChange(idx, 'watts', e.target.value)}
+                                  placeholder="Watts"
+                                  aria-label="LED strip watts per metre"
+                                  title="Watts per metre"
+                                  className="w-full h-[34px] px-2 py-1.5 pr-6 rounded-lg bg-amber-50/60 dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-center font-mono text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-amber-500"
+                                />
+                                <span className="absolute right-1.5 text-[10px] font-bold text-amber-600 dark:text-amber-400 pointer-events-none select-none">W</span>
+                              </div>
+                            ) : isDimensionApplicable(item.unit) ? (
                               <div className="relative flex items-center h-[34px]">
                                 <input
                                   type="number"
@@ -3079,11 +3108,11 @@ export default function Step2Manager({
                           <div className="flex items-center gap-1.5 w-full">
                             <input
                               type="number"
-                              step="1"
+                              step={isStrip ? 'any' : '1'}
                               min="0"
                               value={item.sqft !== undefined && item.sqft !== null && item.sqft !== '' && item.sqft !== 0 ? item.sqft : ''}
                               onChange={(e) => handleMaterialChange(idx, 'sqft', e.target.value)}
-                              placeholder="0"
+                              placeholder={isStrip ? 'Metres' : '0'}
                               className="flex-1 min-w-[65px] h-[34px] px-2 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-bold font-mono text-center text-xs outline-none focus:border-amber-500 shadow-2xs"
                               title={isWire ? 'Calculated Wire in meters: (((value * 7.5)/12)/3.281)*1.5' : (isSilicon ? 'Calculated Silicon: Math.ceil(curve length / 12)' : (isGum ? 'Calculated Gum: Math.ceil(curve length / 30)' : getUnitEquationText(item.unit, item.width, item.height, item.dim_unit)))}
                             />
@@ -3312,7 +3341,7 @@ export default function Step2Manager({
                         { label: 'Aluminium Section', dot: 'bg-cyan-500', onClick: handleAddAluminiumSectionFrameRow },
                         { label: 'Aluminium Angle', dot: 'bg-amber-500', onClick: handleAddAluminiumAngleFrameRow },
                         { label: 'Square Pipe', dot: 'bg-indigo-500', onClick: () => handleAddFramePipeRow() },
-                        { label: 'Framework (LS)', dot: 'bg-emerald-500', onClick: handleAddFrameworkRow },
+                        { label: 'Frame Work (LS)', dot: 'bg-emerald-500', onClick: handleAddFrameworkRow },
                         { label: 'Labour Charge (LS)', dot: 'bg-rose-500', onClick: handleAddFrameLabourChargeRow },
                         ...['Painting Work', 'ACP Labour', 'CNC Labour', 'Welding Labour'].map(label => ({
                           label, dot: 'bg-rose-500', onClick: () => handleAddFrameLumpSumRow(label)
@@ -3418,7 +3447,7 @@ export default function Step2Manager({
                             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 text-xs font-bold transition hover:scale-[1.02] active:scale-95 cursor-pointer shadow-xs"
                           >
                             <Plus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                            <span>Framework</span>
+                            <span>Frame Work</span>
                           </button>
                           <button
                             type="button"
