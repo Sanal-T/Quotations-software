@@ -1,3 +1,14 @@
+import { normalizeUnit } from './unitUtils.js';
+
+export function presetMaterialRate(item, quoteItems, catalog, index) {
+  const name = item.name?.trim().toLowerCase();
+  const matches = row => name && row.name?.trim().toLowerCase() === name &&
+    normalizeUnit(row.unit) === normalizeUnit(item.unit);
+  const saved = quoteItems[index] && matches(quoteItems[index]) ? quoteItems[index] : quoteItems.find(matches);
+  const material = catalog.find(row => (row.is_direct || row.is_custom === false) && matches(row));
+  return Number(saved?.rate ?? material?.default_rate ?? item.rate) || 0;
+}
+
 // Helper utility to standardize Preset categories across Signage (BS), Interior (IS), Exterior (ES), and ACP Work
 
 export const PRESET_CATEGORIES = [

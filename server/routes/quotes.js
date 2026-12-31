@@ -96,10 +96,9 @@ function autoPersistCustomMaterialsFromQuote(material_items, frame_items, produc
 
       const stmt = db.prepare(`
         INSERT INTO custom_materials (name, unit, rate, category)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(name) DO UPDATE SET
-          unit = CASE WHEN custom_materials.unit IS NULL OR custom_materials.unit = 'SQFT' THEN excluded.unit ELSE custom_materials.unit END,
-          rate = CASE WHEN excluded.rate > 0 AND (custom_materials.rate IS NULL OR custom_materials.rate = 0) THEN excluded.rate ELSE custom_materials.rate END
+        SELECT ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM custom_materials WHERE LOWER(TRIM(name)) = ?)
+        ON CONFLICT(name) DO NOTHING
       `);
 
       rawList.forEach(item => {
@@ -113,7 +112,9 @@ function autoPersistCustomMaterialsFromQuote(material_items, frame_items, produc
         const rateVal = parseFloat(item.rate) || 0;
         const catVal = item.category || 'Custom / Preset';
 
-        stmt.run(rawName, normUnit, rateVal, catVal, () => {});
+        stmt.run(rawName, normUnit, rateVal, catVal, lower, err => {
+          if (err) console.error('Error saving quotation material:', err);
+        });
       });
 
       stmt.finalize();

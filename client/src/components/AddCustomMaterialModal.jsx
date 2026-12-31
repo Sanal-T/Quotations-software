@@ -132,20 +132,15 @@ export default function AddCustomMaterialModal({
         const payload = {
           name: cleanName,
           unit: cleanUnit,
-          rate: cleanRate,
+          rate: rate === '' ? null : cleanRate,
           category: cleanCat
         };
-        const res = await axios.post('/api/materials/custom', payload);
+        const { data } = await axios.post('/api/materials/quotation-rate', payload);
         savedMaterial = {
-          id: res.data?.id || `custom_direct_${Date.now()}`,
-          name: cleanName,
-          unit: cleanUnit,
-          rate: cleanRate,
-          default_rate: cleanRate,
-          category: cleanCat,
+          ...data,
+          default_rate: data.rate,
           description: description.trim(),
-          is_custom: true,
-          is_direct: true,
+          is_direct: data.is_custom,
           target_section: 'material'
         };
       }
@@ -336,7 +331,7 @@ export default function AddCustomMaterialModal({
           <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-300 text-[11.5px] flex items-start gap-2 leading-relaxed">
             <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <span>
-              This material will be saved into the system's <strong>Custom Materials Catalog</strong> (`custom_materials` table) and will be instantly available in search suggestions across all quotations.
+              Enter a rate to update the existing material in Materials Master. Its unit and category stay the same. New names go into <strong>Custom Materials</strong>.
             </span>
           </div>
         </form>
