@@ -636,6 +636,7 @@ export default function Step1Designer({
 
   // Main Material Grid updates
   const handleGridChange = (index, field, value) => {
+    if (field === 'name' && currentMaterials[index].name?.trim().toLowerCase() === value.trim().toLowerCase()) return;
     const updatedItems = [...currentMaterials];
     const currentItem = { ...updatedItems[index], [field]: value };
 
@@ -1636,7 +1637,7 @@ export default function Step1Designer({
 
       {/* PRESET SELECTOR TOOLBAR (Above Configuring Product Section) */}
       <div data-no-enter-nav="true">
-        <PresetSelector quoteData={quoteData} updateQuoteData={updateQuoteData} mode="designer" />
+        <PresetSelector quoteData={quoteData} updateQuoteData={updateQuoteData} materialsList={materialsList} mode="designer" />
       </div>
 
       {/* ACTIVE PRODUCT HEADER & SPECIFICATION CARD */}

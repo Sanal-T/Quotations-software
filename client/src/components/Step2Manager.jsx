@@ -892,6 +892,7 @@ export default function Step2Manager({
 
   // 1. MAIN MATERIAL ITEM HANDLERS (ADD, EDIT, DELETE)
   const handleMaterialChange = (index, field, value) => {
+    if (field === 'name' && currentMaterials[index].name?.trim().toLowerCase() === value.trim().toLowerCase()) return;
     const updatedItems = [...currentMaterials];
     const currentItem = { ...updatedItems[index], [field]: value };
 
@@ -1169,6 +1170,18 @@ export default function Step2Manager({
         }
       }, 60);
     });
+  };
+
+  const saveMaterialRate = async (item, input) => {
+    if (readOnly || !item.name?.trim() || !input.value || input.value === input.dataset.initialRate) return;
+    const rate = input.valueAsNumber;
+    if (!Number.isFinite(rate) || rate < 0) return;
+    try {
+      await axios.post('/api/materials/quotation-rate', { name: item.name, unit: item.unit, rate });
+      onRefreshMaterials?.();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Could not save the rate in Materials Master.');
+    }
   };
 
   const handleAddMaterialRow = (material = {}) => {
@@ -2274,7 +2287,7 @@ export default function Step2Manager({
       <div className={`space-y-8 ${readOnly ? 'opacity-80' : ''}`} inert={readOnly ? '' : undefined}>
         {/* PRESET SELECTOR TOOLBAR */}
         <div data-no-enter-nav="true">
-          <PresetSelector quoteData={quoteData} updateQuoteData={updateQuoteData} mode="manager" />
+          <PresetSelector quoteData={quoteData} updateQuoteData={updateQuoteData} materialsList={materialsList} mode="manager" />
         </div>
 
       {/* 1. SECTION HEADER */}
@@ -3202,6 +3215,9 @@ export default function Step2Manager({
                         min="0"
                         value={item.rate !== undefined ? item.rate : ''}
                         onChange={(e) => handleMaterialChange(idx, 'rate', e.target.value)}
+                        onFocus={e => { e.target.dataset.initialRate = e.target.value; }}
+                        onBlur={e => saveMaterialRate(item, e.target)}
+                        title="Changing this rate also updates Materials Master"
                         placeholder="Rate (₹)"
                         className="w-full h-[34px] px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-slate-900 border border-amber-400 text-right font-mono font-bold text-amber-700 dark:text-amber-300 text-xs outline-none focus:border-amber-500"
                       />

@@ -100,6 +100,7 @@ router.get('/', (req, res) => {
                   });
                 } else {
                   const existing = customMap.get(key);
+                  if (existing.is_direct) return;
                   if ((!existing.default_rate || existing.default_rate === 0) && rate > 0) {
                     existing.default_rate = rate;
                     existing.rate = rate;
@@ -236,6 +237,7 @@ router.get('/custom', (req, res) => {
                 existing.presets.push({ id: p.id, title: p.title, rate: rate });
                 existing.preset_count = existing.presets.length;
               }
+              if (existing.is_direct) return;
               if ((!existing.rate || existing.rate === 0) && rate > 0) {
                 existing.rate = rate;
               }
@@ -254,6 +256,39 @@ router.get('/custom', (req, res) => {
         res.json(list);
       });
     });
+  });
+});
+
+// Only explicit quotation edits should replace catalog prices.
+router.post('/quotation-rate', (req, res) => {
+  const { name, unit, rate, category } = req.body;
+  if (typeof name !== 'string' || !name.trim() ||
+      (rate != null && (!Number.isFinite(rate) || rate < 0))) {
+    return res.status(400).json({ error: 'Enter a material name and a valid non-negative rate.' });
+  }
+  const key = name.trim().toLowerCase();
+  db.get(`UPDATE materials SET default_rate = COALESCE(?, default_rate)
+          WHERE LOWER(TRIM(name)) = ?
+          RETURNING id, name, unit, default_rate AS rate, category`, [rate, key], (err, master) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (master) {
+      if (rate == null) return res.json({ ...master, is_custom: false });
+      db.run('UPDATE custom_materials SET rate = ? WHERE LOWER(TRIM(name)) = ?', [master.rate, key], error => {
+        if (error) return res.status(500).json({ error: error.message });
+        res.json({ ...master, is_custom: false });
+      });
+      return;
+    }
+    db.get(`INSERT INTO custom_materials (name, unit, rate, category)
+            VALUES (COALESCE((SELECT name FROM custom_materials WHERE LOWER(TRIM(name)) = ? ORDER BY id LIMIT 1), ?),
+                    ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET rate = COALESCE(?, custom_materials.rate)
+            RETURNING id, name, unit, rate, category`,
+      [key, name.trim(), normalizeUnit(unit), rate ?? 0, category || 'Custom / Preset', rate],
+      (error, row) => {
+        if (error) return res.status(500).json({ error: error.message });
+        res.json({ ...row, is_custom: true });
+      });
   });
 });
 

@@ -873,7 +873,10 @@ function MainAppContent() {
         currentUser
       };
 
-      const res = await axios.post('/api/quotes/create-draft', draftPayload);
+      const [res] = await Promise.all([
+        axios.post('/api/quotes/create-draft', draftPayload),
+        fetchMasterMaterials()
+      ]);
       if (res.data && (res.data.quote_id || res.data.id)) {
         const freshQuote = loadQuoteForEditing(res.data);
         loadedQuote.current = freshQuote;

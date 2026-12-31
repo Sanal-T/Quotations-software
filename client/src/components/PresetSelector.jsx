@@ -3,11 +3,11 @@ import { Sparkles, Layers, Save, Check, Settings, ChevronDown, ExternalLink } fr
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { isAreaUnit, calculateMaterialMeasure } from '../utils/unitUtils';
-import { getCategoryInfo } from '../utils/presetUtils';
+import { getCategoryInfo, presetMaterialRate } from '../utils/presetUtils';
 import { STANDARD_OPERATIONAL_CHARGES } from './Step2Manager';
 import { useDialog } from '../context/DialogContext';
 
-export default function PresetSelector({ quoteData, updateQuoteData, mode = 'designer' }) {
+export default function PresetSelector({ quoteData, updateQuoteData, materialsList = [], mode = 'designer' }) {
   const navigate = useNavigate();
   const { alert, prompt } = useDialog();
   const [presets, setPresets] = useState([]);
@@ -60,9 +60,10 @@ export default function PresetSelector({ quoteData, updateQuoteData, mode = 'des
 
     // 1. Pre-populate Material Items (Sanitize Non-Area units & extract dimensions)
     if (Array.isArray(preset.material_items) && preset.material_items.length > 0) {
-      updatedData.material_items = preset.material_items.map((m, idx) => {
+      updatedData.material_items = preset.material_items.map((item, idx) => {
+        const rate = presetMaterialRate(item, quoteData.material_items || [], materialsList, idx);
+        const m = { ...item, rate };
         const area = isAreaUnit(m.unit);
-        let rate = parseFloat(m.rate) || 0;
 
         if (!area) {
           // Non-area unit (nos, Mtr, PCS, Ltr, Kg, etc.): Clear W & H, default quantity 0
