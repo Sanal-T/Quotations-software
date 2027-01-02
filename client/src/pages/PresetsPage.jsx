@@ -786,7 +786,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
       ...prev,
       labour_items: [
         ...prev.labour_items,
-        { id: Date.now(), name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0, cost: 0, type: 'production', hint: 'Per job' }
+        { id: Date.now(), name: 'Labour Charge', size: '-', unit: 'LS', rate: 0, cost: 0, type: 'production', hint: 'Per job' }
       ]
     }));
   };
@@ -1584,7 +1584,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
               <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3">
                 {(() => {
                   const hasDefaultLabour = (formData.labour_items || []).some(
-                    l => (l.name || '').toLowerCase().includes('labour charge (default)') ||
+                    l => ['labour charge', 'labour charge (default)'].includes((l.name || '').trim().toLowerCase()) ||
                          (l.name || '').toLowerCase() === 'production labour'
                   );
 
@@ -1615,7 +1615,7 @@ export default function PresetsPage({ onUpdateUndoState, onLoadQuote }) {
                             {showQuickAddLabour && (
                               <div className="absolute right-0 top-full mt-1 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 py-1">
                                 {[
-                                  ['Labour Charge (Default)', handleAddDefaultLabour],
+                                  ['Labour Charge', handleAddDefaultLabour],
                                   ['CNC Cutting Charge', handleAddCncCutting]
                                 ].map(([label, fn]) => (
                                   <button

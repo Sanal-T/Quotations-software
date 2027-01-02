@@ -85,3 +85,46 @@ test('LED layers and measured metres stay independent, including legacy length d
   assert.deepEqual(syncMeterMeasure({ ...strip, name: 'Wire' }, 'description'), {});
   assert.deepEqual(syncMeterMeasure({ ...strip, name: 'Channel', unit: '5 MTR' }, 'description'), {});
 });
+
+test('orderMaterialsSsBeforeAcpTray places SS rows above ACP tray without reordering other rows', async () => {
+  const { orderMaterialsSsBeforeAcpTray, getEstimateMaterials, getEstimateExpenses, compareLabourCharges } = await import('./estimateBoq.js');
+
+  const quote500Opt2 = [
+    { name: '3 mm acp tray' },
+    { name: 'SS mirror gold' },
+    { name: 'Paper drawing' },
+    { name: 'Silicon - 12 m/ curve length' }
+  ];
+  assert.deepEqual(
+    orderMaterialsSsBeforeAcpTray(quote500Opt2).map(m => m.name),
+    ['SS mirror gold', '3 mm acp tray', 'Paper drawing', 'Silicon - 12 m/ curve length']
+  );
+
+  const presetMats = [
+    { name: '3 mm led special' },
+    { name: '3 mm acp tray' },
+    { name: 'SS mirror silver 40mm projection' },
+    { name: 'SS brush gold 40mm projection' },
+    { name: 'led strip warm' }
+  ];
+  assert.deepEqual(
+    getEstimateMaterials({ material_items: presetMats }).map(m => m.name),
+    ['3 mm led special', 'SS mirror silver 40mm projection', 'SS brush gold 40mm projection', '3 mm acp tray', 'led strip warm']
+  );
+
+  const alreadyOrdered = [{ name: 'SS mirror gold' }, { name: '3 mm acp tray' }];
+  assert.equal(orderMaterialsSsBeforeAcpTray(alreadyOrdered), alreadyOrdered);
+
+  const expenses = {
+    cnc_cutting_charge: { name: 'CNC Cutting Charge', qty: 32, rate: 15, amount: 480 },
+    errection_labour: { name: 'errection labour', qty: 3, rate: 1500, amount: 4500 },
+    transportation_charges: { name: 'Transportation', qty: 10, rate: 40, amount: 400 },
+    channel_bending_charge: { name: 'Channel Bending Charge', qty: 30, rate: 10, amount: 300 },
+    production_labour: { name: 'Labour Charge (Default)', qty: 1, rate: 9000, amount: 9000 }
+  };
+  assert.deepEqual(
+    getEstimateExpenses({ expenses }).map(e => e.name),
+    ['CNC Cutting Charge', 'Channel Bending Charge', 'Labour Charge', 'errection labour', 'Transportation']
+  );
+  assert.ok(compareLabourCharges({ key: 'production_labour', name: 'Labour Charge (Default)' }, { key: 'errection_labour', name: 'errection labour' }) < 0);
+});

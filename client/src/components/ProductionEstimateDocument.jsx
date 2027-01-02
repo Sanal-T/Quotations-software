@@ -2,6 +2,7 @@ import React from 'react';
 import { isAcpWorkCategory } from '../utils/presetUtils';
 import { enrichSpecificationWithMaterials } from '../utils/productUtils';
 import { estimateMaterialName } from '../utils/powerSupplyUtils';
+import { compareLabourCharges, orderMaterialsSsBeforeAcpTray } from '../utils/estimateBoq';
 import { Grid, Layers, Trash2 } from 'lucide-react';
 
 export default function ProductionEstimateDocument({
@@ -37,6 +38,7 @@ export default function ProductionEstimateDocument({
     try { currentMaterials = JSON.parse(currentProd.material_items); } catch(e) { currentMaterials = []; }
   }
   if (!Array.isArray(currentMaterials)) currentMaterials = [];
+  currentMaterials = orderMaterialsSsBeforeAcpTray(currentMaterials);
 
   // Parse images
   let rawImages = currentProd.images || {};
@@ -110,12 +112,14 @@ export default function ProductionEstimateDocument({
           const qty = item.qty !== undefined ? (parseFloat(item.qty) || 0) : 0;
           const defaultU = defaultUnits[key] || 'Job';
           return {
+            key,
             name,
             size: item.size || '-',
             unit: item.unit && item.unit !== 'Job' ? item.unit : defaultU,
             qty
           };
-        });
+        })
+        .sort(compareLabourCharges);
     }
     if (typeof exp === 'object' && exp !== null) {
       return Object.entries(exp)
@@ -137,8 +141,9 @@ export default function ProductionEstimateDocument({
           const size = isObj ? (val.size || '-') : '-';
           const unit = (isObj && val.unit && val.unit !== 'Job') ? val.unit : defaultU;
           const qty = isObj && val.qty !== undefined ? (parseFloat(val.qty) || 0) : 0;
-          return { name, size, unit, qty };
-        });
+          return { key, name, size, unit, qty };
+        })
+        .sort(compareLabourCharges);
     }
     return [];
   }, [rawExpenses, currentProd?.category, quoteData?.category]);
@@ -251,7 +256,7 @@ export default function ProductionEstimateDocument({
           </div>
 
           {products.map((prod, pIdx) => {
-            const pMats = Array.isArray(prod.material_items) ? prod.material_items : [];
+            const pMats = orderMaterialsSsBeforeAcpTray(Array.isArray(prod.material_items) ? prod.material_items : []);
             const pSpec = prod.specification || prod.work_description || quoteData.specification || '';
             return (
               <div key={prod.id || pIdx} className="border border-slate-400 rounded-lg overflow-hidden space-y-2 p-3 bg-slate-50/50">

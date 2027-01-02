@@ -46,6 +46,7 @@ import { POWER_SUPPLY_OPTIONS, IMPEX_POWER_SUPPLIES, OSRAM_POWER_SUPPLIES, isPow
 import { canUnlockQuote } from '../utils/authUtils';
 import { isRevisionOptionReadOnly } from '../utils/optionRevision';
 import { getFrameItemWeight, enrichSpecificationWithMaterials } from '../utils/productUtils';
+import { orderMaterialsSsBeforeAcpTray } from '../utils/estimateBoq';
 import axios from 'axios';
 import { useDialog } from '../context/DialogContext';
 
@@ -96,6 +97,10 @@ export default function Step1Designer({
   };
 
   const currentMaterials = Array.isArray(currentProduct.material_items) ? currentProduct.material_items : [];
+  const orderedMaterialEntries = useMemo(
+    () => orderMaterialsSsBeforeAcpTray(currentMaterials.map((item, idx) => ({ item, idx })), entry => entry.item),
+    [currentMaterials]
+  );
   const currentFrameItems = Array.isArray(currentProduct.frame_items) ? currentProduct.frame_items : [];
 
   const [showPowerSupplyModal, setShowPowerSupplyModal] = useState(false);
@@ -210,7 +215,7 @@ export default function Step1Designer({
     axios.get('/api/custom-dropdowns')
       .then(res => setCustomDropdownConfigs(res.data || []))
       .catch(err => console.error('Error fetching custom dropdown configs in Step1:', err));
-  }, []);
+  }, [materialsList]);
 
   const matchCustomDropdown = (itemOrName, section = 'all') => {
     if (!itemOrName || !customDropdownConfigs || customDropdownConfigs.length === 0) return null;
@@ -360,9 +365,7 @@ export default function Step1Designer({
       if (opt.unit) {
         curr.unit = opt.unit;
       }
-      if (opt.rate !== undefined && opt.rate > 0) {
-        curr.rate = opt.rate;
-      }
+      curr.rate = opt.rate ?? opt.default_rate ?? curr.rate;
       Object.assign(curr, syncMeterMeasure(curr, 'name', updatedItems[itemIdx]));
       const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
       const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
@@ -649,9 +652,7 @@ export default function Step1Designer({
         currentItem.custom_dropdown_name = matchedOpt.custom_dropdown_name;
         if (matchedOpt.specs) currentItem.description = matchedOpt.specs;
         if (matchedOpt.unit) currentItem.unit = matchedOpt.unit;
-        if (matchedOpt.default_rate > 0 || matchedOpt.rate > 0) {
-          currentItem.rate = matchedOpt.default_rate || matchedOpt.rate;
-        }
+        currentItem.rate = matchedOpt.default_rate ?? matchedOpt.rate ?? currentItem.rate;
       } else if (matchedOpt && matchedOpt.is_custom_dropdown_group) {
         currentItem.name = matchedOpt.name;
         currentItem.custom_dropdown_id = matchedOpt.custom_dropdown_id;
@@ -660,7 +661,7 @@ export default function Step1Designer({
         if (first) {
           if (first.specs) currentItem.description = first.specs;
           if (first.unit) currentItem.unit = first.unit;
-          if (first.rate > 0) currentItem.rate = first.rate;
+          currentItem.rate = first.rate ?? first.default_rate ?? currentItem.rate;
         }
       } else if (isPowerSupplyItem(value)) {
         const matchedPs = matchPowerSupply(value, currentItem.description);
@@ -875,7 +876,7 @@ export default function Step1Designer({
     currentItem.total = Number((qtyOrSqft * rate).toFixed(2));
     updatedItems[index] = currentItem;
 
-    const quotePayload = { material_items: updatedItems };
+    const quotePayload = { material_items: field === 'name' ? orderMaterialsSsBeforeAcpTray(updatedItems) : updatedItems };
     if (expensesChanged) {
       quotePayload.expenses = updatedExpenses;
     }
@@ -1199,14 +1200,14 @@ export default function Step1Designer({
     scrollToRowElement(index + 1, true);
   };
 
-  const handleMoveRow = (index, direction) => {
-    const items = [...currentMaterials];
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  const handleMoveRow = (displayIndex, direction) => {
+    const items = [...orderMaterialsSsBeforeAcpTray(currentMaterials)];
+    const targetIndex = direction === 'up' ? displayIndex - 1 : displayIndex + 1;
     if (targetIndex < 0 || targetIndex >= items.length) return;
-    const temp = items[index];
-    items[index] = items[targetIndex];
+    const temp = items[displayIndex];
+    items[displayIndex] = items[targetIndex];
     items[targetIndex] = temp;
-    updateQuoteData({ material_items: items });
+    updateQuoteData({ material_items: orderMaterialsSsBeforeAcpTray(items) });
   };
 
   // Substructure Frame Grid updates
@@ -2219,7 +2220,7 @@ export default function Step1Designer({
                   </td>
                 </tr>
               ) : (
-                currentMaterials.map((item, idx) => {
+                orderedMaterialEntries.map(({ item, idx }, displayIdx) => {
                   const dimConfig = getUnitDimensionConfig(item.unit, item.dim_unit);
                   const matchedCustomDropdown = matchCustomDropdown(item, 'material');
                   const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
@@ -2233,7 +2234,7 @@ export default function Step1Designer({
                   return (
                     <tr key={item.id || idx} data-material-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition group">
                       <td className="p-2 align-top text-center text-slate-500 font-mono">
-                        <div className="h-[34px] flex items-center justify-center font-bold text-xs">{idx + 1}</div>
+                        <div className="h-[34px] flex items-center justify-center font-bold text-xs">{displayIdx + 1}</div>
                       </td>
                       <td className="p-2 align-top">
                         <SearchableSelect
@@ -2521,8 +2522,8 @@ export default function Step1Designer({
                       <div className="h-[34px] flex items-center justify-center gap-0.5">
                         <button
                           type="button"
-                          onClick={() => handleMoveRow(idx, 'up')}
-                          disabled={idx === 0}
+                          onClick={() => handleMoveRow(displayIdx, 'up')}
+                          disabled={displayIdx === 0}
                           className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Up"
                         >
@@ -2530,8 +2531,8 @@ export default function Step1Designer({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleMoveRow(idx, 'down')}
-                          disabled={idx === currentMaterials.length - 1}
+                          onClick={() => handleMoveRow(displayIdx, 'down')}
+                          disabled={displayIdx === orderedMaterialEntries.length - 1}
                           className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Down"
                         >

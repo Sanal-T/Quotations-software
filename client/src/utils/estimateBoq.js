@@ -1,5 +1,63 @@
 import { isAcpWorkCategory } from './presetUtils.js';
 
+export function isSsMaterial(item) {
+  const name = String(item?.name || '');
+  if (!name) return false;
+  if (/\bacp\b|\bpvc\b|tray|acrylic|led\s*(strip|module|power)/i.test(name)) return false;
+  return /\bss\b|stainless/i.test(name);
+}
+
+export function isAcpTrayMaterial(item) {
+  const name = String(item?.name || '');
+  if (!name) return false;
+  return /\bacp\b.*\btray\b|\btray\b.*\bacp\b/i.test(name);
+}
+
+export function orderMaterialsSsBeforeAcpTray(materials, getItem = (entry) => entry) {
+  if (!Array.isArray(materials) || materials.length < 2) return Array.isArray(materials) ? materials : [];
+  const firstAcpTrayIdx = materials.findIndex(entry => isAcpTrayMaterial(getItem(entry)));
+  if (firstAcpTrayIdx === -1) return materials;
+
+  const ssAfterAcp = [];
+  const remaining = [];
+  for (let i = 0; i < materials.length; i++) {
+    const entry = materials[i];
+    if (i > firstAcpTrayIdx && isSsMaterial(getItem(entry))) {
+      ssAfterAcp.push(entry);
+    } else {
+      remaining.push(entry);
+    }
+  }
+  if (ssAfterAcp.length === 0) return materials;
+
+  remaining.splice(firstAcpTrayIdx, 0, ...ssAfterAcp);
+  return remaining;
+}
+
+export function isProductionLabourCharge(item) {
+  const name = String(item?.name || '').toLowerCase();
+  const key = String(item?.key || '').toLowerCase();
+  return Boolean(key.startsWith('production_labour') || key === 'labor' ||
+    name.includes('production labour') || name.startsWith('labour charge') || name.includes('default'));
+}
+
+export function labourOrder(item) {
+  const name = String(item?.name || '');
+  const key = String(item?.key || '').toLowerCase();
+  if (/cnc/i.test(name) || key.includes('cnc')) return 0;
+  const charge = `${name} ${item?.key || ''}`.replaceAll('_', ' ');
+  if (/channel\s*bending/i.test(charge) || key === 'bending') return 1;
+  if (/fib(?:er|re)\s*laser/i.test(charge)) return 2;
+  if (/titanium\s*bending/i.test(charge)) return 3;
+  if (/titanium\s*welding/i.test(charge)) return 4;
+  if (isProductionLabourCharge(item)) return 5;
+  return 6;
+}
+
+export function compareLabourCharges(a, b) {
+  return labourOrder(a) - labourOrder(b);
+}
+
 export function getEstimateMaterials(currentProd) {
   let currentMaterials = [];
   if (Array.isArray(currentProd.material_items)) {
@@ -8,7 +66,7 @@ export function getEstimateMaterials(currentProd) {
     try { currentMaterials = JSON.parse(currentProd.material_items); } catch { currentMaterials = []; }
   }
   if (!Array.isArray(currentMaterials)) currentMaterials = [];
-  return currentMaterials;
+  return orderMaterialsSsBeforeAcpTray(currentMaterials);
 }
 
 export function getEstimateTotals(currentProd) {
@@ -120,15 +178,19 @@ export function getEstimateExpenses(currentProd, quoteData) {
         return amt > 0 || qty > 0;
       })
       .map(item => {
-        const name = typeof item === 'object' && item !== null ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+        const rawName = typeof item === 'object' && item !== null ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+        const name = /^labour charge\s*\(default\)$/i.test(rawName.trim()) ? 'Labour Charge' : rawName;
+        const key = typeof item === 'object' && item !== null ? (item.key || name.toLowerCase().replace(/[^a-z0-9]/g, '_')) : '';
         const size = typeof item === 'object' && item !== null ? (item.size || '-') : '-';
-        const defaultU = defaultUnits[item.key] || defaultUnits[name.toLowerCase().replace(/[^a-z0-9]/g, '_')] || 'Job';
+        const defaultU = defaultUnits[key] || defaultUnits[name.toLowerCase().replace(/[^a-z0-9]/g, '_')] || 'Job';
         const unit = (typeof item === 'object' && item !== null && item.unit && item.unit !== 'Job') ? item.unit : defaultU;
         const qty = typeof item === 'object' && item !== null ? (item.qty !== undefined ? (parseFloat(item.qty) || 0) : 0) : 0;
         const rate = typeof item === 'object' && item !== null ? (item.rate !== undefined ? (parseFloat(item.rate) || 0) : (parseFloat(item.amount) || 0)) : 0;
         const amt = typeof item === 'object' && item !== null ? parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || Number((qty * rate).toFixed(2)) : 0;
-        return { name, size, unit, qty, rate, amount: amt };
-      });
+        return { key, name, size, unit, qty, rate, amount: amt };
+      })
+      .sort(compareLabourCharges)
+      .map(({ key, ...entry }) => entry);
   }
 
   return Object.entries(rawExpenses)
@@ -138,7 +200,8 @@ export function getEstimateExpenses(currentProd, quoteData) {
       const amt = typeof val === 'object' && val !== null ? parseFloat(val.cost !== undefined ? val.cost : (val.amount !== undefined ? val.amount : val.total)) || 0 : parseFloat(val) || 0;
       const qty = typeof val === 'object' && val !== null && val.qty !== undefined ? parseFloat(val.qty) || 0 : 0;
       if (typeof val === 'object' && val !== null) {
-        return amt > 0 || qty > 0 || (val.name && !val.name.toLowerCase().includes('default'));
+        const cleanValName = (val.name || '').trim().toLowerCase();
+        return amt > 0 || qty > 0 || (cleanValName && cleanValName !== 'labour charge' && !cleanValName.includes('default'));
       }
       return amt > 0;
     })
@@ -146,12 +209,15 @@ export function getEstimateExpenses(currentProd, quoteData) {
       const isObj = typeof val === 'object' && val !== null;
       const defaultName = labels[key] || key.split('_').filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
       const defaultU = defaultUnits[key] || 'Job';
-      const name = isObj ? (val.name || defaultName) : defaultName;
+      const rawName = isObj ? (val.name || defaultName) : defaultName;
+      const name = /^labour charge\s*\(default\)$/i.test(rawName.trim()) ? 'Labour Charge' : rawName;
       const size = isObj ? (val.size || '-') : '-';
       const unit = (isObj && val.unit && val.unit !== 'Job') ? val.unit : defaultU;
       const qty = isObj && val.qty !== undefined ? (parseFloat(val.qty) || 0) : 0;
       const rate = isObj && val.rate !== undefined ? (parseFloat(val.rate) || 0) : 0;
       const amt = isObj ? parseFloat(val.cost !== undefined ? val.cost : (val.amount !== undefined ? val.amount : val.total)) || Number((qty * rate).toFixed(2)) : parseFloat(val) || 0;
-      return { name, size, unit, qty, rate, amount: amt };
-    });
+      return { key, name, size, unit, qty, rate, amount: amt };
+    })
+    .sort(compareLabourCharges)
+    .map(({ key, ...entry }) => entry);
 }

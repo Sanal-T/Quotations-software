@@ -76,7 +76,7 @@ import {
   getGumEquationText,
   isCurveLengthMaterialItem, parseDimensionsFromSpecs
 } from '../utils/unitUtils';
-import { PRESET_CATEGORIES } from '../utils/presetUtils';
+import { PRESET_CATEGORIES, presetMaterialRate } from '../utils/presetUtils';
 import {
   POWER_SUPPLY_OPTIONS,
   IMPEX_POWER_SUPPLIES,
@@ -91,6 +91,7 @@ import {
 import { canUnlockQuote } from '../utils/authUtils';
 import { isRevisionOptionReadOnly } from '../utils/optionRevision';
 import { getFrameItemWeight, calculateFrameItemAmount, normalizeFrameItem, isFrameWeightApplicable } from '../utils/productUtils';
+import { isProductionLabourCharge, labourOrder, compareLabourCharges, orderMaterialsSsBeforeAcpTray } from '../utils/estimateBoq';
 
 export const defaultExpenseUnits = {
   cnc: 'Sq.Ft',
@@ -169,33 +170,12 @@ export const STANDARD_OPERATIONAL_CHARGES = [
   { id: 'transportation_charges', name: 'Transportation Charges', rate: 40, unit: 'Km', size: '-', hint: '40/km' }
 ];
 
-function isProductionLabourCharge(item) {
-  const name = (item.name || '').toLowerCase();
-  return Boolean(item.key?.startsWith('production_labour') || item.key === 'labor' ||
-    name.includes('production labour') || name.startsWith('labour charge') || name.includes('default'));
-}
-
-function labourOrder(item) {
-  if (isCncCuttingCharge(item.name) || item.key?.toLowerCase().includes('cnc')) return 0;
-  const charge = `${item.name || ''} ${item.key || ''}`.replaceAll('_', ' ');
-  if (/channel\s*bending/i.test(charge) || item.key === 'bending') return 1;
-  if (/fib(?:er|re)\s*laser/i.test(charge)) return 2;
-  if (/titanium\s*bending/i.test(charge)) return 3;
-  if (/titanium\s*welding/i.test(charge)) return 4;
-  if (isProductionLabourCharge(item)) return 5;
-  return 6;
-}
-
-function compareLabourCharges(a, b) {
-  return labourOrder(a) - labourOrder(b);
-}
-
 const LABOUR_CHARGE_GROUPS = [
   { label: 'Operational & Processing', charges: STANDARD_OPERATIONAL_CHARGES },
   {
     label: 'Production Labour',
     charges: [
-      { id: 'default_labour', name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0 },
+      { id: 'default_labour', name: 'Labour Charge', size: '-', unit: 'LS', rate: 0 },
       ...PRODUCTION_LABOUR_PRESETS.map(preset => ({
         ...preset, id: `labour_${preset.id}`, name: preset.label, unit: 'LS'
       }))
@@ -246,6 +226,10 @@ export default function Step2Manager({
     return acc + val;
   }, 0) || (parseFloat(quoteData.rounded_total) || 0);
   const currentMaterials = Array.isArray(currentProduct.material_items) ? currentProduct.material_items : [];
+  const orderedMaterialEntries = useMemo(
+    () => orderMaterialsSsBeforeAcpTray(currentMaterials.map((item, idx) => ({ item, idx })), entry => entry.item),
+    [currentMaterials]
+  );
   const currentFrameItems = Array.isArray(currentProduct.frame_items) ? currentProduct.frame_items : [];
   const currentExpenses = (currentProduct.expenses && typeof currentProduct.expenses === 'object' && Object.keys(currentProduct.expenses).length > 0)
     ? currentProduct.expenses
@@ -399,7 +383,7 @@ export default function Step2Manager({
     axios.get('/api/custom-dropdowns')
       .then(res => setCustomDropdownConfigs(res.data || []))
       .catch(err => console.error('Error fetching custom dropdown configs in Step2:', err));
-  }, []);
+  }, [materialsList]);
 
   const matchCustomDropdown = (itemOrName, section = 'all') => {
     if (!itemOrName || !customDropdownConfigs || customDropdownConfigs.length === 0) return null;
@@ -568,12 +552,7 @@ export default function Step2Manager({
         if (opt.unit) {
           curr.unit = opt.unit;
         }
-        const newRate = (opt.rate !== undefined && opt.rate > 0)
-          ? opt.rate
-          : ((opt.default_rate !== undefined && opt.default_rate > 0) ? opt.default_rate : 0);
-        if (newRate > 0) {
-          curr.rate = newRate;
-        }
+        curr.rate = opt.rate ?? opt.default_rate ?? curr.rate;
         Object.assign(curr, syncMeterMeasure(curr, 'name', updatedItems[itemIdx]));
         const qty = (curr.sqft !== '' && curr.sqft !== undefined && curr.sqft !== null) ? (parseFloat(curr.sqft) || 0) : 0;
         const r = (curr.rate !== '' && curr.rate !== undefined && curr.rate !== null) ? (parseFloat(curr.rate) || 0) : 0;
@@ -914,9 +893,7 @@ export default function Step2Manager({
         currentItem.custom_dropdown_name = matchedOpt.custom_dropdown_name;
         if (matchedOpt.specs) currentItem.description = matchedOpt.specs;
         if (matchedOpt.unit) currentItem.unit = matchedOpt.unit;
-        if (matchedOpt.default_rate > 0 || matchedOpt.rate > 0) {
-          currentItem.rate = matchedOpt.default_rate || matchedOpt.rate;
-        }
+        currentItem.rate = matchedOpt.default_rate ?? matchedOpt.rate ?? currentItem.rate;
       } else if (matchedOpt && matchedOpt.is_custom_dropdown_group) {
         currentItem.name = matchedOpt.name;
         currentItem.custom_dropdown_id = matchedOpt.custom_dropdown_id;
@@ -925,7 +902,7 @@ export default function Step2Manager({
         if (first) {
           if (first.specs) currentItem.description = first.specs;
           if (first.unit) currentItem.unit = first.unit;
-          if (first.rate > 0) currentItem.rate = first.rate;
+          currentItem.rate = first.rate ?? first.default_rate ?? currentItem.rate;
         }
       } else if (isPowerSupplyItem(value)) {
         const matchedPs = matchPowerSupply(value, currentItem.description);
@@ -1129,7 +1106,7 @@ export default function Step2Manager({
     currentItem.total = Number((qty * rate).toFixed(2));
     updatedItems[index] = currentItem;
 
-    const payload = { material_items: updatedItems };
+    const payload = { material_items: field === 'name' ? orderMaterialsSsBeforeAcpTray(updatedItems) : updatedItems };
     if (expensesChanged) {
       payload.expenses = updatedExpenses;
     }
@@ -1257,7 +1234,7 @@ export default function Step2Manager({
       dim_unit: 'in',
       sqft: '',
       unit: defaultUnit,
-      rate: defaultRate,
+      rate: presetMaterialRate({ name: defaultName, unit: defaultUnit, rate: defaultRate }, [], materialsList),
       total: 0,
       custom_dropdown_id: matchedConfig?.id || null,
       custom_dropdown_name: matchedConfig?.name || null
@@ -1288,7 +1265,7 @@ export default function Step2Manager({
       dim_unit: 'in',
       sqft: '',
       unit: defaultUnit,
-      rate: defaultRate,
+      rate: presetMaterialRate({ name: defaultName, unit: defaultUnit, rate: defaultRate }, [], materialsList),
       total: 0,
       custom_dropdown_id: matchedConfig?.id || null,
       custom_dropdown_name: matchedConfig?.name || null
@@ -1320,7 +1297,7 @@ export default function Step2Manager({
       dim_unit: 'in',
       sqft: '',
       unit: defaultUnit,
-      rate: defaultRate,
+      rate: presetMaterialRate({ name: defaultName, unit: defaultUnit, rate: defaultRate }, [], materialsList),
       total: 0,
       custom_dropdown_id: matchedConfig?.id || null,
       custom_dropdown_name: matchedConfig?.name || null
@@ -1367,14 +1344,14 @@ export default function Step2Manager({
     scrollToRowElement(index + 1, true);
   };
 
-  const handleMoveMaterialRow = (index, direction) => {
-    const items = [...currentMaterials];
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  const handleMoveMaterialRow = (displayIndex, direction) => {
+    const items = [...orderMaterialsSsBeforeAcpTray(currentMaterials)];
+    const targetIndex = direction === 'up' ? displayIndex - 1 : displayIndex + 1;
     if (targetIndex < 0 || targetIndex >= items.length) return;
-    const temp = items[index];
-    items[index] = items[targetIndex];
+    const temp = items[displayIndex];
+    items[displayIndex] = items[targetIndex];
     items[targetIndex] = temp;
-    updateQuoteData({ material_items: items });
+    updateQuoteData({ material_items: orderMaterialsSsBeforeAcpTray(items) });
   };
 
   const handleCncStep = (materialItem, idx, delta) => {
@@ -2868,7 +2845,7 @@ export default function Step2Manager({
                   </td>
                 </tr>
               ) : (
-                currentMaterials.map((item, idx) => {
+                orderedMaterialEntries.map(({ item, idx }, displayIdx) => {
                   const dimConfig = getUnitDimensionConfig(item.unit, item.dim_unit);
                   const matchedCustomDropdown = matchCustomDropdown(item, 'material');
                   const isPs = isPowerSupplyItem(item.name) && !matchedCustomDropdown;
@@ -2882,7 +2859,7 @@ export default function Step2Manager({
                   return (
                     <tr key={item.id || idx} data-material-row="true" className="hover:bg-slate-100 dark:hover:bg-slate-800/40 transition">
                       <td className="p-2 align-top text-center font-mono text-slate-500">
-                        <div className="h-[34px] flex items-center justify-center font-bold text-xs">{idx + 1}</div>
+                        <div className="h-[34px] flex items-center justify-center font-bold text-xs">{displayIdx + 1}</div>
                       </td>
                       <td className="p-2 align-top">
                         <SearchableSelect
@@ -3231,8 +3208,8 @@ export default function Step2Manager({
                       <div className="h-[34px] flex items-center justify-center gap-0.5">
                         <button
                           type="button"
-                          onClick={() => handleMoveMaterialRow(idx, 'up')}
-                          disabled={idx === 0}
+                          onClick={() => handleMoveMaterialRow(displayIdx, 'up')}
+                          disabled={displayIdx === 0}
                           className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Up"
                         >
@@ -3240,8 +3217,8 @@ export default function Step2Manager({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleMoveMaterialRow(idx, 'down')}
-                          disabled={idx === currentMaterials.length - 1}
+                          onClick={() => handleMoveMaterialRow(displayIdx, 'down')}
+                          disabled={displayIdx === orderedMaterialEntries.length - 1}
                           className="p-1 rounded text-slate-400 hover:text-amber-500 dark:hover:text-white disabled:opacity-20 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                           title="Move Item Down"
                         >
@@ -4086,6 +4063,7 @@ export default function Step2Manager({
 
                   const isDefault = isProductionLabour && !matchedPreset && (
                     !item.name ||
+                    cleanName === 'labour charge' ||
                     cleanName === 'labour charge (default)' ||
                     cleanName === 'production labour' ||
                     cleanName === 'production labour (default)' ||
@@ -4128,7 +4106,7 @@ export default function Step2Manager({
                                     setEditingLabourName(prev => ({ ...prev, [item.key]: true }));
                                   } else if (val === 'default') {
                                     handleExpenseMultipleFieldsChange(item.key, {
-                                      name: 'Labour Charge (Default)',
+                                      name: 'Labour Charge',
                                       size: '-',
                                       rate: 0
                                     });
@@ -4145,7 +4123,7 @@ export default function Step2Manager({
                                 }}
                                 className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-600 text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-amber-500/20 cursor-pointer shadow-sm"
                               >
-                                <option value="default">Labour Charge (Default)</option>
+                                <option value="default">Labour Charge</option>
                                 {PRODUCTION_LABOUR_PRESETS.map(p => (
                                   <option key={p.id} value={p.id}>
                                     {p.label}
@@ -4272,7 +4250,7 @@ export default function Step2Manager({
                                     setEditingLabourSize(prev => ({ ...prev, [item.key]: true }));
                                   } else if (val === 'none') {
                                     handleExpenseMultipleFieldsChange(item.key, {
-                                      name: 'Labour Charge (Default)',
+                                      name: 'Labour Charge',
                                       size: '-',
                                       rate: 0
                                     });
