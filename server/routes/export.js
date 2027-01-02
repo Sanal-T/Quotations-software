@@ -1240,6 +1240,8 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
 
       // 4. Material BOQ Rows (Starting at Row 15)
       const { estimateMaterialName } = await import('../../client/src/utils/powerSupplyUtils.js');
+      const { compareLabourCharges, orderMaterialsSsBeforeAcpTray } = await import('../../client/src/utils/estimateBoq.js');
+      materialItems = orderMaterialsSsBeforeAcpTray(materialItems);
       let currRow = 15;
       let mIdx = 1;
       materialItems.forEach(item => {
@@ -1340,13 +1342,19 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
       };
 
       if (Array.isArray(rawExpenses)) {
-        rawExpenses.forEach(item => {
+        [...rawExpenses]
+          .sort((a, b) => compareLabourCharges(
+            typeof a === 'object' && a !== null ? a : { name: '' },
+            typeof b === 'object' && b !== null ? b : { name: '' }
+          ))
+          .forEach(item => {
           const val = typeof item === 'object' && item !== null ? parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || 0 : parseFloat(item) || 0;
           if (val > 0) {
             expensesSubtotal += val;
             const r = sheet.getRow(currRow);
             r.height = 20;
-            const name = (typeof item === 'object' && item !== null) ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+            const rawName = (typeof item === 'object' && item !== null) ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+            const name = /^labour charge\s*\(default\)$/i.test(rawName.trim()) ? 'Labour Charge' : rawName;
             const defaultU = defaultExpUnits[item.key] || defaultExpUnits[name.toLowerCase().replace(/[^a-z0-9]/g, '_')] || 'Job';
             const unit = (typeof item === 'object' && item !== null && item.unit && item.unit !== 'Job') ? item.unit : defaultU;
             r.getCell(1).value = currentSlNo++;
@@ -1373,7 +1381,12 @@ router.post('/excel', requireApprovedClientExport, async (req, res) => {
           }
         });
       } else if (rawExpenses && typeof rawExpenses === 'object') {
-        Object.entries(rawExpenses).forEach(([k, valRaw]) => {
+        Object.entries(rawExpenses)
+          .sort(([ka, va], [kb, vb]) => compareLabourCharges(
+            { key: ka, name: (typeof va === 'object' && va !== null ? va.name : '') || expMap[ka] || ka },
+            { key: kb, name: (typeof vb === 'object' && vb !== null ? vb.name : '') || expMap[kb] || kb }
+          ))
+          .forEach(([k, valRaw]) => {
           const isObj = typeof valRaw === 'object' && valRaw !== null;
           const val = isObj ? (parseFloat(valRaw.amount !== undefined ? valRaw.amount : (valRaw.cost !== undefined ? valRaw.cost : valRaw.total)) || 0) : (parseFloat(valRaw) || 0);
           if (val > 0) {
@@ -2193,11 +2206,13 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
       }
 
       const { estimateMaterialName } = await import('../../client/src/utils/powerSupplyUtils.js');
+      const { compareLabourCharges, orderMaterialsSsBeforeAcpTray } = await import('../../client/src/utils/estimateBoq.js');
       let materialItems = activeProd.material_items || data.material_items || [];
       if (typeof materialItems === 'string') {
         try { materialItems = JSON.parse(materialItems); } catch (e) { materialItems = []; }
       }
       if (!Array.isArray(materialItems)) materialItems = [];
+      materialItems = orderMaterialsSsBeforeAcpTray(materialItems);
 
       let frameItems = activeProd.frame_items || data.frame_items || [];
       if (typeof frameItems === 'string') {
@@ -2442,11 +2457,17 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
       let docxExpensesSubtotal = 0;
 
       if (Array.isArray(rawExpenses)) {
-        rawExpenses.forEach(item => {
+        [...rawExpenses]
+          .sort((a, b) => compareLabourCharges(
+            typeof a === 'object' && a !== null ? a : { name: '' },
+            typeof b === 'object' && b !== null ? b : { name: '' }
+          ))
+          .forEach(item => {
           const val = typeof item === 'object' && item !== null ? parseFloat(item.cost !== undefined ? item.cost : (item.amount !== undefined ? item.amount : item.total)) || 0 : parseFloat(item) || 0;
           if (val > 0) {
             docxExpensesSubtotal += val;
-            const name = (typeof item === 'object' && item !== null) ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+            const rawName = (typeof item === 'object' && item !== null) ? (item.name || item.title || 'Labour Charge') : 'Labour Charge';
+            const name = /^labour charge\s*\(default\)$/i.test(rawName.trim()) ? 'Labour Charge' : rawName;
             const size = (typeof item === 'object' && item !== null) ? (item.size || '-') : '-';
             const defaultU = defaultWordUnits[item.key] || defaultWordUnits[name.toLowerCase().replace(/[^a-z0-9]/g, '_')] || 'Job';
             const unit = (typeof item === 'object' && item !== null && item.unit && item.unit !== 'Job') ? item.unit : defaultU;
@@ -2469,7 +2490,12 @@ router.post('/docx', requireApprovedClientExport, async (req, res) => {
           }
         });
       } else if (rawExpenses && typeof rawExpenses === 'object') {
-        Object.entries(rawExpenses).forEach(([k, valRaw]) => {
+        Object.entries(rawExpenses)
+          .sort(([ka, va], [kb, vb]) => compareLabourCharges(
+            { key: ka, name: (typeof va === 'object' && va !== null ? va.name : '') || expMapWord[ka] || ka },
+            { key: kb, name: (typeof vb === 'object' && vb !== null ? vb.name : '') || expMapWord[kb] || kb }
+          ))
+          .forEach(([k, valRaw]) => {
           const isObj = typeof valRaw === 'object' && valRaw !== null;
           const val = isObj ? (parseFloat(valRaw.amount !== undefined ? valRaw.amount : (valRaw.cost !== undefined ? valRaw.cost : valRaw.total)) || 0) : (parseFloat(valRaw) || 0);
           if (val > 0) {

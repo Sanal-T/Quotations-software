@@ -449,7 +449,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
       ...prev,
       labour_items: [
         ...prev.labour_items,
-        { id: Date.now(), name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0, cost: 0, hint: 'Per job' }
+        { id: Date.now(), name: 'Labour Charge', size: '-', unit: 'LS', rate: 0, cost: 0, hint: 'Per job' }
       ]
     }));
   };
@@ -990,7 +990,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
               <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
                 {(() => {
                   const hasDefaultLabour = (formData.labour_items || []).some(
-                    l => (l.name || '').toLowerCase().includes('labour charge (default)') ||
+                    l => ['labour charge', 'labour charge (default)'].includes((l.name || '').trim().toLowerCase()) ||
                          (l.name || '').toLowerCase() === 'production labour'
                   );
 
@@ -1012,10 +1012,10 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                             type="button"
                             onClick={handleAddDefaultLabour}
                             className="px-2.5 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-bold rounded-lg border border-amber-500/40 transition flex items-center gap-1.5 shadow-sm"
-                            title="Add Labour Charge (Default) with size & cost dropdown for quotes"
+                            title="Add Labour Charge with size & cost dropdown for quotes"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Labour Charge (Default)</span>
+                            <span>Labour Charge</span>
                           </button>
                           <button
                             type="button"
@@ -1041,7 +1041,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                       <div className="space-y-2">
                         {formData.labour_items.length === 0 ? (
                           <div className="py-4 px-3 text-center text-xs text-slate-500 italic bg-slate-900/50 rounded-lg border border-dashed border-slate-800">
-                            No labour charges added yet. Click <span className="text-amber-400 font-bold">Labour Charge (Default)</span>, <span className="text-sky-400 font-bold">CNC Cutting</span>, or <span className="font-bold text-slate-300">Add Other Charge</span> above.
+                            No labour charges added yet. Click <span className="text-amber-400 font-bold">Labour Charge</span>, <span className="text-sky-400 font-bold">CNC Cutting</span>, or <span className="font-bold text-slate-300">Add Other Charge</span> above.
                           </div>
                         ) : (
                           <>
@@ -1144,7 +1144,7 @@ export default function PresetManagerModal({ presets, onRefresh, onClose, editin
                           </>
                         )}
                         <datalist id="preset_manager_labour_options">
-                          <option value="Labour Charge (Default)" label="Size & Rate Dropdown in Quotation (Below 12&quot;, 12-14&quot;, etc.)" />
+                          <option value="Labour Charge" label="Size & Rate Dropdown in Quotation (Below 12&quot;, 12-14&quot;, etc.)" />
                           <option value="CNC Cutting Charge" label="₹15/sqft - 3 mm thickness" />
                           <option value="Channel Bending Charge" label="₹10/m" />
                           <option value="Fiber Laser Cutting Charge" label="₹75-100/sqft" />

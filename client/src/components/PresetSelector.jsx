@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { isAreaUnit, calculateMaterialMeasure } from '../utils/unitUtils';
 import { getCategoryInfo, presetMaterialRate } from '../utils/presetUtils';
 import { STANDARD_OPERATIONAL_CHARGES } from './Step2Manager';
+import { compareLabourCharges, orderMaterialsSsBeforeAcpTray } from '../utils/estimateBoq';
 import { useDialog } from '../context/DialogContext';
 
 export default function PresetSelector({ quoteData, updateQuoteData, materialsList = [], mode = 'designer' }) {
@@ -60,7 +61,7 @@ export default function PresetSelector({ quoteData, updateQuoteData, materialsLi
 
     // 1. Pre-populate Material Items (Sanitize Non-Area units & extract dimensions)
     if (Array.isArray(preset.material_items) && preset.material_items.length > 0) {
-      updatedData.material_items = preset.material_items.map((item, idx) => {
+      updatedData.material_items = orderMaterialsSsBeforeAcpTray(preset.material_items.map((item, idx) => {
         const rate = presetMaterialRate(item, quoteData.material_items || [], materialsList, idx);
         const m = { ...item, rate };
         const area = isAreaUnit(m.unit);
@@ -104,7 +105,7 @@ export default function PresetSelector({ quoteData, updateQuoteData, materialsLi
             total: 0
           };
         }
-      });
+      }));
     }
 
     // 2. Pre-populate Substructure / Frame Items
@@ -118,7 +119,8 @@ export default function PresetSelector({ quoteData, updateQuoteData, materialsLi
     // 3. Pre-populate Labour & Processing Charges
     if (Array.isArray(preset.labour_items) && preset.labour_items.length > 0) {
       const expensesObj = {};
-      preset.labour_items.forEach((l, idx) => {
+      const orderedLabourItems = [...preset.labour_items].sort(compareLabourCharges);
+      orderedLabourItems.forEach((l, idx) => {
         const rawName = l.name || l.title || `processing_charge_${idx + 1}`;
         const lower = rawName.toLowerCase();
         let key = rawName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
@@ -184,7 +186,7 @@ export default function PresetSelector({ quoteData, updateQuoteData, materialsLi
         };
       });
       updatedData.expenses = expensesObj;
-      updatedData.labor_items = preset.labour_items.map((l, idx) => ({
+      updatedData.labor_items = orderedLabourItems.map((l, idx) => ({
         ...l,
         id: Date.now() + 200 + idx,
         qty: 0,

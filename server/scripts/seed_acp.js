@@ -70,7 +70,7 @@ db.serialize(() => {
     { name: 'ACP Grooving & Routing Charge', unit: 'mtr', size: '-', rate: 10, cost: 10, qty: 0, amount: 0, type: 'operational' },
     { name: 'errection labour', unit: 'nos', size: '-', rate: 1500, cost: 1500, qty: 0, amount: 0, type: 'operational' },
     { name: 'Transportation', unit: 'Km', size: '-', rate: 40, cost: 40, qty: 0, amount: 0, type: 'operational' },
-    { id: Date.now(), name: 'Labour Charge (Default)', size: '-', unit: 'LS', rate: 0, cost: 0, hint: 'Per job' }
+    { id: Date.now(), name: 'Labour Charge', size: '-', unit: 'LS', rate: 0, cost: 0, hint: 'Per job' }
   ];
 
   db.get("SELECT id FROM presets WHERE LOWER(TRIM(title)) = 'acp works'", [], (err, row) => {

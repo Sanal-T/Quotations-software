@@ -267,6 +267,42 @@ router.post('/quotation-rate', (req, res) => {
     return res.status(400).json({ error: 'Enter a material name and a valid non-negative rate.' });
   }
   const key = name.trim().toLowerCase();
+  function syncDropdownRates(material, retry = true) {
+    if (rate == null) return res.json(material);
+    db.all("SELECT id, options FROM custom_dropdowns WHERE COALESCE(target_section, 'all') <> 'structure'", [], (err, rows) => {
+      if (err) return res.status(500).json({ error: err.message });
+      const updates = [];
+      for (const row of rows) {
+        let options;
+        try {
+          options = typeof row.options === 'string' ? JSON.parse(row.options) : row.options;
+        } catch { continue; }
+        if (!Array.isArray(options)) continue;
+        let changed = false;
+        for (const option of options) {
+          if (String(option?.name || '').trim().toLowerCase() !== key) continue;
+          if (option.unit && normalizeUnit(option.unit) !== normalizeUnit(material.unit)) continue;
+          if (option.rate === rate && (option.default_rate == null || option.default_rate === rate)) continue;
+          option.rate = rate;
+          if ('default_rate' in option) option.default_rate = rate;
+          changed = true;
+        }
+        if (!changed) continue;
+        updates.push([JSON.stringify(options), row.id, row.options]);
+      }
+      function next() {
+        if (!updates.length) return res.json(material);
+        db.get('UPDATE custom_dropdowns SET options = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND options = ? RETURNING id',
+          updates.pop(), (error, updated) => {
+            if (error) return res.status(500).json({ error: error.message });
+            if (updated) return next();
+            if (retry) return syncDropdownRates(material, false);
+            res.status(409).json({ error: 'Material saved, but dropdown prices changed concurrently. Please retry the rate edit.' });
+          });
+      }
+      next();
+    });
+  }
   db.get(`UPDATE materials SET default_rate = COALESCE(?, default_rate)
           WHERE LOWER(TRIM(name)) = ?
           RETURNING id, name, unit, default_rate AS rate, category`, [rate, key], (err, master) => {
@@ -275,7 +311,7 @@ router.post('/quotation-rate', (req, res) => {
       if (rate == null) return res.json({ ...master, is_custom: false });
       db.run('UPDATE custom_materials SET rate = ? WHERE LOWER(TRIM(name)) = ?', [master.rate, key], error => {
         if (error) return res.status(500).json({ error: error.message });
-        res.json({ ...master, is_custom: false });
+        syncDropdownRates({ ...master, is_custom: false });
       });
       return;
     }
@@ -287,7 +323,7 @@ router.post('/quotation-rate', (req, res) => {
       [key, name.trim(), normalizeUnit(unit), rate ?? 0, category || 'Custom / Preset', rate],
       (error, row) => {
         if (error) return res.status(500).json({ error: error.message });
-        res.json({ ...row, is_custom: true });
+        syncDropdownRates({ ...row, is_custom: true });
       });
   });
 });
